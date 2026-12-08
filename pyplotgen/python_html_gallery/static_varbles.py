@@ -42,6 +42,21 @@ header = ("""<!doctype html>
       padding: 0.1em;
       border-radius: 0.25em;
     }
+    /* Invisible copy of each panel's title over the image, so that the browser's find (Ctrl+F) can find plots */
+    a.plot {
+      position: relative;
+      display: inline-block;
+    }
+    .plot_search {
+      position: absolute;
+      top: 0.5em;
+      left: 0;
+      right: 0;
+      color: transparent;
+      font-size: 16px;
+      text-align: center;
+      pointer-events: none;
+    }
   </style>
 </head>
 <body>
@@ -74,5 +89,5 @@ case_title = '\n<h1>%s</h1>'
 case_description='\n<p>%s</p>'
 timestamp = '\n<p>Page created on %s</p>'
 url_dir = '\n<p><a href="%s">%s</a></p>'
-url_img = '\n<a href="%s"><img title="%s" src="%s"></a>'
+url_img = '\n<a class="plot" href="%s"><img title="%s" src="%s"><span class="plot_search">%s</span></a>'
 url_mov = '\n<video controls><source src="%s"></video>'

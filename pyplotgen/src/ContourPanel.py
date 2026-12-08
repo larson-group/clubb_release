@@ -36,7 +36,7 @@ class ContourPanel(Panel):
     """
 
     def __init__(self, plots, panel_type=Panel.TYPE_TIMEHEIGHT, title="Unnamed panel",
-                 dependent_title="dependent variable"):
+                 dependent_title="dependent variable", var_names=()):
         """
         Constructor of the ContourPanel subclass. Will call the constructor of the Panel superclass.
 
@@ -48,6 +48,7 @@ class ContourPanel(Panel):
             If not specified, the matplotlib default sci scaling will be used.
         :param centered: If True, the Panel will be centered around 0.
             Profile plots are usually centered, while budget plots are not.
+        :param var_names: CLUBB names of the plotted variable(s), stored in the image for the HTML gallery search.
         """
 
         # Note: Nones added to make contour plots ignore background-rcm option for now
@@ -55,7 +56,8 @@ class ContourPanel(Panel):
         #       we would need to modify the super call here and kind of copy the code from Panel
         #       that handles background-rcm into ContourPanel.
         super().__init__(plots, bkgrnd_rcm=None, altitude_bkgrnd_rcm=None, start_alt_idx=None, end_alt_idx=None,
-                         panel_type=panel_type, title=title, dependent_title=dependent_title, sci_scale=None, centered=False)
+                         panel_type=panel_type, title=title, dependent_title=dependent_title, sci_scale=None, centered=False,
+                         var_names=var_names)
 
     def plot(self, output_folder, casename, replace_images = False, no_legends = True, thin_lines = False,
              alphabetic_id = '', paired_plots = True, image_extension=".png"):
@@ -160,7 +162,7 @@ class ContourPanel(Panel):
             relative_filename = output_folder + '/' + casename + '/' + filename
             relative_filename = clean_path(relative_filename)
             # Save image file
-            plt.savefig(relative_filename+image_extension)
+            plt.savefig(relative_filename+image_extension, metadata=self.__searchMetadata__(image_extension))
             plt.close()
 
     @staticmethod

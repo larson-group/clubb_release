@@ -431,6 +431,8 @@ class VariableGroup:
             if not self.priority_vars or (self.priority_vars and 'priority' in variable.keys() and variable['priority']):
                 title = variable['title']
                 axis_label = variable['axis_title']
+                # Calculated variables are functions; only names are useful for searching the gallery
+                var_names = [name for name in variable['var_names']['clubb'] if isinstance(name, str)]
                 plotset = variable['plots']
                 centered = False
                 panel_type = self.default_panel_type
@@ -446,7 +448,8 @@ class VariableGroup:
                     centered = variable['centered']
 
                 if panel_type == Panel.TYPE_TIMEHEIGHT:
-                    panel = ContourPanel(plotset, title=title, dependent_title=axis_label, panel_type=panel_type)
+                    panel = ContourPanel(plotset, title=title, dependent_title=axis_label, panel_type=panel_type,
+                                         var_names=var_names)
                 elif self.animation is not None:
                     panel = AnimationPanel(plotset, self.bkgrnd_rcm, self.altitude_bkgrnd_rcm, self.time_bkgrnd_rcm,
                                            self.start_alt_idx, self.end_alt_idx, panel_type=panel_type, title=title,
@@ -455,7 +458,7 @@ class VariableGroup:
                 else:
                     panel = Panel(plotset, self.bkgrnd_rcm, self.altitude_bkgrnd_rcm, self.start_alt_idx, self.end_alt_idx,
                                   panel_type=panel_type, title=title, dependent_title=axis_label, sci_scale=sci_scale,
-                                  centered=centered, bkgrnd_rcm_flag=self.bkgrnd_rcm_flag)
+                                  centered=centered, bkgrnd_rcm_flag=self.bkgrnd_rcm_flag, var_names=var_names)
                 self.panels.append(panel)
 
     def __getTitles__(self, variable_def_dict, plotted_models_varname):

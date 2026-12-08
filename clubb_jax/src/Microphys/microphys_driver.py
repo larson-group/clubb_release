@@ -188,6 +188,11 @@ def calc_microphys_scheme_tendcies(
             from clubb_jax.src.Microphys.morrison_microphys_module import morrison_microphys_driver
 
             microphys_sub = morrison_microphys_driver
+        elif parameters.microphys_scheme == "p3":
+            from clubb_jax.src.Microphys.p3_microphys_module import p3_microphys_driver
+
+            # P3 on each SILHS sample subcolumn, averaged over the samples
+            microphys_sub = p3_microphys_driver
         else:
             microphys_sub = KK_local_microphys_driver
         (
@@ -272,6 +277,42 @@ def calc_microphys_scheme_tendcies(
             stats,                                                   # InOut
         )
     elif (
+        parameters.microphys_scheme == "p3"
+        and parameters.lh_microphys_type != parameters.lh_microphys_interactive
+    ):
+        from clubb_jax.src.Microphys.p3_microphys_module import p3_microphys_driver
+
+        # Call P3 with the grid means if we don't want to have feedback effects
+        # from the latin hypercube result (above)
+        l_latin_hypercube_input = False
+
+        # P3 does not supply tendencies for the variances and covariances, so
+        # any set by SILHS without feedback are reset to zero.
+        rtp2_mc = thlp2_mc = wprtp_mc = wpthlp_mc = rtpthlp_mc = jnp.zeros((ngrdcol, gr.nzm))
+        (
+            stats,
+            hydromet_mc,
+            hydromet_vel_zt,
+            Ncm_mc,
+            rcm_mc,
+            rvm_mc,
+            thlm_mc,
+            rrm_auto_diag,
+            rrm_accr_diag,
+            rrm_evap_diag,
+            Nrm_auto_diag,
+            Nrm_evap_diag,
+        ) = p3_microphys_driver(
+            gr, ngrdcol, dt, gr.nzt,                                 # In
+            hydromet_dim, hm_metadata,                               # In
+            l_latin_hypercube_input, thlm, wm_zt, p_in_Pa,           # In
+            exner, rho, cloud_frac, wtmp,                            # In
+            delta_zt, rcm, Ncm_microphys, chi, rtm - rcm, hydromet,  # In
+            saturation_formula,                                      # In
+            unit_sample_weight,                                      # In
+            stats,                                                   # InOut
+        )
+    elif (
         parameters.microphys_scheme == "khairoutdinov_kogan"
         and parameters.lh_microphys_type != parameters.lh_microphys_interactive
     ):
@@ -334,7 +375,7 @@ def calc_microphys_scheme_tendcies(
             if parameters.l_silhs_KK_convergence_adj_mean:
                 hydromet_vel_covar_zt_impc = jnp.zeros_like(hydromet)
                 hydromet_vel_covar_zt_expc = jnp.zeros_like(hydromet)
-    elif parameters.microphys_scheme not in ("none", "morrison", "khairoutdinov_kogan"):
+    elif parameters.microphys_scheme not in ("none", "morrison", "khairoutdinov_kogan", "p3"):
         raise ValueError(f"Unsupported microphysics scheme: {parameters.microphys_scheme}")
     # Source sedimentation statistics occur after either interactive or
     # ordinary microphysics, using whichever tendencies feed the model.

@@ -352,6 +352,8 @@ class PyPlotGen:
                         pdf.set_x(x_coord)
                         pdf.image(filename, w=50, h=30)
                         pdf.set_y(pdf.get_y() - 30)
+                        # Read the image's top only after placing it: image() moves it to a new page if it does not fit
+                        self.__writeInvisibleText__(pdf, x_coord, pdf.get_y() + 3, gallery.SearchText(filename))
                         if loop_counter == num_imgs_per_row - 1:
                             pdf.ln()
                             loop_counter = 0
@@ -360,6 +362,26 @@ class PyPlotGen:
                             loop_counter += 1
 
         pdf.output(pdf_output_filename, 'F')
+
+    @staticmethod
+    def __writeInvisibleText__(pdf, x, y, text):
+        """
+        Writes text that is not drawn but can be found and copied in a PDF viewer, using the PDF text rendering
+        mode 3 ("neither fill nor stroke"), as OCR layers of scanned documents do. Used to make each plot findable by
+        its title over its image.
+
+        :param pdf: The FPDF document being written
+        :param x: Horizontal position of the text in the document's units (mm)
+        :param y: Vertical position of the text baseline in mm
+        :param text: Text to write; characters outside Latin-1 (unsupported by the core fonts) become '?'
+        :return: None
+        """
+        if not text:
+            return
+        pdf.set_font('Arial', '', 6)
+        pdf._out('3 Tr')
+        pdf.text(x, y, text.encode('latin-1', 'replace').decode('latin-1'))
+        pdf._out('0 Tr')
 
     def __getDecreasedDpiValue__(self, previous_dpi, previous_filesize):
         """

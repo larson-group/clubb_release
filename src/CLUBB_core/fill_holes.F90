@@ -2573,7 +2573,7 @@ module fill_holes
     !--------------------------- Local Variables ---------------------------
     real( kind = core_rknd ) :: &
       Nxm_min_coef, & ! Coefficient for min mean value of a concentration [1/kg]
-      rime_mass,   & ! Nonnegative rime mass mixing ratio before bounding [kg/kg]
+      rime_mass,   & ! Rime mass mixing ratio before bounding [kg/kg]
       bounded_rime   ! Rime mass mixing ratio bounded by total ice [kg/kg]
 
     integer :: &
@@ -2594,42 +2594,7 @@ module fill_holes
        if ( Nx2rx_hm_idx(idx,hm_metadata) == 0 &
             .and. .not. hm_metadata%l_mix_rat_hm(idx) ) then
 
-          ! Rime is part of total ice. Sampling error, transport and hole
-          ! filling can leave more mean rime than total ice. Bound its mass and
-          ! scale volume proportionally to retain density without changing
-          ! total ice. Read both original fields so index order is irrelevant.
-          if ( l_p3_rime .and. ( idx == hm_metadata%iiqirim .or. idx == hm_metadata%iibirim ) ) then
-
-            do k = 1, nzt
-              do i = 1, ngrdcol
-
-                rime_mass = max( hydromet(i,k,hm_metadata%iiqirim), zero )
-
-                if ( rime_mass > zero .and. hydromet(i,k,hm_metadata%iibirim) > zero ) then
-
-                  bounded_rime = min( rime_mass, max( hydromet(i,k,hm_metadata%iiri), zero ) )
-
-                  if ( idx == hm_metadata%iiqirim ) then
-                    hydromet_clipped(i,k,idx) = bounded_rime
-                  else
-                    hydromet_clipped(i,k,idx) &
-                      = hydromet(i,k,hm_metadata%iibirim) * ( bounded_rime / rime_mass )
-                  endif
-
-                else
-
-                  hydromet_clipped(i,k,idx) = zero
-
-                endif
-
-              enddo
-            enddo
-
-          else
-
-            hydromet_clipped(:,:,idx) = max( hydromet(:,:,idx), zero )
-
-          endif
+          hydromet_clipped(:,:,idx) = max( hydromet(:,:,idx), zero )
 
        elseif ( .not. hm_metadata%l_mix_rat_hm(idx) ) then
 
@@ -2709,6 +2674,38 @@ module fill_holes
        endif ! .not. l_mix_rat_hm(idx)
 
     enddo ! idx = 1, hydromet_dim, 1
+
+    ! Rime is part of total ice. Sampling error, transport and hole filling can
+    ! leave more mean rime than total ice. Bound rime mass by total ice and
+    ! scale rime volume by the same factor to retain rime density. Rime fields
+    ! are zero when either their mass or volume is nonpositive.
+    if ( l_p3_rime ) then
+
+      do k = 1, nzt
+        do i = 1, ngrdcol
+
+          rime_mass = hydromet(i,k,hm_metadata%iiqirim)
+
+          if ( rime_mass > zero .and. hydromet(i,k,hm_metadata%iibirim) > zero ) then
+            
+            ! Ensure that rime mixing ratio < total ice mixing ratio.
+            bounded_rime = min( rime_mass, max( hydromet(i,k,hm_metadata%iiri), zero ) )
+
+            hydromet_clipped(i,k,hm_metadata%iiqirim) = bounded_rime
+            hydromet_clipped(i,k,hm_metadata%iibirim) &
+              = hydromet(i,k,hm_metadata%iibirim) * ( bounded_rime / rime_mass )
+
+          else
+
+            hydromet_clipped(i,k,hm_metadata%iiqirim) = zero
+            hydromet_clipped(i,k,hm_metadata%iibirim) = zero
+
+          endif
+
+        enddo
+      enddo
+
+    endif
 
     return
 

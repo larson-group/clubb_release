@@ -1547,6 +1547,9 @@ def hole_filling_hm_one_lev(num_hm_fill, hm_one_lev):
         def print_hm_errors(original, filled, hole, mass):
             import numpy as np
             for index in np.ndindex(original.shape[:-1]):
+                # The source calls this routine only at levels with a hole.
+                if not np.any(original[index] < zero):
+                    continue
                 if abs(mass[index][0]) < eps:
                     print("Warning: One-level hole filling was not successful! total_mass ~= 0")
                     continue
@@ -1805,7 +1808,7 @@ def clip_hydromet_conc_mvr(
           hydromet_dim    ! Number of hydrometeor fields
 
         type (hm_metadata_type), intent(in) :: &
-              hm_metadata
+              hm_metadata ! Hydrometeor species, field roles and indices
 
         real( kind = core_rknd ), dimension(ngrdcol,nzt,hydromet_dim), intent(in) :: &
           hydromet    ! Mean of hydrometeor fields    [units vary]
@@ -1817,6 +1820,9 @@ def clip_hydromet_conc_mvr(
     from clubb_jax.src.CLUBB_core.constants_clubb import pi, rho_lw, rho_ice
     from clubb_jax.src.CLUBB_core.index_mapping import Nx2rx_hm_idx, mvr_hm_max
 
+
+    l_p3_rime = hm_metadata.iiri >= 0 and hm_metadata.iiqirim >= 0 \
+                and hm_metadata.iibirim >= 0
 
     # Preserve all mixing ratios; loop only over number concentrations.
     hydromet_clipped = hydromet
@@ -1837,6 +1843,25 @@ def clip_hydromet_conc_mvr(
             hydromet_clipped = hydromet_clipped.at[..., idx].set(
                 jnp.where(rx > 0.0, jnp.maximum(hydromet[..., idx], Nxm_min_coef * rx), 0.0)
             )
+
+    # Rime is part of total ice. Sampling error, transport and hole filling can
+    # leave more mean rime than total ice. Bound rime mass by total ice and
+    # scale rime volume by the same factor to retain rime density. Rime fields
+    # are zero when either their mass or volume is nonpositive.
+    if l_p3_rime:
+        rime_mass = hydromet[..., hm_metadata.iiqirim]
+        l_rimed = (rime_mass > 0.0) & (hydromet[..., hm_metadata.iibirim] > 0.0)
+        bounded_rime = jnp.minimum(rime_mass, jnp.maximum(hydromet[..., hm_metadata.iiri], 0.0))
+        # Divide by a safe rime mass where the result is discarded.
+        bounded_rime_volume = hydromet[..., hm_metadata.iibirim] * (
+            bounded_rime / jnp.where(l_rimed, rime_mass, 1.0)
+        )
+        hydromet_clipped = hydromet_clipped.at[..., hm_metadata.iiqirim].set(
+            jnp.where(l_rimed, bounded_rime, 0.0)
+        )
+        hydromet_clipped = hydromet_clipped.at[..., hm_metadata.iibirim].set(
+            jnp.where(l_rimed, bounded_rime_volume, 0.0)
+        )
     return hydromet_clipped
 
 

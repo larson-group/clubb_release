@@ -1,6 +1,7 @@
 // Compare CPU JAX kernels, statistics and model cases with the GNU Fortran reference.
 // From the repository root, load gcc/netcdf-fortran and run ./compile.py -debug -python,
-// then bash human_reviewed_tests/run_pytests.sh -jax; full comparisons are listed below.
+// then bash human_reviewed_tests/run_pytests.sh -jax; full comparisons are listed below,
+// including P3 microphysics on SILHS subcolumns in dycoms2_rf02_ds.
 // Record independent failures while allowing manual aborts to stop the pipeline.
 pipeline {
   agent any
@@ -120,6 +121,35 @@ pipeline {
             ulimit -s 8388608
             human_reviewed_tests/run_jax_vs_fortran_cases.py -debug 0 -cases dycoms2_rf02_ds -max_iters 140 -flag_group config_core_flags_wo_never_supported_jax_features_group -skip_default_flags -stats multi_col_stats
           ''' // Under flag10 and flag14, roundoff growth exceeds 1e-7 after about 150 steps, as it does between the -O0 and -O2 Fortran builds, so stop at 140 instead of 230.
+        }
+      }
+    }
+    stage('Jax vs Fortran: P3 with SILHS') {
+      steps {
+        catchError(buildResult: 'FAILURE', stageResult: 'FAILURE', catchInterruptions: false) {
+          sh '''
+            source /etc/profile.d/larson-group.sh
+            module load gcc netcdf-fortran
+            ulimit -s 8388608
+
+            #   l_cloud_sed=false            P3 sediments cloud water itself and rejects this flag.
+            #   lh_microphys_type: "interactive" enables silhs; running p3 without silhs produces wrong results
+            #   l_lh_importance_sampling and l_random_k_lh_start turned off because of l_lh_deterministic_test
+            # P3 output already differs at 1e-7 after the first step, as between the Fortran
+            # debug and release builds. With 3e-2 percent, local roundoff growth first fails
+            # after ~160 steps, so stop at 120.
+
+            human_reviewed_tests/run_jax_vs_fortran_cases.py -debug 0 -cases dycoms2_rf02_ds -max_iters 120 -bindiff_percent_threshold 3e-2 -override '{
+              "microphysics_setting.microphys_scheme": "p3",
+              "microphysics_setting.l_ice_microphys": true,
+              "microphysics_setting.l_cloud_sed": false,
+              "microphysics_setting.lh_microphys_type": "interactive",
+              "configurable_silhs_flags_nl.l_lh_deterministic_test": true,
+              "configurable_silhs_flags_nl.l_lh_importance_sampling": false,
+              "configurable_silhs_flags_nl.l_random_k_lh_start": false,
+              "microphysics_setting.p3_lookup_table_dir": "/home/pub/p3_microphys_input_table"
+            }'
+          '''
         }
       }
     }

@@ -48,6 +48,19 @@ lh_microphys_type = 3
 microphys_scheme = "none"  # khairoutdinov_kogan, simplified_ice, coamps, etc.
 l_hydromet_sed = ()  # Flag to sediment each mean hydrometeor field
 
+# Defaults for the P3 namelist settings below. init_microphys resets the
+# settings to these before each namelist read, so a value from one case does
+# not carry into the next case run in the same process.
+p3_iparam_default = 1
+p3_lookup_table_dir_default = "../input/p3_lookup_tables"
+
+# P3 warm-rain scheme for autoconversion and accretion: 1 = Seifert and Beheng (2001),
+# 2 = Beheng (1994), 3 = Khairoutdinov and Kogan (2000)
+p3_iparam = p3_iparam_default
+
+# Directory holding the P3 ice lookup table, relative to the run directory
+p3_lookup_table_dir = p3_lookup_table_dir_default
+
 # Timing and initial cloud-droplet properties.
 microphys_start_time = 0.0  # When to start the microphysics      [s]
 Nc0_in_cloud = 1.0e8  # Initial cloud droplet concentration    [num/m^3]

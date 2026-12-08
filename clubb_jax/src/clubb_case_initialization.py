@@ -263,10 +263,10 @@ def _check_unsupported_features(cfg: dict, flags, microphys_scheme: str,
     errors = []
 
     # --- Microphysics ---
-    if microphys_scheme not in {"none", "khairoutdinov_kogan", "morrison"}:
+    if microphys_scheme not in {"none", "khairoutdinov_kogan", "morrison", "p3"}:
         errors.append(
             f"microphys_scheme = '{microphys_scheme}' is not supported "
-            "(supported: none, khairoutdinov_kogan, morrison)."
+            "(supported: none, khairoutdinov_kogan, morrison, p3)."
         )
 
     # --- Radiation ---
@@ -1681,6 +1681,20 @@ def restart_clubb(
             input_fields.l_input_Nim = False
             input_fields.l_input_rgm = False
         input_fields.l_input_Nccnm = False
+        if parameters_microphys.l_predict_Nc:
+            input_fields.l_input_Ncm = True
+        else:
+            input_fields.l_input_Ncm = False
+
+    elif microphys_scheme == "p3":
+        # The rime fields have no input files
+        input_fields.l_input_rrm = True
+        input_fields.l_input_rsm = False
+        input_fields.l_input_rim = parameters_microphys.l_ice_microphys
+        input_fields.l_input_rgm = False
+        input_fields.l_input_Nccnm = False
+        input_fields.l_input_Nrm = True
+        input_fields.l_input_Nim = parameters_microphys.l_ice_microphys
         if parameters_microphys.l_predict_Nc:
             input_fields.l_input_Ncm = True
         else:

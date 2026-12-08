@@ -90,6 +90,15 @@ Use single-dash options with underscores. `-h` or `-help` shows accepted values.
 | `-priority_variables` | Plot only variables with the 'priority' key. |
 | `-sam_style_budgets` | Lump together certain CLUBB budget terms so that the relevant CLUBB budgets look comparable to SAM's budgets. |
 
+### Finding a plot
+
+With the default .png output, the browser's find (Ctrl+F) in `index.html` and
+a PDF viewer's search in the `-pdf` output find plots by panel title, axis
+label or CLUBB variable name, e.g. "skewness" or "Skw_zt". Each panel stores
+this text in its .png file, and the gallery and PDF write it invisibly over the
+plot. Galleries built from .png files made before this change, and .svg or
+.eps output, are not searchable.
+
 ## Python dependencies
 Run `pyplotgen.py` normally. It uses uv to prepare the shared CLUBB Python
 environment with its plotting packages on first use; no manual installation is

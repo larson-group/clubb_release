@@ -1076,3 +1076,75 @@ def copy_X_nl_into_hydromet_all_pts(
         else jnp.zeros((ngrdcol, num_samples, nzt))
     )
     return hydromet_all_points, Ncn_all_points
+
+
+# -----------------------------------------------------------------------------
+def construct_p3_rime_samples(
+    nzt, ngrdcol, num_samples, pdf_dim, hydromet_dim,  # In
+    hm_metadata, hydromet,                             # In
+    X_nl_all_levs,                                     # InOut
+):
+    """Construct P3 rime mass and volume from prepared total ice samples using
+    the grid-mean rime mass fraction and density. Update the rime PDF slots
+    before sample statistics and microphysics consume them. Other samples
+    are unchanged. Without a sampled total ice field, use mean total ice.
+
+    JAX adaptation: a traced kernel cannot ERROR STOP, so the source's
+    per-level assertions return as a per-column error mask for the caller's
+    ErrInfo. The missing-index assertion is static and raises on the host.
+
+    Arguments:
+        nzt: Number of thermodynamic levels [-]
+        ngrdcol: Number of model columns [-]
+        num_samples: Number of SILHS samples [-]
+        pdf_dim: Number of PDF variables [-]
+        hydromet_dim: Number of hydrometeor fields [-]
+        hm_metadata: Hydrometeor species and PDF indices
+        hydromet: Grid-mean hydrometeor fields [units vary]
+        X_nl_all_levs: Prepared PDF samples; replace rime mass and volume [units vary]
+
+    Returns:
+        X_nl_all_levs, l_error (ngrdcol,)
+    """
+    if hm_metadata.iiri < 0 or hm_metadata.iiqirim < 0 or hm_metadata.iibirim < 0:
+        return X_nl_all_levs, jnp.zeros((ngrdcol,), dtype=bool)
+
+    if hm_metadata.iiPDF_qirim < 0 or hm_metadata.iiPDF_birim < 0:
+        raise ValueError("P3 SILHS assertion failed: missing rime PDF indices.")
+
+    ri = hydromet[..., hm_metadata.iiri]
+    qirim = hydromet[..., hm_metadata.iiqirim]
+    birim = hydromet[..., hm_metadata.iibirim]
+
+    # Source assertion: mean rime mass exceeds total ice mass.
+    l_error = jnp.any(qirim > ri, axis=1)
+
+    # Absent/unrimed ice or a nonpositive volume cannot define rime density.
+    l_rimed = (ri > 0.0) & (qirim > 0.0) & (birim > 0.0)
+
+    # Use the grid-mean rime mass fraction and rime density.
+    rime_mass_fraction = qirim / jnp.where(l_rimed, ri, 1.0)
+    rime_density = qirim / jnp.where(l_rimed, birim, 1.0)
+
+    if hm_metadata.iiPDF_ri >= 0:
+        ice_sample = X_nl_all_levs[..., hm_metadata.iiPDF_ri]
+    else:
+        ice_sample = jnp.broadcast_to(ri[:, None, :], (ngrdcol, num_samples, nzt))
+
+    # Source assertion: negative sampled total ice.
+    l_error |= jnp.any(l_rimed[:, None, :] & (ice_sample < 0.0), axis=(1, 2))
+
+    # Rime mass sample = mean rime mass fraction * total ice sample.
+    qirim_sample = rime_mass_fraction[:, None, :] * ice_sample
+
+    # Rime volume sample = rime mass sample / mean rime density.
+    birim_sample = qirim_sample / jnp.where(l_rimed, rime_density, 1.0)[:, None, :]
+
+    l_rimed = l_rimed[:, None, :]
+    X_nl_all_levs = X_nl_all_levs.at[..., hm_metadata.iiPDF_qirim].set(
+        jnp.where(l_rimed, qirim_sample, 0.0)
+    )
+    X_nl_all_levs = X_nl_all_levs.at[..., hm_metadata.iiPDF_birim].set(
+        jnp.where(l_rimed, birim_sample, 0.0)
+    )
+    return X_nl_all_levs, l_error

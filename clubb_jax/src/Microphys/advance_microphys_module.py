@@ -253,8 +253,8 @@ def advance_microphys(
                 * Lv,
             )
 
-            # Morrison supplies its own surface precipitation from core fallout.
-            if parameters_microphys.microphys_scheme != "morrison":
+            # Morrison and P3 sediment rain themselves and output precip_rate_sfc.
+            if parameters_microphys.microphys_scheme not in ("morrison", "p3"):
                 stats = stats.update(
                     "precip_rate_sfc",
                     jnp.maximum(
@@ -461,14 +461,6 @@ def advance_hydrometeor(
 
     for i in range(hydromet_dim):
         name = hm_metadata.hydromet_list[i]
-
-        # Sub-tolerance hydrometeors at the lower boundary sediment out of the
-        # domain rather than being conserved in the atmospheric column.
-        hydromet = hydromet.at[:, 0, i].set(
-            jnp.where(
-                hydromet[:, 0, i] < hm_metadata.hydromet_tol[i], zero_threshold, hydromet[:, 0, i]
-            )
-        )
 
         # Reconstruct the overall variance using the saved variance/mean ratio.
         hydromet_zm = jnp.maximum(zt2zm(gr.nzm, gr.nzt, gr.ngrdcol, gr, hydromet[..., i]), 0.0)

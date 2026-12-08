@@ -25,7 +25,7 @@ Understanding:
 import sys
 from pathlib import Path
 from clubb_jax.src.CLUBB_core.error_code import clubb_at_least_debug_level
-from dataclasses import fields
+from dataclasses import fields, replace
 import importlib
 import json
 import jax
@@ -35,6 +35,8 @@ from clubb_jax.src.SILHS import parameters_silhs
 from clubb_jax.src.Microphys import parameters_microphys as parameters
 from clubb_jax.src.Microphys.KK_microphys import parameters_KK
 from clubb_jax.src.Microphys.Morrison_microphys import module_mp_graupel
+from clubb_jax.src.Microphys.p3_microphys_module import p3_microphys_init, p3_ice_tol
+from clubb_jax.src.CLUBB_core.constants_clubb import ri_tol
 from clubb_jax.src.CLUBB_core.file_functions import read_namelist
 from clubb_jax.src.Input_fields.corr_varnce_input_reader import read_correlation_matrix
 from clubb_jax.src.CLUBB_core.corr_varnce_module import (
@@ -182,6 +184,8 @@ def init_microphys(
         "l_silhs_KK_convergence_adj_mean",
         "microphys_start_time",
         "Nc0_in_cloud",
+        "p3_iparam",
+        "p3_lookup_table_dir",
     ):
         if name.lower() in cfg:
             setattr(parameters, name, cfg[name.lower()])
@@ -198,6 +202,7 @@ def init_microphys(
     )
     if cfg.get("l_morr_xp2_mc", False):
         raise ValueError("l_morr_xp2_mc is not implemented in the JAX Morrison interface")
+    # The source reads these flags only when setting up Morrison.
     for name in (
         "l_hail",
         "l_seifert_beheng",
@@ -205,15 +210,15 @@ def init_microphys(
         "l_cloud_edge_activation",
         "l_fix_pgam",
     ):
-        if cfg.get(name, False):
+        if parameters.microphys_scheme == "morrison" and cfg.get(name, False):
             raise ValueError(f"{name} is not implemented in the JAX Morrison configuration")
     if parameters.lh_microphys_type not in (1, 2, 3):
         raise ValueError("Unknown lh_microphys_type")
 
     # Validate sampled-microphysics configuration before allocation/timestepping.
     if parameters.lh_microphys_type != parameters.lh_microphys_disabled:
-        if parameters.microphys_scheme not in ("khairoutdinov_kogan", "morrison"):
-            raise ValueError("SILHS requires KK or Morrison microphysics")
+        if parameters.microphys_scheme not in ("khairoutdinov_kogan", "morrison", "p3"):
+            raise ValueError("SILHS requires KK, Morrison or P3 microphysics")
         if (
             parameters.microphys_scheme == "khairoutdinov_kogan"
             and not parameters.l_local_kk
@@ -222,12 +227,38 @@ def init_microphys(
             raise ValueError("Interactive SILHS requires l_local_kk = true for KK microphysics")
         if parameters.lh_num_samples < 1 or parameters.lh_sequence_length < 1:
             raise ValueError("SILHS sample count and sequence length must be positive")
+        # The P3/LH coupling currently requires prescribed cloud droplet number.
+        # Its predicted-droplet-number budget has not been validated.
+        # Ice samples retain the grid-mean rime fraction and density.
+        if parameters.microphys_scheme == "p3" and parameters.l_predict_Nc:
+            raise ValueError("LH sampling with p3 microphysics requires l_predict_Nc = .false.")
+
+    # P3 assumes each grid box is fully cloudy or clear and uses no cloud
+    # fraction. Only interactive SILHS samples meet that assumption; otherwise
+    # the microphysics that feeds back runs on partly cloudy grid means.
+    if (
+        parameters.microphys_scheme == "p3"
+        and parameters.lh_microphys_type != parameters.lh_microphys_interactive
+    ):
+        for line in (
+            "==================================================================",
+            "WARNING: P3 microphysics is running without interactive SILHS.",
+            "P3 uses no cloud fraction: it treats each grid box as fully",
+            "cloudy, but here it receives CLUBB's partly cloudy grid means.",
+            "Rain formation and evaporation will likely be wrong. With the",
+            "default Seifert and Beheng (2001) scheme, autoconversion is",
+            "too small by about the cloud fraction (10x at 10% cloud).",
+            'Use lh_microphys_type = "interactive" so that P3 runs on SILHS',
+            "samples, which are fully cloudy or clear at each level.",
+            "==================================================================",
+        ):
+            print(" " + line, file=sys.stderr)
     if (
         parameters.l_silhs_KK_convergence_adj_mean
         and parameters.microphys_scheme != "khairoutdinov_kogan"
     ):
         raise ValueError("l_silhs_KK_convergence_adj_mean requires KK microphysics")
-    if parameters.microphys_scheme not in ("none", "khairoutdinov_kogan", "morrison"):
+    if parameters.microphys_scheme not in ("none", "khairoutdinov_kogan", "morrison", "p3"):
         raise ValueError(f"Unsupported microphys_scheme: {parameters.microphys_scheme}")
 
     # Initialize hydrometeor metadata and prescribed in-precipitation variances.
@@ -332,6 +363,8 @@ def init_microphys(
             ("aer_sig1", 1.2), ("aer_sig2", 1.7), ("pgam_fixed", 5.0),
         ):
             report.append(f"{name} = {float(np.float32(cfg.get(name, default)))}")
+        report.append(f"p3_iparam = {parameters.p3_iparam}")
+        report.append(f"p3_lookup_table_dir = {str(parameters.p3_lookup_table_dir).strip()}")
         from clubb_jax.src.CLUBB_core.precipitation_fraction import precip_frac_calc_type
 
         report.extend([
@@ -383,6 +416,29 @@ def init_microphys(
         if parameters.l_cloud_sed:
             raise ValueError("Morrison includes cloud sedimentation; l_cloud_sed must be false")
         parameters.l_hydromet_sed = (False,) * hydromet_dim
+    elif parameters.microphys_scheme == "p3":
+        if parameters.l_cloud_sed:
+            print(
+                "P3 microphysics sediments cloud water itself,"
+                " therefore l_cloud_sed should be set to .false.",
+                file=sys.stderr,
+            )
+            raise SystemExit("Fatal error.")
+
+        # P3 has one free ice category instead of snow and graupel
+        iirr, iiNr, hydromet_dim = 0, 1, 2
+        if parameters.l_ice_microphys:
+            iiri, iiNi, iiqirim, iibirim, hydromet_dim = 2, 3, 4, 5, 6
+
+        # Sedimentation is handled within the P3 microphysics
+        parameters.l_hydromet_sed = (False,) * hydromet_dim
+
+        # The directory is relative to the Fortran standalone's run directory,
+        # run_scripts, against which the case input files are also resolved.
+        p3_lookup_table_dir = Path(str(parameters.p3_lookup_table_dir).strip())
+        if not p3_lookup_table_dir.is_absolute():
+            p3_lookup_table_dir = Path(__file__).resolve().parents[3] / "run_scripts" / p3_lookup_table_dir
+        p3_microphys_init(parameters.p3_iparam, p3_lookup_table_dir.resolve())
     elif parameters.microphys_scheme == "khairoutdinov_kogan":
         if parameters.l_predict_Nc:
             raise ValueError("Khairoutdinov-Kogan does not support l_predict_Nc")
@@ -401,6 +457,15 @@ def init_microphys(
         hmp2_ip_on_hmm2_ip_slope_type(**slope),        # In
         hmp2_ip_on_hmm2_ip_intrcpt_type(**intercept),  # In
     )
+
+    # P3 nucleates ice in amounts far below ri_tol, which CLUBB would remove each
+    # timestep, so the ice tolerances are scaled down to P3's smallest ice mass.
+    if iiqirim >= 0:
+        hydromet_tol = np.array(hm_metadata.hydromet_tol, copy=True)
+        for index in (iiri, iiNi, iiqirim, iibirim):
+            hydromet_tol[index] = hydromet_tol[index] * p3_ice_tol / ri_tol
+        hm_metadata = replace(hm_metadata, hydromet_tol=hydromet_tol)
+
     if corr_file_cloud or corr_file_below:
         if not (corr_file_cloud and corr_file_below
                 and Path(corr_file_cloud).is_file() and Path(corr_file_below).is_file()):

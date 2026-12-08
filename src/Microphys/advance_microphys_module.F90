@@ -887,25 +887,6 @@ module advance_microphys_module
                                      rho_ds_zt, exner, fill_holes_type, & ! Intent(in)
                                      stats, thlm_mc, rvm_mc, hydromet ) ! Intent(inout)
 
-    ! The lower-boundary tolerance can remove either rime property. Remove
-    ! mass and volume together before computing their variances and fluxes.
-    if ( hm_metadata%iiqirim > 0 .and. hm_metadata%iibirim > 0 ) then
-
-      do i = 1, ngrdcol
-
-        if ( hydromet(i,1,hm_metadata%iiqirim) < hm_metadata%hydromet_tol(hm_metadata%iiqirim) &
-             .or. hydromet(i,1,hm_metadata%iibirim) &
-                  < hm_metadata%hydromet_tol(hm_metadata%iibirim) ) then
-
-          hydromet(i,1,hm_metadata%iiqirim) = zero
-          hydromet(i,1,hm_metadata%iibirim) = zero
-
-        endif
-
-      enddo
-
-    endif
-
     ! Loop over each type of precipitating hydrometeor and calculate hydrometeor
     ! covariances (<w'hm'> and <V_hm'hm'>) and other quantities requiring the
     ! value of hydromet (<hm>) from the (t+1) timestep.
@@ -935,15 +916,6 @@ module advance_microphys_module
           endif
 
        endif ! hydromet(:,:,ihm) < 0
-
-       ! Lower boundary condition
-       ! Hydrometeors that are below the model lower boundary level have
-       ! sedimented out of the model domain, and is not conserved.
-       do i = 1, ngrdcol
-          if ( hydromet(i,1,ihm) < hm_metadata%hydromet_tol(ihm) ) then
-             hydromet(i,1,ihm) = zero_threshold
-          endif
-       enddo
 
        ! Calculate the value of <hm'^2> (hydrometp2).  This is based on the
        ! ratio of <hm'^2> / <hm>^2 (ratio_hmp2_on_hmm2) that was saved before

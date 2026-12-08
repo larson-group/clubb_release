@@ -33,7 +33,7 @@ class Panel:
 
     def __init__(self, plots, bkgrnd_rcm, altitude_bkgrnd_rcm, start_alt_idx, end_alt_idx,
                  panel_type="profile", title="Unnamed panel", dependent_title="dependent variable", sci_scale = None,
-                 centered = False, bkgrnd_rcm_flag = False):
+                 centered = False, bkgrnd_rcm_flag = False, var_names=()):
         """
         Creates a new panel
 
@@ -51,6 +51,8 @@ class Panel:
         :param centered: If True, the Panel will be centered around 0.
             Profile plots are usually centered, while budget plots are not.
         :param bkgrnd_rcm_flag: Show a height-based "contour" plot of time-averaged rcm behind CLUBB profiles.
+        :param var_names: CLUBB names of the plotted variable(s), stored in the image so that the HTML gallery
+            can make them searchable.
         """
         self.panel_type = panel_type
         self.all_plots = plots
@@ -66,6 +68,7 @@ class Panel:
         self.sci_scale = sci_scale
         self.centered = centered
         self.bkgrnd_rcm_flag = bkgrnd_rcm_flag
+        self.var_names = list(var_names)
 
     def __init_axis_titles__(self):
         """
@@ -295,8 +298,34 @@ class Panel:
         rel_filename = output_folder + "/" +casename+'/' + filename
         rel_filename = clean_path(rel_filename)
         # Save image file
-        plt.savefig(rel_filename + image_extension, dpi=Style_definitions.IMG_OUTPUT_DPI)
+        plt.savefig(rel_filename + image_extension, dpi=Style_definitions.IMG_OUTPUT_DPI,
+                    metadata=self.__searchMetadata__(image_extension))
         plt.close()
+
+    def __searchMetadata__(self, image_extension):
+        """
+        Returns the text metadata to store in a PNG image, or None for other image formats.
+
+        The HTML gallery reads the Title and Description entries back and writes them as invisible text over the
+        image, so that a browser's find (Ctrl+F) finds the panel by its title, axis label or variable names.
+
+        The Description holds the axis label's symbol (without the units in brackets) and the variable names, each
+        word only once and only if the title does not already contain it, so that each search term matches a panel
+        as rarely as possible.
+
+        :param image_extension: File extension of the image being saved, e.g. ".png"
+        :return: Dictionary of PNG text entries, or None
+        """
+        if image_extension != ".png":
+            return None
+        symbol = self.dependent_title.split("[")[0]
+        known_words = [word.strip(",.:;()") for word in self.title.split()]
+        extra_words = []
+        for word in (symbol + " " + " ".join(self.var_names)).split():
+            if word not in known_words:
+                known_words.append(word)
+                extra_words.append(word)
+        return {"Title": self.title, "Description": " ".join(extra_words)}
 
     def __removeInvalidFilenameChars__(self, filename):
         """

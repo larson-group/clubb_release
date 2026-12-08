@@ -145,7 +145,10 @@ def pdf_hydromet_microphys_prep(
             generate_silhs_sample_api,
             clip_transform_silhs_output_api,
         )
-        from clubb_jax.src.SILHS.latin_hypercube_driver_module import stats_accumulate_lh_api
+        from clubb_jax.src.SILHS.latin_hypercube_driver_module import (
+            construct_p3_rime_samples,
+            stats_accumulate_lh_api,
+        )
 
         def compute_subcolumns(_):
             # Timestep-dependent seed: source convention supports repeatable restarts.
@@ -179,6 +182,16 @@ def pdf_hydromet_microphys_prep(
                     X_nl,                                                  # InOut
                     pdf_params, l_use_Ncn_to_Nc,                           # In
                 )
+                rime_err = jnp.zeros((ngrdcol,), dtype=bool)
+                if parameters_microphys.microphys_scheme == "p3":
+                    # Derive rime properties from the final ice samples before statistics
+                    # and microphysics read the prepared sample array.
+                    clipped, rime_err = construct_p3_rime_samples(
+                        gr.nzt, ngrdcol, parameters_microphys.lh_num_samples,  # In
+                        pdf_dim, hydromet_dim,                                 # In
+                        hm_metadata, hydromet,                                 # In
+                        clipped,                                               # InOut
+                    )
                 clipped_stats = stats_accumulate_lh_api(
                     gr, gr.nzt, ngrdcol, parameters_microphys.lh_num_samples, pdf_dim,  # In
                     rho_ds_zt,                                                          # In
@@ -189,18 +202,21 @@ def pdf_hydromet_microphys_prep(
                     Nc,                                                                 # In
                     sample_stats,                                                       # InOut
                 )
-                return clipped_stats, clipped, rt, thl, rc, rv, Nc
+                return clipped_stats, rime_err, clipped, rt, thl, rc, rv, Nc
 
             def failed_sampling(_):
                 zero = jnp.zeros_like(weights)
-                return sample_stats, X_nl, zero, zero, zero, zero, zero
+                no_err = jnp.zeros((ngrdcol,), dtype=bool)
+                return sample_stats, no_err, X_nl, zero, zero, zero, zero, zero
 
-            sample_stats, X_nl, rt, thl, rc, rv, Nc = jax.lax.cond(
+            sample_stats, rime_err, X_nl, rt, thl, rc, rv, Nc = jax.lax.cond(
                 sample_err.any_fatal() & clubb_at_least_debug_level(0),
                 failed_sampling,
                 clip_subcolumns,
                 operand=None,
             )
+            # Source P3 rime ERROR STOPs return as fatal column status.
+            sample_err = sample_err.set_fatal(rime_err)
             return sample_stats, sample_err, X_nl, X_comp, weights, rt, thl, rc, rv, Nc, next_state
 
         def failed_setup(_):

@@ -2510,6 +2510,25 @@ module latin_hypercube_driver_module
     ! host, then update the device copy for subsequent sample consumers.
     !$acc update host( X_nl_all_levs ) if_present
 
+
+  ! We want our "samples" of total ice, rime mass (qirim), and rime volume (birim) to be consistent with each other. (rime mass < total ice mass always)
+  ! To ensure this, we calculate the rime mass fraction and rime density based on grid-mean values.
+  ! Then we draw a sample of total ice. Then we use these quantities to diagnose rime mass and rime volume.
+
+   ! Idea:
+
+   ! Sample total ice mass.
+
+   ! Use the grid-mean rime fraction:
+   ! fraction = mean rime mass / mean total ice mass
+
+   ! Sample rime mass = fraction × sampled total ice mass.
+
+   ! Use the grid-mean rime density:
+   ! density = mean rime mass / mean rime volume
+
+   ! Sample rime volume = sample rime mass / density.
+
     do k = 1, nzt
       do i = 1, ngrdcol
 
@@ -2531,6 +2550,9 @@ module latin_hypercube_driver_module
 
             if ( hm_metadata%iiPDF_ri > 0 ) then
               ice_sample = X_nl_all_levs(i,sample,k,hm_metadata%iiPDF_ri)
+              
+              ! If we have chosen to sample ice, use the sampled value.
+              ! Otherwise, use the grid-mean value.
             else
               ice_sample = hydromet(i,k,hm_metadata%iiri)
             endif

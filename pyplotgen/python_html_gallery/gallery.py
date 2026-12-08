@@ -5,6 +5,7 @@
 import datetime
 import fnmatch
 import glob
+import html
 import multiprocessing
 import os
 import random
@@ -77,6 +78,20 @@ def OrganizeRoot(output_folder,file_extension=".png"):
                 logToFile('%s already exists' % os.path.join(datehour, jpg))
 
 
+def SearchText(image_path):
+    """
+    Returns the panel title, axis label and variable names that pyplotgen stored in a PNG image (see
+    Panel.__searchMetadata__), or '' if there are none. The HTML gallery and the PDF write this text invisibly
+    over the image so that find (Ctrl+F) can find the plot.
+    """
+    try:
+        with Image.open(image_path) as image:
+            text = getattr(image, 'text', {})
+            return ' '.join(text[key] for key in ('Title', 'Description') if key in text)
+    except OSError:
+        return ''
+
+
 def GenerateHtmlImages(page, jpgs, file_extension):
     """
     Creates HTML image elements
@@ -91,7 +106,8 @@ def GenerateHtmlImages(page, jpgs, file_extension):
     for jpg in jpgs:
         jpg = page + '/' + jpg
         if file_extension in {'.png','.svg','.eps'}:
-            url_imgs.append(static_varbles.url_img % (jpg, jpg, jpg))
+            search_text = html.escape(SearchText(jpg)) if file_extension == '.png' else ''
+            url_imgs.append(static_varbles.url_img % (jpg, jpg, jpg, search_text))
         elif file_extension in {'.mp4','.avi'}:
             url_imgs.append(static_varbles.url_mov % (jpg))
     return url_imgs
