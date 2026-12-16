@@ -3864,10 +3864,11 @@ module clubb_driver
         !$acc              pdf_params%varnce_w_1, pdf_params%varnce_w_2 ) 
 
         ! Call microphysics scheme and produce microphysics tendencies.
-        call calc_microphys_scheme_tendcies( gr, ngrdcol, dt_main, time_current, &        ! In
+        call calc_microphys_scheme_tendcies( gr, ngrdcol, itime, dt_main, time_current, &  ! In
                                 pdf_dim, hydromet_dim, runtype, &                         ! In
                                 thlm, p_in_Pa, exner, rho, rho_zm, rtm, &                 ! In
                                 rcm, cloud_frac, wm_zt, wm_zm, wp2, wp3, &                ! In
+                                up2, vp2, invrs_tau_zm, &                                 ! In
                                 clubb_params, &                                            ! In
                                 hydromet, Nc_in_cloud, &                                  ! In
                                 hm_metadata, &                                            ! In

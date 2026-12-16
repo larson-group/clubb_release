@@ -35,6 +35,7 @@ DEFAULT_FLAGS = {
     "l_fill_holes_test": True,
     "l_cubic_solve_test": True,
     "l_p3_silhs_rime_test": True,
+    "l_p3_diss_sample_test": True,
 }
 
 # Mapping from CLI flag → namelist variable
@@ -55,6 +56,7 @@ TEST_OPTIONS = {
     "w_up_in_cloud_test": "l_w_up_in_cloud_test",
     "cubic_solve_test": "l_cubic_solve_test",
     "p3_silhs_rime_test": "l_p3_silhs_rime_test",
+    "p3_diss_sample_test": "l_p3_diss_sample_test",
 }
 
 # --------------------------------------------------------------------------

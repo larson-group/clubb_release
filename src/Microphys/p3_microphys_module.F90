@@ -73,6 +73,7 @@ module p3_microphys_module
   implicit none
 
   public :: p3_microphys_init, &
+            calc_p3_mean_eddy_diss_rate, sample_p3_eddy_diss_rate, &
             p3_microphys_driver, &
             p3_ice_tol
 
@@ -93,19 +94,21 @@ module p3_microphys_module
   contains
 
   !=============================================================================
-  subroutine p3_microphys_init( p3_iparam, p3_lookup_table_dir )
+  subroutine p3_microphys_init( p3_iparam, p3_lookup_table_dir, l_p3_turbcoal )
 
     ! Description:
-    ! Set P3's warm-rain scheme and read its ice lookup table. P3 initializes
-    ! only once per process, so a later call must use the same warm-rain scheme.
+    ! Set P3's warm-rain scheme and turbulent coalescence switch and read its
+    ! ice lookup table. P3 initializes only once per process, so a later call
+    ! must use the same warm-rain scheme.
     !
     ! References:
     ! None
     !-----------------------------------------------------------------------
 
     use module_mp_p3, only: &
-        p3_init,    & ! Procedure(s)
-        iparam_host   ! Variable(s)
+        p3_init,      & ! Procedure(s)
+        iparam_host,  & ! Variable(s)
+        log_turbcoal
 
     use constants_clubb, only: &
         fstderr ! Constant(s)
@@ -122,11 +125,18 @@ module p3_microphys_module
     character(len=*), intent(in) :: &
       p3_lookup_table_dir ! Directory holding the P3 ice lookup table
 
+    logical, intent(in) :: &
+      l_p3_turbcoal ! Apply SO16 turbulent coalescence in P3
+
     !--------------------------- Local Variables ---------------------------
     integer :: &
       p3_status ! Status returned by p3_init; 0 is success [-]
 
     !--------------------------- Begin Code ---------------------------
+
+    ! P3 applies turbulent coalescence wherever log_turbcoal is set, and then
+    ! requires the dissipation rate in every call
+    log_turbcoal = l_p3_turbcoal
 
     if ( p3_iparam_initialized > 0 ) then
 
@@ -159,6 +169,165 @@ module p3_microphys_module
   end subroutine p3_microphys_init
 
   !=============================================================================
+  subroutine calc_p3_mean_eddy_diss_rate( gr, ngrdcol, p3_diss_coef,     & ! In
+                                          wp2, up2, vp2, invrs_tau_zm,   & ! In
+                                          mean_eddy_diss_rate )            ! Out
+
+    ! Description:
+    ! Compute the mean eddy dissipation rate for P3's turbulent coalescence:
+    ! p3_diss_coef times CLUBB's turbulent kinetic energy, (wp2 + up2 + vp2)/2,
+    ! times its inverse dissipation time, interpolated from momentum to
+    ! thermodynamic levels. Negative values are set to zero.
+
+    use clubb_precision, only: core_rknd
+    use constants_clubb, only: one_half, zero
+    use grid_class, only: grid, zm2zt_api
+
+    implicit none
+
+    !--------------------------- Input Variables ---------------------------
+    type(grid), intent(in) :: gr ! CLUBB vertical grid
+    integer, intent(in) :: ngrdcol ! Number of columns [-]
+
+    real( kind = core_rknd ), intent(in) :: &
+      p3_diss_coef ! Tuning factor on CLUBB's TKE dissipation rate [-]
+
+    real( kind = core_rknd ), intent(in), dimension(ngrdcol,gr%nzm) :: &
+      wp2, &          ! Vertical velocity variance [m^2/s^2]
+      up2, &          ! Zonal velocity variance [m^2/s^2]
+      vp2, &          ! Meridional velocity variance [m^2/s^2]
+      invrs_tau_zm    ! Inverse TKE dissipation time [1/s]
+
+    !--------------------------- Output Variables ---------------------------
+    real( kind = core_rknd ), intent(out), dimension(ngrdcol,gr%nzt) :: &
+      mean_eddy_diss_rate ! Mean eddy dissipation rate on thermodynamic levels [m^2/s^3]
+
+    !--------------------------- Local Variables ---------------------------
+    real( kind = core_rknd ), dimension(ngrdcol,gr%nzm) :: &
+      mean_eddy_diss_rate_zm ! Mean eddy dissipation rate on momentum levels [m^2/s^3]
+
+    !--------------------------- Begin Code ---------------------------
+    mean_eddy_diss_rate_zm = max( zero, p3_diss_coef * one_half * ( wp2 + up2 + vp2 ) &
+                                        * invrs_tau_zm )
+
+    mean_eddy_diss_rate = max( zero, zm2zt_api( gr%nzm, gr%nzt, ngrdcol, gr, &
+                                                mean_eddy_diss_rate_zm, zt_min = zero ) )
+
+  end subroutine calc_p3_mean_eddy_diss_rate
+
+  !=============================================================================
+  subroutine sample_p3_eddy_diss_rate( nzt, ngrdcol, num_samples,           & ! In
+                                       itime, lh_seed, p3_dissp2_on_dissm2, & ! In
+                                       mean_eddy_diss_rate,                 & ! In
+                                       lh_eddy_diss_rate )                    ! Out
+
+    ! Description:
+    ! Sample a lognormal eddy dissipation rate for each SILHS sample, for P3's
+    ! turbulent coalescence. The rates are independent of the other sampled
+    ! fields: each sample is assumed to be equally likely to be turbulent or
+    ! calm, whether it is cloudy or not.
+    !
+    ! Each sample gets one uniform variate per column, used at every level, so
+    ! a sample is turbulent or calm throughout its depth. This matches SILHS's
+    ! default maximum vertical overlap in cloud (l_max_overlap_in_cloud). The
+    ! variates form a Latin hypercube sample: (0,1) is split into num_samples
+    ! equal strata, each sample gets one stratum in random order and a random
+    ! point within it. With z the standard normal value of the variate and
+    ! s2 the variance of ln(eddy dissipation rate),
+    !
+    !   lh_eddy_diss_rate = mean_eddy_diss_rate * exp( sqrt(s2) * z - s2/2 ),
+    !   s2 = ln( 1 + p3_dissp2_on_dissm2 ).
+    !
+    ! Subtracting s2/2 in the exponent keeps the mean of the samples equal to
+    ! mean_eddy_diss_rate, and their variance divided by the squared mean is
+    ! p3_dissp2_on_dissm2. The default 1.72 (s2 = 1) follows the CAMP2Ex
+    ! analysis in issue #1359.
+    !
+    ! The random numbers are seeded from lh_seed and itime, so they are
+    ! reproducible, including in restarted runs, and differ from SILHS's own
+    ! random numbers. SILHS reseeds the generator before its next use.
+
+    use clubb_precision, only: core_rknd
+    use constants_clubb, only: one, one_half
+    use parameters_silhs, only: single_prec_thresh
+    use generate_uniform_sample_module, only: rand_permute, choose_permuted_random
+    use mt95, only: genrand_init_api, genrand_intg
+    use transform_to_pdf_module, only: cdfnorminv
+
+    implicit none
+
+    !--------------------------- Input Variables ---------------------------
+    integer, intent(in) :: &
+      nzt,         & ! Number of thermodynamic levels [-]
+      ngrdcol,     & ! Number of columns [-]
+      num_samples, & ! Number of SILHS samples [-]
+      itime          ! Timestep index [-]
+
+    integer( kind = genrand_intg ), intent(in) :: &
+      lh_seed ! SILHS random number seed [-]
+
+    real( kind = core_rknd ), intent(in) :: &
+      p3_dissp2_on_dissm2 ! Variance of the eddy dissipation rate / squared mean [-]
+
+    real( kind = core_rknd ), intent(in), dimension(ngrdcol,nzt) :: &
+      mean_eddy_diss_rate ! Mean eddy dissipation rate [m^2/s^3]
+
+    !--------------------------- Output Variables ---------------------------
+    real( kind = core_rknd ), intent(out), dimension(ngrdcol,num_samples,nzt) :: &
+      lh_eddy_diss_rate ! Eddy dissipation rate of each sample [m^2/s^3]
+
+    !--------------------------- Local Variables ---------------------------
+    real( kind = core_rknd ), dimension(ngrdcol,num_samples,1,1) :: &
+      X_u ! Uniform variate of each sample, in (0,1) [-]
+
+    real( kind = core_rknd ), dimension(1,ngrdcol,1,num_samples) :: &
+      stdized_normal_sample ! Standard normal value of each variate [-]
+
+    real( kind = core_rknd ) :: &
+      ln_var ! Variance of ln(eddy dissipation rate) [-]
+
+    integer, dimension(num_samples) :: &
+      strata ! Stratum of each sample, from 0 to num_samples-1 [-]
+
+    integer :: i, k, sample ! Column, level and sample indices [-]
+
+    !--------------------------- Begin Code ---------------------------
+
+    ! An array seed starts a different random sequence than SILHS's scalar seed.
+    call genrand_init_api( put = [lh_seed, int( itime, kind = genrand_intg )] )
+
+    ! Latin hypercube sample of one uniform variate per sample and column,
+    ! kept away from 0 and 1 where the normal quantile is infinite. Scaling a
+    ! uniform variate into the top stratum can round it to exactly 1.
+    do i = 1, ngrdcol
+      call rand_permute( num_samples, strata )
+      do sample = 1, num_samples
+        X_u(i,sample,1,1) = max( single_prec_thresh, &
+                                 min( one - single_prec_thresh, &
+                                      choose_permuted_random( num_samples, strata(sample) ) ) )
+      end do
+    end do
+
+    call cdfnorminv( 1, 1, ngrdcol, num_samples, X_u, & ! In
+                     stdized_normal_sample )            ! Out
+
+    ! For a lognormal variable, variance / squared mean = exp(s2) - 1, where s2
+    ! is the variance of its logarithm. Invert this for s2.
+    ln_var = log( one + p3_dissp2_on_dissm2 )
+
+    ! Same variate at every level (maximum vertical overlap)
+    do k = 1, nzt
+      do sample = 1, num_samples
+        do i = 1, ngrdcol
+          lh_eddy_diss_rate(i,sample,k) = mean_eddy_diss_rate(i,k) &
+            * exp( sqrt( ln_var ) * stdized_normal_sample(1,i,1,sample) - one_half * ln_var )
+        end do
+      end do
+    end do
+
+  end subroutine sample_p3_eddy_diss_rate
+
+  !=============================================================================
   subroutine p3_microphys_driver( gr, ngrdcol, dt, nzt,                 & ! In
                                   hydromet_dim, hm_metadata,            & ! In
                                   l_latin_hypercube,                    & ! In
@@ -171,7 +340,8 @@ module p3_microphys_module
                                   rcm_mc, rvm_mc, thlm_mc,              & ! Out
                                   rrm_auto_diag, rrm_accr_diag,         & ! Out
                                   rrm_evap_diag, Nrm_auto_diag,         & ! Out
-                                  Nrm_evap_diag )                         ! Out
+                                  Nrm_evap_diag,                       & ! Out
+                                  eddy_diss_rate )                      ! Optional In
 
     ! Description:
     ! Call P3 for all columns for one timestep and return its changes as
@@ -320,6 +490,10 @@ module p3_microphys_module
       Nrm_auto_diag, & ! Rain number from autoconversion; zero [num/kg/s]
       Nrm_evap_diag    ! Rain number evaporation; zero   [num/kg/s]
 
+    !--------------------------- Optional Input Variables ---------------------------
+    real( kind = core_rknd ), optional, intent(in) :: &
+      eddy_diss_rate(:,:) ! Eddy dissipation rate for turbulent coalescence [m^2/s^3]
+
     !--------------------------- Local Variables ---------------------------
     real( kind = core_rknd ), dimension(ngrdcol,nzt) :: &
       T_in_K, & ! Temperature [K]
@@ -365,6 +539,9 @@ module p3_microphys_module
     ! Slots 3 and 4 hold the autoconversion and accretion rates [kg/kg/s]
     real, dimension(ngrdcol,nzt,n_p3diag_3d) :: &
       diag_3d ! P3 3D diagnostics [units vary]
+
+    real, allocatable :: &
+      diss(:,:) ! Dissipation in P3's real kind [m^2/s^3]
 
     integer :: &
       iirr,    & ! Hydrometeor index of rain water mixing ratio [-]
@@ -419,6 +596,8 @@ module p3_microphys_module
       birim = 0.0
     end if
 
+    if ( present(eddy_diss_rate) ) diss = real( eddy_diss_rate )
+
     ssat = 0.0
 
     call p3_main( qc = qc, nc = nc, qr = qr, nr = nr,                        & ! InOut
@@ -440,7 +619,8 @@ module p3_microphys_module
                   model = 'WRF', clbfact_dep = 1.0, clbfact_sub = 1.0,       & ! In
                   debug_on = .false., scpf_on = .false.,                     & ! In
                   scpf_pfrac = 0.0, scpf_resfact = 0.0,                      & ! In
-                  SCF_out = SCF_out )                                          ! Out
+                  SCF_out = SCF_out,                                         & ! Out
+                  diss = diss )                                              ! Optional In
 
     if ( .not. l_ice .and. ( any( qitot > 0.0 ) .or. any( nitot > 0.0 ) ) ) then
       write(fstderr,*) "P3 formed ice; set l_ice_microphys to carry P3's ice in CLUBB."

@@ -28,11 +28,12 @@ module microphys_driver
   contains
 
   !=============================================================================
-  subroutine calc_microphys_scheme_tendcies( gr, ngrdcol, dt, time_current, & ! In
+  subroutine calc_microphys_scheme_tendcies( gr, ngrdcol, itime, dt, time_current, & ! In
                                 pdf_dim, hydromet_dim, runtype,         & ! In
                                 thlm, p_in_Pa, exner, rho,              & ! In
                                 rho_zm, rtm, &                            ! In
                                 rcm, cloud_frac, wm_zt, wm_zm, wp2, wp3, & ! In
+                                up2, vp2, invrs_tau_zm, &                  ! In
                                 clubb_params, &                          ! In
                                 hydromet, Nc_in_cloud, &                  ! In
                                 hm_metadata, &                            ! In
@@ -62,6 +63,10 @@ module microphys_driver
     ! Description:
     ! Call a microphysics scheme and output microphysics tendencies for the
     ! predictive variables.
+    !
+    ! With P3 and l_p3_turbcoal, P3 also receives the eddy dissipation rate:
+    ! a lognormal sample for each SILHS sample, or the mean rate when P3 runs
+    ! on the grid means.
 
     ! References:
     ! H. Morrison, J. A. Curry, and V. I. Khvorostyanov, 2005: A new double-
@@ -103,7 +108,12 @@ module microphys_driver
         morrison_microphys_driver  ! Procedure(s)
 
     use p3_microphys_module, only: &
-        p3_microphys_driver  ! Procedure(s)
+        p3_microphys_driver,         & ! Procedure(s)
+        calc_p3_mean_eddy_diss_rate, &
+        sample_p3_eddy_diss_rate
+
+    use math_utilities, only: &
+        compute_sample_mean ! Procedure(s)
 
 #ifdef COAMPS_MICRO
     use coamps_microphys_driver_module, only:  &
@@ -148,6 +158,10 @@ module microphys_driver
         stats_accumulate_lh_tend ! Procedure(s)
 
     use parameters_microphys, only: &
+        l_p3_turbcoal,            & ! Use turbulent coalescence in P3
+        p3_diss_coef,             & ! Tuning factor on the P3 mean eddy dissipation rate
+        p3_dissp2_on_dissm2,      & ! Eddy dissipation rate variance / squared mean for P3
+        lh_seed,                  & ! Seed of the SILHS random numbers
         lh_microphys_type,        & ! Determines how the LH samples are used
         lh_microphys_interactive, & ! Feed the subcols into microphys and allow feedback
         lh_microphys_disabled       ! Disable latin hypercube entirely
@@ -166,7 +180,8 @@ module microphys_driver
     type (grid), intent(in) :: gr
 
     integer, intent(in) :: &
-      ngrdcol     ! Number of grid columns [-]
+      ngrdcol, &  ! Number of grid columns [-]
+      itime       ! Timestep index [-]
 
     real( kind = core_rknd ), intent(in) ::  &
       dt           ! Timestep         [s]
@@ -196,6 +211,11 @@ module microphys_driver
       rho_zm,     & ! Density on momentum levels                [kg/m^3]
       wm_zm,      & ! w wind component on momentum levels       [m/s]
       wp2           ! w'^2 on the momentum grid                 [m^2/s^2]
+
+    real( kind = core_rknd ), dimension(ngrdcol,gr%nzm), intent(in) :: &
+      up2, &        ! Zonal velocity variance [m^2/s^2]
+      vp2, &        ! Meridional velocity variance [m^2/s^2]
+      invrs_tau_zm  ! Inverse dissipation time [1/s]
 
     real( kind = core_rknd ), dimension(ngrdcol,nparams), intent(in) :: &
       clubb_params ! CLUBB's tunable parameters                 [units vary]
@@ -293,6 +313,15 @@ module microphys_driver
       Skw_zm_smooth ! Smoothed vertical velocity skewness [-]
 
     ! Local Variables
+
+    ! The eddy dissipation rates are allocated only for P3 with l_p3_turbcoal.
+    ! Otherwise they are passed to P3 as absent optional arguments.
+    real( kind = core_rknd ), dimension(:,:), allocatable :: &
+      mean_eddy_diss_rate    ! Mean eddy dissipation rate [m^2/s^3]
+
+    real( kind = core_rknd ), dimension(:,:,:), allocatable :: &
+      lh_eddy_diss_rate      ! Eddy dissipation rate of each SILHS sample [m^2/s^3]
+
     real( kind = core_rknd ), dimension(ngrdcol,gr%nzt) :: &
       delta_zt  ! Difference in thermo. height levels     [m]
 
@@ -587,6 +616,39 @@ module microphys_driver
 
     case ( "p3" )
 
+      if ( l_p3_turbcoal ) then
+
+        !$acc update host( up2, vp2, invrs_tau_zm )
+
+        ! Mean eddy dissipation rate, used directly when P3 runs on the grid means
+        allocate( mean_eddy_diss_rate(ngrdcol,gr%nzt) )
+        call calc_p3_mean_eddy_diss_rate( gr, ngrdcol, p3_diss_coef,   & ! In
+                                          wp2, up2, vp2, invrs_tau_zm, & ! In
+                                          mean_eddy_diss_rate )          ! Out
+
+        if ( lh_microphys_type /= lh_microphys_disabled ) then
+
+          ! Lognormal eddy dissipation rate of each SILHS sample
+          allocate( lh_eddy_diss_rate(ngrdcol,lh_num_samples,gr%nzt) )
+          call sample_p3_eddy_diss_rate( gr%nzt, ngrdcol, lh_num_samples,     & ! In
+                                         itime, lh_seed, p3_dissp2_on_dissm2, & ! In
+                                         mean_eddy_diss_rate,                 & ! In
+                                         lh_eddy_diss_rate )                    ! Out
+
+        end if
+
+        if ( stats%l_sample ) then
+          call stats_update( "p3_mean_eddy_diss_rate", mean_eddy_diss_rate, stats )
+          if ( lh_microphys_type == lh_microphys_interactive ) then
+            call stats_update( "p3_lh_mean_eddy_diss_rate", &
+                               compute_sample_mean( gr%nzt, lh_num_samples, ngrdcol, &
+                                                    lh_sample_point_weights, &
+                                                    lh_eddy_diss_rate ), stats )
+          end if
+        end if
+
+      end if
+
       if ( lh_microphys_type /= lh_microphys_disabled ) then
 
         ! P3 on each SILHS sample subcolumn, averaged over the samples
@@ -602,7 +664,8 @@ module microphys_driver
                hydromet_mc, hydromet_vel_zt, Ncm_mc, rcm_mc, rvm_mc, thlm_mc, & ! Out
                rtp2_mc, thlp2_mc, wprtp_mc, wpthlp_mc, rtpthlp_mc, & ! Out
                lh_AKm, AKm, AKstd, AKstd_cld, lh_rcm_avg, AKm_rcm, AKm_rcc, & ! Out
-               p3_microphys_driver )  ! Procedure
+               p3_microphys_driver, & ! Procedure
+               lh_eddy_diss_rate ) ! Optional In
 
         call stats_accumulate_lh_tend( gr, ngrdcol, hydromet_dim, hm_metadata, & ! In
                                        hydromet_mc, Ncm_mc, & ! In
@@ -644,7 +707,8 @@ module microphys_driver
                hydromet_mc, hydromet_vel_zt, Ncm_mc, & ! Out
                rcm_mc, rvm_mc, thlm_mc, & ! Out
                rrm_auto_diag, rrm_accr_diag, rrm_evap_diag, & ! Out
-               Nrm_auto_diag, Nrm_evap_diag ) ! Out
+               Nrm_auto_diag, Nrm_evap_diag, & ! Out
+               mean_eddy_diss_rate ) ! Optional In
       endif
 
     case ( "khairoutdinov_kogan" )

@@ -5,7 +5,8 @@ module transform_to_pdf_module
 
   implicit none
 
-  public :: ltqnorm, multiply_Cholesky, transform_uniform_samples_to_pdf, chi_eta_2_rtthl
+  public :: ltqnorm, cdfnorminv, multiply_Cholesky, transform_uniform_samples_to_pdf, &
+            chi_eta_2_rtthl
 
   private ! Default scope
 

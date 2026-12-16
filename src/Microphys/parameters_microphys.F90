@@ -125,16 +125,36 @@ module parameters_microphys
   character(len=*), parameter, public :: &
     p3_lookup_table_dir_default = "../input/p3_lookup_tables"
 
+  ! p3_diss_coef_default scales CLUBB's TKE dissipation rate to the mean eddy
+  ! dissipation rate for P3's turbulent coalescence; with 100, turbulent
+  ! coalescence increases rico_silhs surface rain by about 1.5 times.
+  ! p3_dissp2_on_dissm2_default is the variance of the eddy dissipation rate
+  ! divided by its squared mean; 1.72 gives the variance 1 of its logarithm in
+  ! the CAMP2Ex cumulus LES analysis of issue #1359.
+  real( kind = core_rknd ), parameter, public :: &
+    p3_diss_coef_default        = 100.0_core_rknd, & ! [-]
+    p3_dissp2_on_dissm2_default = 1.72_core_rknd      ! [-]
+
   ! P3 warm-rain scheme for autoconversion and accretion: 1 = Seifert and Beheng (2001),
   ! 2 = Beheng (1994), 3 = Khairoutdinov and Kogan (2000)
   integer, public :: &
     p3_iparam = p3_iparam_default
 
+  logical, public :: &
+    l_p3_turbcoal = .false. ! Apply SO16 turbulent coalescence in P3
+
+  ! With l_p3_turbcoal, the eddy dissipation rate passed to P3 is lognormal
+  ! with mean p3_diss_coef * (wp2 + up2 + vp2)/2 * invrs_tau_zm and variance
+  ! p3_dissp2_on_dissm2 times its squared mean
+  real( kind = core_rknd ), public :: &
+    p3_diss_coef        = p3_diss_coef_default,       & ! Factor on CLUBB's TKE dissipation rate [-]
+    p3_dissp2_on_dissm2 = p3_dissp2_on_dissm2_default   ! Eddy dissipation rate variance / squared mean [-]
+
   ! Directory holding the P3 ice lookup table, relative to the run directory
   character(len=250), public :: &
     p3_lookup_table_dir = p3_lookup_table_dir_default
 
-!$omp threadprivate( p3_iparam, p3_lookup_table_dir )
+!$omp threadprivate( p3_iparam, p3_lookup_table_dir, l_p3_turbcoal, p3_diss_coef, p3_dissp2_on_dissm2 )
 
   private ! Default Scope
 

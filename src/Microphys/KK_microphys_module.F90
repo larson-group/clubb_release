@@ -52,7 +52,8 @@ module KK_microphys_module
                Ncm_mc, rcm_mc, rvm_mc, thlm_mc, & ! Out
                rrm_auto_diag, rrm_accr_diag, & ! Out
                rrm_evap_diag, Nrm_auto_diag, & ! Out
-               Nrm_evap_diag ) ! Out
+               Nrm_evap_diag, & ! Out
+               eddy_diss_rate ) ! Optional In
 
     ! Description:
     !   Run local K-K microphysics for all model columns and update statistics
@@ -117,6 +118,10 @@ module KK_microphys_module
       Ncm_mc, rcm_mc, rvm_mc, thlm_mc, &
       rrm_auto_diag, rrm_accr_diag, rrm_evap_diag, &
       Nrm_auto_diag, Nrm_evap_diag
+
+    ! Optional Input Variables
+    real( kind = core_rknd ), optional, intent(in) :: &
+      eddy_diss_rate(:,:) ! Eddy dissipation rate; unused, required by microphys_sub [m^2/s^3]
 
     real( kind = core_rknd ), dimension(ngrdcol,nzt) :: &
       mvrr_diag, &

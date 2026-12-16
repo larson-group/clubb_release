@@ -197,6 +197,10 @@
       "nc0_in_cloud": 1.0e8,                    // Initial cloud-droplet concentration [m^-3]
       "ncnp2_on_ncnm2": 1.0,                    // Within-cloud droplet-number variance / squared mean [-]
 
+      "l_p3_turbcoal": false,                    // Enhance P3 Seifert–Beheng rain formation using CLUBB dissipation.
+      "p3_diss_coef": 100.0,                     // Factor on CLUBB's TKE dissipation rate for the P3 mean eddy dissipation rate [-]
+      "p3_dissp2_on_dissm2": 1.72,               // Eddy dissipation rate variance / squared mean for P3 [-]
+
       // Morrison options. Subgrid vertical velocity and in-cloud Nc diffusion are
       // scheme settings; they do not enable microphysics when the scheme is "none".
       "l_predict_nc": false,                    // Predict cloud-droplet concentration.

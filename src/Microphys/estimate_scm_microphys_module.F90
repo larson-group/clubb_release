@@ -28,7 +28,8 @@ module estimate_scm_microphys_module
                lh_rvm_mc, lh_rcm_mc, lh_thlm_mc, &
                lh_rtp2_mc, lh_thlp2_mc, lh_wprtp_mc, &
                lh_wpthlp_mc, lh_rtpthlp_mc, &
-               microphys_sub )
+               microphys_sub, &
+               lh_eddy_diss_rate ) ! Optional In
 ! Description:
 !   Estimate the tendency of a microphysics scheme via latin hypercube sampling
 !
@@ -171,6 +172,10 @@ module estimate_scm_microphys_module
       lh_rtpthlp_mc    ! LH microphysics tendency for <rt'thl'>                [K*(kg/kg)/s]
 
 
+    ! Optional Input Variables
+    real( kind = core_rknd ), optional, intent(in) :: &
+      lh_eddy_diss_rate(:,:,:) ! Eddy dissipation rate of each sample, for P3 [m^2/s^3]
+
     ! Local Variables
     real( kind = core_rknd ), dimension(ngrdcol,num_samples,nzt,hydromet_dim) :: &
       lh_hydromet_mc_all, & ! LH est of hydrometeor time tendency          [(units vary)/s]
@@ -222,6 +227,11 @@ module estimate_scm_microphys_module
 
     integer :: ivar, sample
 
+    ! Allocated only if lh_eddy_diss_rate is present; otherwise it is passed
+    ! to microphys_sub as an absent optional argument.
+    real( kind = core_rknd ), dimension(:,:), allocatable :: &
+      eddy_diss_rate_sample ! Eddy dissipation rate of the current sample [m^2/s^3]
+
     ! Just to avoid typing hm_metadata%iiPDF_x everywhere
     integer :: &
       iiNr, &
@@ -248,6 +258,8 @@ module estimate_scm_microphys_module
     w_std_dev_unused  = unused_var
 
     do sample = 1, num_samples
+      if ( present( lh_eddy_diss_rate ) ) eddy_diss_rate_sample = lh_eddy_diss_rate(:,sample,:)
+
       ! Call the microphysics scheme to obtain a sample point
       call microphys_sub( &
              gr, ngrdcol, dt, nzt, hydromet_dim, hm_metadata, &
@@ -264,7 +276,8 @@ module estimate_scm_microphys_module
              lh_rvm_mc_all(:,sample,:), lh_thlm_mc_all(:,sample,:), &
              rrm_auto_diag_all(:,sample,:), rrm_accr_diag_all(:,sample,:), &
              rrm_evap_diag_all(:,sample,:), Nrm_auto_diag_all(:,sample,:), &
-             Nrm_evap_diag_all(:,sample,:) )
+             Nrm_evap_diag_all(:,sample,:), &
+             eddy_diss_rate_sample ) ! Optional In
     enddo
 
     if ( l_var_covar_src ) then

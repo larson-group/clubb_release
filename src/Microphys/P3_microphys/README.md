@@ -167,3 +167,41 @@ for more than one ice category, which CLUBB does not support.
 - Khairoutdinov, M. and Y. Kogan, 2000: A new cloud physics parameterization
   in a large-eddy simulation model of marine stratocumulus. *Mon. Wea. Rev.*,
   128, 229-243.
+
+### Turbulent enhancement of warm rain
+
+In the Fortran standalone, set `l_p3_turbcoal = true` to use the
+Seifert and Onishi (2016) enhancement of collision-coalescence. This
+option defaults to false and requires P3 with the Seifert–Beheng
+warm-rain scheme (`p3_iparam = 1`).
+
+```bash
+python3 run_scripts/run_scm.py rico_silhs \
+  -stats standard+var:p3_mean_eddy_diss_rate+var:p3_lh_mean_eddy_diss_rate \
+  -override "microphysics_setting.microphys_scheme=p3,microphysics_setting.l_ice_microphys=true,microphysics_setting.l_p3_turbcoal=true"
+```
+
+The eddy dissipation rate measures how quickly turbulence loses kinetic
+energy per unit mass. Its mean is `p3_diss_coef` (default 100) times CLUBB's
+turbulent kinetic energy times the inverse of its diagnosed dissipation
+time, interpolated to the thermodynamic grid. A zero mean yields a zero
+rate. With the default, turbulent coalescence increases the 24 h surface rain
+of rico_silhs by about 1.5 times.
+
+With SILHS, each sample gets its own lognormal rate. Its variance divided by
+its squared mean is `p3_dissp2_on_dissm2` (default 1.72, a standard deviation
+of 1.31 times the mean). The default gives the variance 1 of the natural log
+found in the CAMP2Ex analysis discussed in
+[issue #1359](https://github.com/larson-group/clubb/issues/1359), and the
+samples keep the mean. The rates are spread evenly over the samples (a Latin
+hypercube sample) and assumed independent of the other sampled fields, such as
+cloud water. Each sample keeps the same quantile at every level, so it is
+turbulent or calm throughout its depth, as SILHS assumes for its own variates
+in cloud. The random numbers are reproducible from `lh_seed` and the timestep
+and leave the SILHS samples unchanged. P3 on the grid means uses the mean
+rate.
+
+Two statistics report the rate in m² s⁻³ before P3 applies the upper limit of
+its enhancement fit: `p3_mean_eddy_diss_rate` is the mean rate, and, for
+interactive SILHS, `p3_lh_mean_eddy_diss_rate` is the SILHS-weighted mean over
+the samples.

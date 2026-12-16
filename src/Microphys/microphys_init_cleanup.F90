@@ -70,8 +70,13 @@ module microphys_init_cleanup
         sigma_g,                      & ! Parameter used in the cloud droplet sedimentation code
         Nc0_in_cloud,                 & ! Initial value for Nc (K&K, l_cloud_sed, Morrison)
         p3_iparam,                    & ! P3 warm-rain scheme
+        l_p3_turbcoal,                & ! P3 turbulent coalescence
+        p3_diss_coef,                 & ! Tuning factor on the P3 mean eddy dissipation rate
+        p3_dissp2_on_dissm2,          & ! Eddy dissipation rate variance / squared mean for P3
         p3_lookup_table_dir,          & ! Directory holding the P3 ice lookup table
         p3_iparam_default,            & ! Default for p3_iparam
+        p3_diss_coef_default,         & ! Default for p3_diss_coef
+        p3_dissp2_on_dissm2_default,  & ! Default for p3_dissp2_on_dissm2
         p3_lookup_table_dir_default     ! Default for p3_lookup_table_dir
 
     use p3_microphys_module, only: &
@@ -337,7 +342,7 @@ module microphys_init_cleanup
       C_evap, r_0, microphys_start_time, &
       Nc0_in_cloud, ccnconst, ccnexpnt, aer_rm1, aer_rm2, &
       aer_n1, aer_n2, aer_sig1, aer_sig2, pgam_fixed, &
-      p3_iparam, p3_lookup_table_dir
+      p3_iparam, p3_lookup_table_dir, l_p3_turbcoal, p3_diss_coef, p3_dissp2_on_dissm2
 
     namelist /silhs_params_nl/ &
       eight_cluster_presc_probs, vert_decorr_coef, importance_prob_thresh
@@ -422,6 +427,9 @@ module microphys_init_cleanup
     pgam_fixed = 5.
 
     p3_iparam = p3_iparam_default
+    l_p3_turbcoal = .false.
+    p3_diss_coef = p3_diss_coef_default
+    p3_dissp2_on_dissm2 = p3_dissp2_on_dissm2_default
     p3_lookup_table_dir = p3_lookup_table_dir_default
 
     lh_microphys_type = "disabled"
@@ -431,6 +439,14 @@ module microphys_init_cleanup
     open(unit=iunit, file=namelist_file, status='old', action='read')
     read(iunit, nml=microphysics_setting)
     close(unit=iunit)
+
+    if ( l_p3_turbcoal .and. (microphys_scheme /= "p3" .or. p3_iparam /= 1) ) then
+       error stop "l_p3_turbcoal requires microphys_scheme = p3 and p3_iparam = 1 (Seifert-Beheng)."
+    end if
+
+    if ( p3_diss_coef < 0._core_rknd .or. p3_dissp2_on_dissm2 < 0._core_rknd ) then
+       error stop "p3_diss_coef and p3_dissp2_on_dissm2 must be nonnegative."
+    end if
 
     call set_default_silhs_config_flags_api( cluster_allocation_strategy, & ! Out
                                              l_lh_importance_sampling, & ! Out
@@ -616,6 +632,9 @@ module microphys_init_cleanup
        call write_text ( "pgam_fixed = ", real(pgam_fixed, kind = core_rknd), &
                          l_write_to_file, iunit )
        call write_text ( "p3_iparam = ", p3_iparam, l_write_to_file, iunit )
+       call write_text ( "l_p3_turbcoal = ", l_p3_turbcoal, l_write_to_file, iunit )
+       call write_text ( "p3_diss_coef = ", p3_diss_coef, l_write_to_file, iunit )
+       call write_text ( "p3_dissp2_on_dissm2 = ", p3_dissp2_on_dissm2, l_write_to_file, iunit )
        call write_text ( "p3_lookup_table_dir = " // trim( p3_lookup_table_dir ), &
                          l_write_to_file, iunit )
        call write_text ( "precip_frac_calc_type = ", precip_frac_calc_type, &
@@ -820,7 +839,7 @@ module microphys_init_cleanup
        ! Sedimentation is handled within the P3 microphysics
        l_hydromet_sed(:) = .false.
 
-       call p3_microphys_init( p3_iparam, p3_lookup_table_dir )
+       call p3_microphys_init( p3_iparam, p3_lookup_table_dir, l_p3_turbcoal )
 
     case ( "coamps" )
 

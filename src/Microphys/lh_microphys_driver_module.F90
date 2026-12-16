@@ -32,7 +32,8 @@ contains
                lh_wpthlp_mc, lh_rtpthlp_mc, &
                lh_AKm, AKm, AKstd, AKstd_cld, &
                lh_rcm_avg, AKm_rcm, AKm_rcc, &
-               microphys_sub )
+               microphys_sub, &
+               lh_eddy_diss_rate ) ! Optional In
 
     ! Description:
     !   Computes an estimate of the change due to microphysics given a set of
@@ -164,6 +165,10 @@ contains
       AKm_rcm,    & ! Kessler ac based on rcm             [kg/kg/s]
       AKm_rcc       ! Kessler ac based on rcm/cloud_frac  [kg/kg/s]
 
+    ! Optional Input Variables
+    real( kind = core_rknd ), optional, intent(in) :: &
+      lh_eddy_diss_rate(:,:,:) ! Eddy dissipation rate of each sample, for P3 [m^2/s^3]
+
     ! ---- Begin Code ----
 
     ! Perform LH and analytic microphysical calculations
@@ -204,7 +209,8 @@ contains
            lh_rvm_mc, lh_rcm_mc, lh_thlm_mc, &                         ! Intent(out)
            lh_rtp2_mc, lh_thlp2_mc, lh_wprtp_mc, &                     ! Intent(out)
            lh_wpthlp_mc, lh_rtpthlp_mc, &                              ! Intent(out)
-           microphys_sub )                                             ! Intent(Procedure)
+           microphys_sub, &                                             ! Procedure
+           lh_eddy_diss_rate )                                          ! Optional In
 
     return
   end subroutine lh_microphys_driver

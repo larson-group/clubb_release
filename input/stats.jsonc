@@ -1016,6 +1016,10 @@
 
           {"name": "rfrzm",       "grid": "zt", "units": "kg/kg",  "long_name": "rfrzm, Total ice phase water mixing ratio"}
         ],
+        "p3": [
+          {"name": "p3_mean_eddy_diss_rate",    "grid": "zt",    "units": "m^2/s^3", "long_name": "Mean eddy dissipation rate for P3 turbulent coalescence"},
+          {"name": "p3_lh_mean_eddy_diss_rate", "grid": "lh_zt", "units": "m^2/s^3", "long_name": "Latin hypercube estimate of the eddy dissipation rate supplied to P3"}
+        ],
         "kk": [
           {"name": "rrm_evap_adj",  "grid": "zt", "units": "kg kg^{-1} s^{-1}", "long_name": "rrm evaporation adjustment due to over-evaporation"},
           {"name": "rrm_src_adj",   "grid": "zt", "units": "kg kg^{-1} s^{-1}", "long_name": "rrm source term adjustment due to over-depletion"},

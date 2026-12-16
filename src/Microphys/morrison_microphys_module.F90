@@ -21,7 +21,8 @@ module morrison_microphys_module
                hydromet_mc, hydromet_vel_zt, Ncm_mc, & ! Out
                rcm_mc, rvm_mc, thlm_mc, & ! Out
                rrm_auto_diag, rrm_accr_diag, rrm_evap_diag, & ! Out
-               Nrm_auto_diag, Nrm_evap_diag ) ! Out
+               Nrm_auto_diag, Nrm_evap_diag, &
+               eddy_diss_rate ) ! Optional In
 
     ! Description:
     ! Wrapper for the Morrison microphysics, applied to all columns.
@@ -147,6 +148,10 @@ module morrison_microphys_module
       rrm_evap_diag, &
       Nrm_auto_diag, &
       Nrm_evap_diag
+
+    ! Optional Input Variables
+    real( kind = core_rknd ), optional, intent(in) :: &
+      eddy_diss_rate(:,:) ! Eddy dissipation rate; unused, required by microphys_sub [m^2/s^3]
 
     ! Local Variables
 

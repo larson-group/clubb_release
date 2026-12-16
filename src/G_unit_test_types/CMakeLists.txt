@@ -15,7 +15,8 @@ set(G_unit_tests_sources
         rev_direction_grid_test.F90
         cubic_solve_tests.F90
         p3_silhs_rime_test.F90
+        p3_diss_sample_test.F90
 )
 
 add_library(G_unit_test_lib ${G_unit_tests_sources})
-target_link_libraries(G_unit_test_lib PRIVATE clubb_core_lib input_fields_lib silhs_lib )
+target_link_libraries(G_unit_test_lib PRIVATE clubb_core_lib input_fields_lib silhs_lib microphys_lib )

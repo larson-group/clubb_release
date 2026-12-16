@@ -16,7 +16,11 @@ interface
                             hydromet_mc, hydromet_vel, Ncm_mc, &
                             rcm_mc, rvm_mc, thlm_mc, &
                             rrm_auto_diag, rrm_accr_diag, rrm_evap_diag, &
-                            Nrm_auto_diag, Nrm_evap_diag )
+                            Nrm_auto_diag, Nrm_evap_diag, &
+                            eddy_diss_rate )
+
+    ! Description:
+    ! Interface for a microphysics scheme evaluated on one SILHS subcolumn.
 
     use clubb_precision, only: core_rknd
 
@@ -92,6 +96,10 @@ interface
       rrm_evap_diag, & ! Rain evaporation tendency [kg/kg/s]
       Nrm_auto_diag, & ! Rain-number autoconversion tendency [num/kg/s]
       Nrm_evap_diag    ! Rain-number evaporation tendency [num/kg/s]
+
+    ! Optional Input Variables
+    real( kind = core_rknd ), optional, intent(in) :: &
+      eddy_diss_rate(:,:) ! Eddy dissipation rate, used only by P3 [m^2/s^3]
 
   end subroutine microphys_sub
 end interface
