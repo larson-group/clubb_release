@@ -1,6 +1,6 @@
 """Check advance_xm_wpxp_module.py:diagnose_upxp against the Fortran formula."""
 
-from clubb_jax.auto_llm_generated_tests.pytests.array_inputs import call_jax
+from clubb_jax.auto_llm_generated_tests.pytests.f2py_unit_test_helpers import call_jax_from_fortran_arrays as call_jax
 
 import jax.numpy as jnp
 import numpy as np
@@ -19,7 +19,7 @@ def test_f2py_oracle():
     There is no F2PY wrapper for diagnose_upxp itself, so the reference applies the Fortran
     expression to vertical derivatives computed by the Fortran grid operator."""
     jgr, fgr = setup_matching_grids(_NG, _DZ, _ZTOP)
-    ng, nzm = jgr.zm.shape
+    nzm, ng = jgr.zm.shape
     nzt = nzm - 1
     rng = np.random.default_rng(8)
     worst = 0.0

@@ -1,5 +1,6 @@
 """Check the JAX clip_covar port (clip_explicit.F90:clip_covar) against Fortran."""
 
+from clubb_jax.auto_llm_generated_tests.pytests.f2py_unit_test_helpers import call_jax_from_fortran_arrays
 import numpy as np
 
 import clubb_python.CLUBB_core.clip_explicit as fortran
@@ -28,7 +29,7 @@ def test_f2py_oracle():
         xp2, yp2, xpyp = _inputs(11 + solve_type)
         f_xpyp, f_chnge = clubb_f2py.f2py_clip_covar(
             solve_type, np.asfortranarray(xp2), np.asfortranarray(yp2), np.asfortranarray(xpyp.copy()))
-        g_xpyp, g_chnge = clip_covar(NZM, NG, solve_type, xp2, yp2, xpyp)
+        g_xpyp, g_chnge = call_jax_from_fortran_arrays(clip_covar, NZM, NG, solve_type, xp2, yp2, xpyp)
         g_xpyp, g_chnge = np.asarray(g_xpyp), np.asarray(g_chnge)
         worst = max(worst, max_abs_diff("clip_covar", g_xpyp, np.asarray(f_xpyp)),
                     max_abs_diff("clip_covar", g_chnge, np.asarray(f_chnge)))
@@ -50,7 +51,7 @@ def test_clip_covars_denom_f2py():
         wprtp = rng.uniform(-1, 1, (NG, NZM)) * 1e-3; wpthlp = rng.uniform(-2, 2, (NG, NZM))
         upwp = rng.uniform(-2, 2, (NG, NZM)); vpwp = rng.uniform(-2, 2, (NG, NZM))
         sclrp2 = np.zeros((NG, NZM, 1)); wpsclrp = np.zeros((NG, NZM, 1)); z = np.zeros((NG, NZM))
-        j = clip_covars_denom(
+        j = call_jax_from_fortran_arrays(clip_covars_denom,
             NZM, NG, 0, 60.0, rtp2, thlp2, up2, vp2, wp2, sclrp2,
             False, True, stats, 0, 0, 0, 0,
             wprtp, wpthlp, upwp, vpwp, wpsclrp, z, z,

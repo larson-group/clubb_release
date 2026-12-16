@@ -79,7 +79,7 @@ def check_driver_step(state):
     def loss(x):
         """Return the weighted squared-output scalar and error state after one driver step."""
         result = step(x)
-        total = sum(scale * jnp.mean(jnp.linspace(1., 2., result[key].shape[-1]) * result[key]**2)
+        total = sum(scale * jnp.mean(jnp.linspace(1., 2., result[key].shape[0])[:, None] * result[key]**2)
                     for key, scale in OUTPUT_SCALES.items())
         return total, result['err_info']
 
@@ -94,7 +94,7 @@ def check_driver_step(state):
     # Neutral initial layers sit exactly at the clipped buoyancy-root kink.
     # Check transpose/finite-difference agreement slightly away from those
     # boundaries; the unperturbed case above must still have finite gradients.
-    inputs['thlm'] = inputs['thlm'] + 1e-3 * jnp.sin(jnp.arange(inputs['thlm'].shape[-1]))
+    inputs['thlm'] = inputs['thlm'] + 1e-3 * jnp.sin(jnp.arange(inputs['thlm'].shape[0]))[:, None]
     (value, error), gradient = value_and_grad(inputs)
     assert not error.is_fatal()
     for key, grad in gradient.items():
@@ -102,7 +102,7 @@ def check_driver_step(state):
 
     # All prognostic fields and parameters participate in this transpose check,
     # including fields initialized at exact clipping boundaries.
-    direction = {k: jnp.cos(jnp.arange(v.size, dtype=v.dtype)).reshape(v.shape) *
+    direction = {k: jnp.cos(jnp.arange(v.size, dtype=v.dtype)).reshape(v.shape, order='F') *
                  (1e-5 if k in ('rtm', 'wprtp') else 1e-8 if k == 'rtp2' else .01)
                  for k, v in inputs.items()}
     scalar_loss = lambda x: loss(x)[0]
@@ -116,8 +116,8 @@ def check_driver_step(state):
     smooth_direction['thlm'] = direction['thlm']
     smooth_direction['um'] = direction['um']
     # C1 == C1b selects a constant-coefficient branch; move them together.
-    smooth_direction['clubb_params'] = smooth_direction['clubb_params'].at[:, iC1].set(.1).at[:, iC1b].set(.1)
-    smooth_direction['clubb_params'] = smooth_direction['clubb_params'].at[:, iC_invrs_tau_shear].set(.01)
+    smooth_direction['clubb_params'] = smooth_direction['clubb_params'].at[iC1, :].set(.1).at[iC1b, :].set(.1)
+    smooth_direction['clubb_params'] = smooth_direction['clubb_params'].at[iC_invrs_tau_shear, :].set(.01)
     exact = sum(jnp.vdot(gradient[k], smooth_direction[k]) for k in inputs)
     evaluate = jax.jit(scalar_loss)
     h = 1e-3

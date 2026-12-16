@@ -1,6 +1,7 @@
 """Check that JAX default ConfigFlags values match the Fortran defaults."""
 
 
+from clubb_jax.auto_llm_generated_tests.pytests.f2py_unit_test_helpers import call_jax_from_fortran_arrays
 def test_default_values_match_fortran():
     """The JAX default ConfigFlag VALUES match the Fortran defaults, field-for-field, so a case NOT setting a flag
     gets the SAME default behavior as the Fortran — a diverged default would silently change results for every case
@@ -8,7 +9,7 @@ def test_default_values_match_fortran():
     `clubb_api.get_default_config_flags()`."""
     from clubb_python import clubb_api
     from clubb_jax.src.CLUBB_core.model_flags import get_default_config_flags
-    jflags = get_default_config_flags()
+    jflags = call_jax_from_fortran_arrays(get_default_config_flags)
     fflags = clubb_api.get_default_config_flags()
     mism = []
     spurious = []

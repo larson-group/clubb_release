@@ -40,10 +40,10 @@ def test_raw_values_units_and_distinct_columns(tmp_path, dims, units, divisor):
     _write_profile(path, data, units=units, dims=dims)
     result, error = input_fields.get_clubb_variable_interpolated(
         True, path, "thlm", 2, 2, 2,
-        np.broadcast_to(np.array([0.0, 10.0]), (2, 2)), jnp.zeros((2, 2)),
+        np.broadcast_to(np.array([0.0, 10.0])[:, None], (2, 2)), jnp.zeros((2, 2)),
     )
     assert not error
-    np.testing.assert_array_equal(result, data[1].T / divisor)
+    np.testing.assert_array_equal(result, data[1] / divisor)
 
 
 def test_exact_record_selection_date_offset_and_rejection(tmp_path, monkeypatch):
@@ -73,15 +73,15 @@ def test_single_column_broadcast_interpolation_and_errors(tmp_path):
     _write_profile(path, np.array([[[1.0], [3.0]], [[2.0], [4.0]]]))
     result, error = input_fields.get_clubb_variable_interpolated(
         True, path, "thlm", 3, 2, 2,
-        np.broadcast_to(np.array([-5.0, 5.0, 10.0]), (2, 3)), jnp.zeros((2, 3)),
+        np.broadcast_to(np.array([-5.0, 5.0, 10.0])[:, None], (3, 2)), jnp.zeros((3, 2)),
     )
     assert not error
-    np.testing.assert_array_equal(result, [[2.0, 3.0, 4.0]] * 2)
+    np.testing.assert_array_equal(result, [[2.0, 2.0], [3.0, 3.0], [4.0, 4.0]])
     for name, heights, ncol in (("missing", [0.0, 10.0], 1), ("thlm", [0.0, 20.0], 1)):
-        original = jnp.zeros((ncol, 2))
+        original = jnp.zeros((2, ncol))
         result, error = input_fields.get_clubb_variable_interpolated(
             True, path, name, 2, ncol, 1,
-            np.broadcast_to(heights, (ncol, 2)), original,
+            np.broadcast_to(np.asarray(heights)[:, None], (2, ncol)), original,
         )
         assert error
         np.testing.assert_array_equal(result, original)
@@ -143,23 +143,23 @@ def test_interpolation_preserves_distinct_stored_columns_on_shared_grid(tmp_path
     """Shared brackets and ghost policy retain different saved column values."""
     path = tmp_path / "case_stats.nc"
     _write_profile(path, np.array([[[1., 10.], [3., 30.]], [[2., 20.], [4., 40.]]]))
-    heights = np.broadcast_to([-5., 5., 10.], (2, 3))
+    heights = np.broadcast_to(np.array([-5., 5., 10.])[:, None], (3, 2))
     result, error = input_fields.get_clubb_variable_interpolated(
-        True, path, "thlm", 3, 2, 2, heights, jnp.zeros((2, 3)),
+        True, path, "thlm", 3, 2, 2, heights, jnp.zeros((3, 2)),
     )
     assert not error
-    assert result.shape == (2, 3)
-    np.testing.assert_array_equal(result, [[2., 3., 4.], [20., 30., 40.]])
+    assert result.shape == (3, 2)
+    np.testing.assert_array_equal(result, [[2., 20.], [3., 30.], [4., 40.]])
 
 
 def test_input_interpolation_uses_each_columns_interior_heights(tmp_path):
     """Equal target endpoints do not make interior interpolation brackets shared."""
     path = tmp_path / "case_stats.nc"
     _write_profile(path, np.array([[[1., 10.], [3., 30.]], [[2., 20.], [4., 40.]]]))
-    heights = np.array([[0., 2.5, 7.5, 10.], [0., 5., 9., 10.]])
+    heights = np.array([[0., 0.], [2.5, 5.], [7.5, 9.], [10., 10.]])
     result, error = input_fields.get_clubb_variable_interpolated(
-        True, path, "thlm", 4, 2, 2, heights, jnp.zeros((2, 4)),
+        True, path, "thlm", 4, 2, 2, heights, jnp.zeros((4, 2)),
     )
     assert not error
-    assert result.shape == (2, 4)
-    np.testing.assert_array_equal(result, [[2., 2.5, 3.5, 4.], [20., 30., 38., 40.]])
+    assert result.shape == (4, 2)
+    np.testing.assert_array_equal(result, [[2., 20.], [2.5, 30.], [3.5, 38.], [4., 40.]])

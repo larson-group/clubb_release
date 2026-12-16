@@ -1,6 +1,7 @@
 """Check the JAX calc_setter_var_params port (new_pdf.F90, Griffin & Larson 2018)
 against Fortran."""
 
+from clubb_jax.auto_llm_generated_tests.pytests.f2py_unit_test_helpers import call_jax_from_fortran_arrays
 import numpy as np
 
 import clubb_python.CLUBB_core.new_pdf as fortran
@@ -27,6 +28,6 @@ def test_f2py_oracle():
     for seed in (11, 22, 33):
         xm, xp2, Skx, sgn, F_x, zeta = _inputs(seed)
         f = fortran.calc_setter_var_params(NZ, NG, xm, xp2, Skx, sgn, F_x, zeta)
-        g = calc_setter_var_params(xm, xp2, Skx, sgn, F_x, zeta)
+        g = call_jax_from_fortran_arrays(calc_setter_var_params, xm, xp2, Skx, sgn, F_x, zeta)
         worst = max(worst, max_abs_diff("setter_var_params", tuple(g), tuple(f)))
     assert worst < 1e-11, f"calc_setter_var_params Fortran mismatch {worst:.2e}"

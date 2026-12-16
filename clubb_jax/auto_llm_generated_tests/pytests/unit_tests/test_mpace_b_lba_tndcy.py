@@ -27,7 +27,7 @@ def _ref(p, thvm, gr):
     omega = np.minimum(D * (p_sfc - p), D * (p_sfc - pinv))
     wm_zt = -omega * Rd * thvm / p / grav
     wm_zm = np.array(zt2zm(gr.nzm, gr.nzt, gr.ngrdcol, gr, jnp.asarray(wm_zt)))   # writable copy
-    wm_zm[:, 0] = 0.0; wm_zm[:, -1] = 0.0
+    wm_zm[0, :] = 0.0; wm_zm[-1, :] = 0.0
     tt = np.minimum(-4.0, -15.0 * (1.0 - (p_sfc - p) / 21818.0))
     thlm_f = (tt * (p_sfc / p) ** (Rd / Cp)) / sec_per_day
     rtm_f = np.minimum(0.164, -3.0 * (1.0 - (p_sfc - p) / 15171.0)) / g_per_kg / sec_per_day
@@ -39,10 +39,10 @@ _SCLR_IDX = SclrIdx(-1, -1, -1, -1, -1, -1)
 
 def test_mpace_b_vs_literal():
     gr = _grid()
-    nzt = gr.zt.shape[1]
+    nzt = gr.zt.shape[-2]
     rng = np.random.default_rng(4)
-    p = np.linspace(101000.0, 40000.0, nzt)[None, :]      # descending pressure with height
-    thvm = (285.0 + 0.004 * gr.zt[0] + rng.standard_normal(nzt) * 0.3)[None, :]
+    p = np.linspace(101000.0, 40000.0, nzt)[:, None]      # descending pressure with height
+    thvm = (285.0 + 0.004 * gr.zt[..., 0] + rng.standard_normal(nzt) * 0.3)[:, None]
     out = mpace_b_tndcy(1, 0, 0, _SCLR_IDX, gr, p, thvm)
     rwzt, rwzm, rth, rrt = _ref(p, thvm, gr)
     for name, got, ref in (('wm_zt', out[0], rwzt), ('wm_zm', out[1], rwzm),
@@ -54,14 +54,14 @@ def test_mpace_b_vs_literal():
 
 def test_mpace_b_physical():
     gr = _grid()
-    nzt = gr.zt.shape[1]
-    p = np.linspace(101000.0, 40000.0, nzt)[None, :]
-    thvm = (288.0 + 0.004 * gr.zt[0])[None, :]
+    nzt = gr.zt.shape[-2]
+    p = np.linspace(101000.0, 40000.0, nzt)[:, None]
+    thvm = (288.0 + 0.004 * gr.zt[..., 0])[:, None]
     out = mpace_b_tndcy(1, 0, 0, _SCLR_IDX, gr, p, thvm)
     # Subsidence: omega>0 (descent) → wm_zt < 0 wherever p < p_sfc.
-    assert np.all(np.asarray(out[0])[:, 1:] <= 0.0), "subsidence wm_zt should be <= 0"
+    assert np.all(np.asarray(out[0])[..., 1:, :] <= 0.0), "subsidence wm_zt should be <= 0"
     # wm_zm boundary conditions.
-    assert out[1][0, 0] == 0.0 and out[1][0, -1] == 0.0, "wm_zm BCs not zero"
+    assert out[1][..., 0, 0] == 0.0 and out[1][..., -1, 0] == 0.0, "wm_zm BCs not zero"
     # Cooling capped at -4 K/day → thlm_forcing <= -4/86400 * exner (negative).
     assert np.all(np.asarray(out[2]) < 0.0), "thlm forcing should be cooling (<0)"
     print("  mpace_b_tndcy physical: subsidence<=0, wm_zm BCs=0, cooling<0  PASS")
@@ -71,5 +71,5 @@ def test_lba_tndcy_zero():
     gr = _grid(nzt=30)
     th, rt, sclr, edsclr = lba_tndcy(1, 0, 0, _SCLR_IDX, gr)
     assert not np.any(np.asarray(th)) and not np.any(np.asarray(rt)), "lba forcing should be identically zero"
-    assert sclr.shape[-1] == 0 and edsclr.shape[-1] == 0
+    assert sclr.shape[0] == 0 and edsclr.shape[0] == 0
     print("  lba_tndcy: identically zero (surface-driven LBA, no LS forcing)  PASS")

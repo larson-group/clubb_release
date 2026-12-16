@@ -43,27 +43,27 @@ def dycoms2_rf02_tndcy(
     # the uppermost thermodynamic level. In order to avoid bringing in large
     # amounts of various quantities from above the top of the domain, set wm_zt
     # to 0 at level gr%nz. To stay consistent, set wm_zm to 0 at level gr%nz.
-    wm_zt = wm_zt.at[:, gr.nzt - 1].set(0.0)
-    wm_zm = wm_zm.at[:, gr.nzm - 1].set(0.0)
+    wm_zt = wm_zt.at[gr.nzt - 1, :].set(0.0)
+    wm_zm = wm_zm.at[gr.nzm - 1, :].set(0.0)
 
-    thlm_forcing = jnp.zeros((ngrdcol, gr.nzt), dtype=wm_zt.dtype)
-    rtm_forcing = jnp.zeros((ngrdcol, gr.nzt), dtype=wm_zt.dtype)
-    sclrm_forcing = jnp.zeros((ngrdcol, gr.nzt, sclr_dim), dtype=wm_zt.dtype)
-    edsclrm_forcing = jnp.zeros((ngrdcol, gr.nzt, edsclr_dim), dtype=wm_zt.dtype)
+    thlm_forcing = jnp.zeros((gr.nzt, ngrdcol), dtype=wm_zt.dtype)
+    rtm_forcing = jnp.zeros((gr.nzt, ngrdcol), dtype=wm_zt.dtype)
+    sclrm_forcing = jnp.zeros((sclr_dim, gr.nzt, ngrdcol), dtype=wm_zt.dtype)
+    edsclrm_forcing = jnp.zeros((edsclr_dim, gr.nzt, ngrdcol), dtype=wm_zt.dtype)
 
     if sclr_dim > 0:
         # Test scalars with thetal and rt if desired
         if sclr_idx.iisclr_thl > 0:
-            sclrm_forcing = sclrm_forcing.at[:, :, sclr_idx.iisclr_thl - 1].set(thlm_forcing)
+            sclrm_forcing = sclrm_forcing.at[sclr_idx.iisclr_thl - 1, :, :].set(thlm_forcing)
         if sclr_idx.iisclr_rt > 0:
-            sclrm_forcing = sclrm_forcing.at[:, :, sclr_idx.iisclr_rt - 1].set(rtm_forcing)
+            sclrm_forcing = sclrm_forcing.at[sclr_idx.iisclr_rt - 1, :, :].set(rtm_forcing)
     if edsclr_dim > 0:
         if sclr_idx.iiedsclr_thl > 0:
-            edsclrm_forcing = edsclrm_forcing.at[:, :, sclr_idx.iiedsclr_thl - 1].set(
+            edsclrm_forcing = edsclrm_forcing.at[sclr_idx.iiedsclr_thl - 1, :, :].set(
                 thlm_forcing
             )
         if sclr_idx.iiedsclr_rt > 0:
-            edsclrm_forcing = edsclrm_forcing.at[:, :, sclr_idx.iiedsclr_rt - 1].set(
+            edsclrm_forcing = edsclrm_forcing.at[sclr_idx.iiedsclr_rt - 1, :, :].set(
                 rtm_forcing
             )
     return wm_zt, wm_zm, thlm_forcing, rtm_forcing, sclrm_forcing, edsclrm_forcing

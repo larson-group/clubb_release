@@ -1,5 +1,6 @@
 """Check the JAX calc_roots port (cubic/quadratic/cube_root) against Fortran."""
 
+from clubb_jax.auto_llm_generated_tests.pytests.f2py_unit_test_helpers import call_jax_from_fortran_arrays
 import jax.numpy as jnp
 import numpy as np
 
@@ -18,7 +19,7 @@ def test_f2py_oracle():
     c = np.array([x[2] for x in cases]); d = np.array([x[3] for x in cases])
     f = np.asarray(fn(a, b, c, d))          # (2, n, 3): [real, imag]
     ref = f[0] + 1j * f[1]
-    got = np.asarray(cubic_solve(*[jnp.asarray(v) for v in (a, b, c, d)]))
+    got = np.asarray(call_jax_from_fortran_arrays(cubic_solve, *[jnp.asarray(v) for v in (a, b, c, d)]))
     # gfortran's complex **(1/3) branch cut orders the conjugate pair / real root differently than this port
     # for D>0; both return the same correct root SET, so compare the sorted real parts (what the consumers use).
     err = max_abs_diff("calc_roots", np.sort(np.real(got), axis=-1), np.sort(np.real(ref), axis=-1))
@@ -38,7 +39,7 @@ def test_f2py_oracle():
         n = 8
         aa = rng.uniform(-3.0, 3.0, n); aa = np.where(np.abs(aa) < 0.3, 1.0, aa)
         bb = rng.uniform(-5.0, 5.0, n); cc = rng.uniform(-5.0, 5.0, n)   # mix of real & complex roots
-        jr = np.asarray(quadratic_solve(jnp.asarray(aa), jnp.asarray(bb), jnp.asarray(cc)))   # complex (n,2)
+        jr = np.asarray(call_jax_from_fortran_arrays(quadratic_solve, jnp.asarray(aa), jnp.asarray(bb), jnp.asarray(cc)))   # complex (n,2)
         qre, qim = clubb_f2py.f2py_quadratic_solve(aa, bb, cc)
         qworst = max(qworst, float(max_abs_diff("calc_roots", jr.real, np.asarray(qre))),
                      float(max_abs_diff("calc_roots", jr.imag, np.asarray(qim))))

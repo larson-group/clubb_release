@@ -33,13 +33,13 @@ def test_real_cgils_extended_atmosphere():
     n, z, theta, rt, _, _, _, _, p_in_Pa, _, _, _, _, retVars = read_sounding_file(
         0, Path(_CASE_DATA) / 'cgils_s11_sounding.in', 10000, _P_SFC, _SAT, 0.0)
     o3l = read_one_dim_file(0, 1, oz_f)[0].values
-    assert len(o3l) == n, f"ozone levels {len(o3l)} != sounding levels {n}"
+    assert o3l.shape[-1] == n, f"ozone levels {o3l.shape[-1]} != sounding levels {n}"
 
     ext = convert_snd2extended_atm(0, Path(_CASE_DATA) / 'cgils_s11_ozone_sounding.in', 8, _P_SFC, 0.0, retVars, _SAT)
     # Structure / convert_snd2extended_atm semantics
     for k in ('alt', 'T_in_K', 'sp_hmdty', 'p_in_mb', 'o3l'):
         assert k in ext and len(ext[k]) == n, f"ext['{k}'] missing or wrong length"
-    assert np.all(np.diff(ext['alt']) > 0), "extended altitudes not ascending"
+    assert np.all(np.diff(ext['alt'], axis=0) > 0), "extended altitudes not ascending"
     assert np.allclose(ext['alt'], z), "extended altitudes != converted sounding altitudes"
     assert np.allclose(ext['T_in_K'], theta), "T[K] column not copied verbatim"
     assert np.allclose(ext['sp_hmdty'], rt / (1.0 + rt)), "sp_hmdty != rt/(1+rt)"
@@ -47,7 +47,7 @@ def test_real_cgils_extended_atmosphere():
     assert np.allclose(ext['o3l'], o3l), "o3l != ozone sounding"
     # Physical sanity: reaches the stratosphere, pressure decreasing with altitude, ozone positive.
     assert ext['alt'][-1] > 25e3, "extension does not reach the stratosphere (>25 km)"
-    assert np.all(np.diff(ext['p_in_mb']) < 0), "pressure not monotonically decreasing with altitude"
+    assert np.all(np.diff(ext['p_in_mb'], axis=0) < 0), "pressure not monotonically decreasing with altitude"
     assert np.all(ext['o3l'] > 0) and np.all(ext['T_in_K'] > 150), "non-physical ozone/temperature"
     print(f"  real cgils_s11 extended atmosphere: {n} levels, alt→{ext['alt'][-1]/1e3:.1f} km, structure OK  PASS")
 

@@ -187,8 +187,8 @@ def stat_fields_reader(
 ):
     """Read CLUBB statistics fields, in the source's thermo/momentum order.
 
-    Arguments and returned inout fields retain the Fortran order. Profile
-    arrays have shape (column, level); hydrometeors add a trailing species axis.
+    Argument and return-value lists follow the Fortran interface. Profiles use
+    (level, column) and hydrometeor fields use (species, level, column).
 
     Arguments (source order; profiles include all columns):
         gr: CLUBB thermodynamic/momentum grid [m].
@@ -458,7 +458,7 @@ def stat_fields_reader(
         tmp1,                                                                              # InOut
     )
     if l_input_rrm:
-        hydromet = hydromet.at[:, :, iirr].set(tmp1)
+        hydromet = hydromet.at[iirr, :, :].set(tmp1)
     l_fatal_error = l_fatal_error or l_read_error
 
     tmp1, l_read_error = get_clubb_variable_interpolated(
@@ -467,7 +467,7 @@ def stat_fields_reader(
         tmp1,                                                                              # InOut
     )
     if l_input_rsm:
-        hydromet = hydromet.at[:, :, iirs].set(tmp1)
+        hydromet = hydromet.at[iirs, :, :].set(tmp1)
     l_fatal_error = l_fatal_error or l_read_error
 
     tmp1, l_read_error = get_clubb_variable_interpolated(
@@ -476,7 +476,7 @@ def stat_fields_reader(
         tmp1,                                                                              # InOut
     )
     if l_input_rim:
-        hydromet = hydromet.at[:, :, iiri].set(tmp1)
+        hydromet = hydromet.at[iiri, :, :].set(tmp1)
     l_fatal_error = l_fatal_error or l_read_error
 
     tmp1, l_read_error = get_clubb_variable_interpolated(
@@ -485,7 +485,7 @@ def stat_fields_reader(
         tmp1,                                                                              # InOut
     )
     if l_input_rgm:
-        hydromet = hydromet.at[:, :, iirg].set(tmp1)
+        hydromet = hydromet.at[iirg, :, :].set(tmp1)
     l_fatal_error = l_fatal_error or l_read_error
 
     # Added variables for clubb_restart
@@ -602,7 +602,7 @@ def stat_fields_reader(
         tmp1,                                                                              # InOut
     )
     if l_input_Nim:
-        hydromet = hydromet.at[:, :, iiNi].set(tmp1)
+        hydromet = hydromet.at[iiNi, :, :].set(tmp1)
     l_fatal_error = l_fatal_error or l_read_error
 
     cloud_frac, l_read_error = get_clubb_variable_interpolated(
@@ -618,7 +618,7 @@ def stat_fields_reader(
         tmp1,                                                                              # InOut
     )
     if l_input_Nrm:
-        hydromet = hydromet.at[:, :, iiNr].set(tmp1)
+        hydromet = hydromet.at[iiNr, :, :].set(tmp1)
     l_fatal_error = l_fatal_error or l_read_error
 
     sigma_sqd_w_zt, l_read_error = get_clubb_variable_interpolated(
@@ -1106,33 +1106,33 @@ def stat_fields_reader(
 
     tmp1, l_read_error = get_clubb_variable_interpolated(
         l_input_veg_T_in_K, stat_files[2], "veg_T_in_K", 1, ngrdcol, timestep,                      # In
-        np.zeros((ngrdcol, 1)),                                                                   # In
-        tmp1[:, :1],                                                                       # InOut
+        np.zeros((1, ngrdcol)),                                                                   # In
+        tmp1[:1, :],                                                                       # InOut
     )
     l_fatal_error = l_fatal_error or l_read_error
 
     if l_input_veg_T_in_K:
-        veg_T_in_K = tmp1[:, 0]
+        veg_T_in_K = tmp1[0, :]
 
     tmp1, l_read_error = get_clubb_variable_interpolated(
         l_input_deep_soil_T_in_K, stat_files[2], "deep_soil_T_in_K", 1, ngrdcol, timestep,          # In
-        np.zeros((ngrdcol, 1)),                                                                   # In
-        tmp1[:, :1],                                                                       # InOut
+        np.zeros((1, ngrdcol)),                                                                   # In
+        tmp1[:1, :],                                                                       # InOut
     )
     l_fatal_error = l_fatal_error or l_read_error
 
     if l_input_deep_soil_T_in_K:
-        deep_soil_T_in_K = tmp1[:, 0]
+        deep_soil_T_in_K = tmp1[0, :]
 
     tmp1, l_read_error = get_clubb_variable_interpolated(
         l_input_sfc_soil_T_in_K, stat_files[2], "sfc_soil_T_in_K", 1, ngrdcol, timestep,            # In
-        np.zeros((ngrdcol, 1)),                                                                   # In
-        tmp1[:, :1],                                                                       # InOut
+        np.zeros((1, ngrdcol)),                                                                   # In
+        tmp1[:1, :],                                                                       # InOut
     )
     l_fatal_error = l_fatal_error or l_read_error
 
     if l_input_sfc_soil_T_in_K:
-        sfc_soil_T_in_K = tmp1[:, 0]
+        sfc_soil_T_in_K = tmp1[0, :]
 
     if l_fatal_error:
         raise ValueError("Failed to read CLUBB restart statistics")
@@ -1258,7 +1258,7 @@ def get_clubb_variable_interpolated(
 
     if l_input_var:
         clubb_heights = np.asarray(clubb_heights, dtype=np.float64)
-        l_spec_bound_cond = clubb_heights[:, 0] < 0.0
+        l_spec_bound_cond = clubb_heights[0, :] < 0.0
 
         file_variable, l_read_error = stat_file_average(
             filename, vardim, ngrdcol,

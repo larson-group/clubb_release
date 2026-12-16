@@ -23,8 +23,8 @@ def determine_extended_atmos_bounds(zm_grid, zm_grid_spacing, p_in_Pa_zm, radiat
     `radiation_top` [m]; `ext`=load_extended_std_atm(iunit) dict. Returns (bottom_level, top_level, range_size,
     lin_int_buffer) — bottom/top are 1-based Fortran indices into the std-atm arrays."""
     extended_alt = np.asarray(ext["alt"]); extended_p_in_mb = np.asarray(ext["p_in_mb"])
-    ext_dim = extended_alt.shape[0]
-    grid_size = zm_grid.shape[0]
+    ext_dim = extended_alt.shape[-1]
+    grid_size = zm_grid.shape[-1]
     zm_top = float(zm_grid[grid_size - 1])
     p_top = float(p_in_Pa_zm[grid_size - 1])
 
@@ -34,13 +34,13 @@ def determine_extended_atmos_bounds(zm_grid, zm_grid_spacing, p_in_Pa_zm, radiat
     j = 1  # 1-based
     while extended_alt[j - 1] < zm_top and j < ext_dim:
         j += 1
-    while p_top < extended_p_in_mb[j - 1] * PASCAL_PER_MB:
+    while p_top < extended_p_in_mb[..., j - 1] * PASCAL_PER_MB:
         j += 1
     if extended_alt[j - 1] < zm_top:
         raise ValueError("Extended atmosphere is below the top of the computational grid")
     if extended_alt[ext_dim - 1] < radiation_top:
         raise ValueError("extension data does not reach radiation_top")
-    if p_top < extended_p_in_mb[j - 1] * PASCAL_PER_MB:
+    if p_top < extended_p_in_mb[..., j - 1] * PASCAL_PER_MB:
         raise ValueError("pressure at top of computational grid less than pressure at base of radiative grid")
 
     k = 1

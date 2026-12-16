@@ -1,7 +1,8 @@
 """Check the JAX sponge_layer_damping.py ports (sponge_damp_xm/xp2/xp3)
 against Fortran."""
 
-from clubb_jax.auto_llm_generated_tests.pytests.array_inputs import call_jax
+from clubb_jax.auto_llm_generated_tests.pytests.f2py_unit_test_helpers import call_jax_from_fortran_arrays
+from clubb_jax.auto_llm_generated_tests.pytests.f2py_unit_test_helpers import call_jax_from_fortran_arrays as call_jax
 
 from types import SimpleNamespace
 
@@ -26,18 +27,18 @@ _TAU, _DEPTH, _DT, _XTOLSQ = 100.0, 300.0, 60.0, 1.0e-12
 def test_f2py_oracle():
     """sponge_damp_xp2 / sponge_damp_xp3 damp only the top sponge layer, exactly as Fortran does."""
     jgr, fgr = setup_matching_grids(_NG, _DZ, _ZTOP)
-    ng, nzm = jgr.zm.shape
+    nzm, ng = jgr.zm.shape
     nzt = nzm - 1
-    zm = np.asarray(jgr.zm); zt = np.asarray(jgr.zt)
+    zm = np.asarray(jgr.zm.T); zt = np.asarray(jgr.zt.T)
     rng = np.random.default_rng(4)
     xp2 = rng.uniform(0.01, 2.0, (ng, nzm)); xp3 = rng.uniform(-1, 1, (ng, nzt))
     depth = np.full(ng, _DEPTH)
     f2 = fortran.sponge_damp_xp2(ng, nzm, fgr, _DT, zm, xp2, _XTOLSQ,
                                  SimpleNamespace(tau_sponge_damp=np.full((ng, nzm), _TAU), sponge_layer_depth=depth))
-    g2 = call_jax(sponge_damp_xp2, ng, nzm, jgr, _DT, zm, xp2, _XTOLSQ, sponge_damp_profile(jnp.full((ng, nzm), _TAU), jnp.full(ng, _DEPTH)))
+    g2 = call_jax(sponge_damp_xp2, ng, nzm, jgr, _DT, zm, xp2, _XTOLSQ, call_jax_from_fortran_arrays(sponge_damp_profile, jnp.full((ng, nzm), _TAU), jnp.full(ng, _DEPTH)))
     f3 = fortran.sponge_damp_xp3(ng, nzm, nzt, fgr, _DT, zt, zm, xp3,
                                  SimpleNamespace(tau_sponge_damp=np.full((ng, nzt), _TAU), sponge_layer_depth=depth))
-    g3 = call_jax(sponge_damp_xp3, ng, nzm, nzt, jgr, _DT, zt, zm, xp3, sponge_damp_profile(jnp.full((ng, nzt), _TAU), jnp.full(ng, _DEPTH)))
+    g3 = call_jax(sponge_damp_xp3, ng, nzm, nzt, jgr, _DT, zt, zm, xp3, call_jax_from_fortran_arrays(sponge_damp_profile, jnp.full((ng, nzt), _TAU), jnp.full(ng, _DEPTH)))
     w = max(max_abs_diff("sponge_damp_xp2", g2, f2), max_abs_diff("sponge_damp_xp3", g3, f3))
     assert w < 1e-12, f"sponge_damp xp2/xp3 Fortran mismatch {w:.2e}"
     assert np.any(np.asarray(g2) != xp2) and np.any(np.asarray(g3) != xp3), "sponge layer not exercised"
@@ -53,13 +54,13 @@ def test_sponge_damp_xm_f2py(different_tops):
         jgr, fgr = setup_matching_grids(2, 0., [1000., 2000.], grid_type=3, momentum_heights=heights)
     else:
         jgr, fgr = setup_matching_grids(_NG, _DZ, _ZTOP)
-    ng, nzm = jgr.zm.shape
+    nzm, ng = jgr.zm.shape
     nzt = nzm - 1
-    zt = np.asarray(jgr.zt); zm = np.asarray(jgr.zm); zm_top = float(jgr.zm[0, -1])
+    zt = np.asarray(jgr.zt.T); zm = np.asarray(jgr.zm.T); zm_top = float(jgr.zm.T[0, -1])
     tau_min, tau_max, depth_frac = 120.0, 1800.0, 0.25
-    settings = sponge_damp_settings(tau_min, tau_max, depth_frac)
-    jprofile = initialize_tau_sponge_damp_api(ng, nzt, jgr, _DT, jgr.zt, settings)
-    profile = SimpleNamespace(tau_sponge_damp=np.asarray(jprofile.tau_sponge_damp), sponge_layer_depth=jprofile.sponge_layer_depth)
+    settings = call_jax_from_fortran_arrays(sponge_damp_settings, tau_min, tau_max, depth_frac)
+    jprofile = call_jax_from_fortran_arrays(initialize_tau_sponge_damp_api, ng, nzt, jgr, _DT, jgr.zt.T, settings)
+    profile = SimpleNamespace(tau_sponge_damp=np.asarray(jprofile.tau_sponge_damp).T, sponge_layer_depth=jprofile.sponge_layer_depth)
     rng = np.random.default_rng(2)
     worst = 0.0; damped = False
     for _ in range(10):

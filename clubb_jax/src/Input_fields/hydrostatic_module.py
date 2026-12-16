@@ -27,17 +27,17 @@ def hydrostatic(thvm, p_sfc, gr):
     JAX port of hydrostatic_module.F90:hydrostatic.
 
     Args:
-        thvm:   (ngrdcol, nzt) virtual potential temperature [K]
+        thvm:   (nzt, ngrdcol) virtual potential temperature [K]
         p_sfc:  (ngrdcol,) surface pressure [Pa]
         gr:     grid object
 
     Returns:
-        p_in_Pa:    (ngrdcol, nzt) pressure [Pa]
-        p_in_Pa_zm: (ngrdcol, nzm) pressure [Pa]
-        exner:      (ngrdcol, nzt) Exner function [-]
-        exner_zm:   (ngrdcol, nzm) Exner function [-]
-        rho:        (ngrdcol, nzt) air density [kg/m^3]
-        rho_zm:     (ngrdcol, nzm) air density [kg/m^3]
+        p_in_Pa:    (nzt, ngrdcol) pressure [Pa]
+        p_in_Pa_zm: (nzm, ngrdcol) pressure [Pa]
+        exner:      (nzt, ngrdcol) Exner function [-]
+        exner_zm:   (nzm, ngrdcol) Exner function [-]
+        rho:        (nzt, ngrdcol) air density [kg/m^3]
+        rho_zm:     (nzm, ngrdcol) air density [kg/m^3]
     """
     p_in_Pa, exner, p_in_Pa_zm, exner_zm = init_pressure(thvm, p_sfc, gr)
 
@@ -64,7 +64,7 @@ def calc_ref_z_linear_thvm(thvm, exner):
     safe_ratio = jnp.where(big, thvm[1:] / thvm[:-1], 2.0)          # 2.0 → log(2)!=0 keeps grad finite
     logmean = jnp.where(big, dthvm / jnp.log(safe_ratio), thvm[1:])
     dz = -_CP_OV_G * d_exner * logmean
-    return jnp.concatenate([jnp.zeros(1), jnp.cumsum(dz)])
+    return jnp.concatenate([jnp.zeros(1), jnp.cumsum(dz)], axis=-1)
 
 
 def calc_ref_z_sfc_linear_thvm(thvm_km1, thvm_k, z_km1, z_k, exner_km1, exner_sfc):

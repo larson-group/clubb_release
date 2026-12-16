@@ -48,7 +48,7 @@ def test_checkpoint_replay_preserves_stats_gradients_and_single_host_output(tmp_
     def step(state, itime, time_current, l_sample, l_rad_itime):
         """Advance a stable parameter-dependent recurrence and the real stats bank."""
         state['l_sample'] = l_sample
-        p = state['parameter'][:, None]
+        p = state['parameter'][None, :]
         state['x'], state['unchanged'] = kernel(state['x'], p, time_current, l_rad_itime, state['unchanged'])
         state['_jax_stats'] = state['_jax_stats'].update('profile', state['x'])
 
@@ -63,7 +63,7 @@ def test_checkpoint_replay_preserves_stats_gradients_and_single_host_output(tmp_
         """Return final-state/profile scores while resetting the ordinary host schedule."""
         writer.reset()
         state = dict(initial, parameter=parameter, unchanged=jnp.array([2., 3.]),
-                     x=jnp.array([[1., 2., 3.], [2., 3., 4.]]))
+                     x=jnp.array([[1., 2.], [2., 3.], [3., 4.]]))
         options = {'checkpoint_cache': cache if checkpointed else None}
         if split_window:
             driver.advance_clubb_to_end(state, False, itime_end=7, **options)
@@ -72,8 +72,8 @@ def test_checkpoint_replay_preserves_stats_gradients_and_single_host_output(tmp_
             driver.advance_clubb_to_end(state, False, **options)
         assert state['l_sample']
         stats = state['_jax_stats']
-        averages = stats.buffers[0][0] / jnp.maximum(stats.nsamples[0][0], 1)
-        return jnp.sum(averages, axis=1) + jnp.sum(state['x'], axis=1)
+        averages = stats.buffers[0][..., 0] / jnp.maximum(stats.nsamples[0][..., 0], 1)
+        return jnp.sum(averages, axis=-2) + jnp.sum(state['x'], axis=-2)
 
     p = jnp.array([.4, .8])
     expected, tangent = jax.jvp(lambda x: score(x, False), (p,), (jnp.ones_like(p),))
@@ -134,7 +134,7 @@ def test_delayed_stats_output_cannot_reset_a_later_timestep_schedule(tmp_path, m
         writer.end_timestep(4., stats.update('profile', value))
         return value * value
 
-    jax.jvp(finish, (jnp.ones((2, 3)),), (jnp.ones((2, 3)),))
+    jax.jvp(finish, (jnp.ones((3, 2)),), (jnp.ones((3, 2)),))
     assert len(pending) == 1
     writer.begin_timestep(7)
     assert writer.l_sample and writer.l_last_sample

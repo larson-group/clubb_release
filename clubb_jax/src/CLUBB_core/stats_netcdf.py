@@ -7,7 +7,7 @@
   - end_timestep(t, stats) → transfer, validate, average, and write one record
   - finalize()             → close the NetCDF file
 
-Variable shapes in the Python/JAX codebase are (ngrdcol, nz) for profile
+Variable shapes in the Python/JAX codebase are (nz, ngrdcol) for profile
 variables and (ngrdcol,) for surface variables.  The NetCDF dimensions in the
 output file are (time, nz, col) for profiles and (time, col) for surface
 variables, matching the Fortran-produced reference files.
@@ -148,11 +148,11 @@ class JaxStats:
             )
         grid_counts = tuple(sum(grid == key for grid in grids) for key in GRID_ORDER)
         buffers = tuple(
-            jnp.zeros((count, int(ncol), int(nlev)))
+            jnp.zeros((int(nlev), int(ncol), count))
             for count, nlev in zip(grid_counts, grid_nlev)
         )
         nsamples = tuple(
-            jnp.zeros((count, int(ncol), int(nlev)), dtype=jnp.int32)
+            jnp.zeros((int(nlev), int(ncol), count), dtype=jnp.int32)
             for count, nlev in zip(grid_counts, grid_nlev)
         )
         return cls(
@@ -317,10 +317,10 @@ class JaxStats:
                     f"and complete column shape ({self.ncol},); got grid {grid!r}, {shape}."
                 )
         elif len(shape) == 2:
-            if grid in ("sfc", "lh_sfc") or shape != (self.ncol, nlev):
+            if grid in ("sfc", "lh_sfc") or shape != (nlev, self.ncol):
                 raise ValueError(
                     f"Profile stats update for {name!r} requires a profile grid "
-                    f"and complete column/level shape ({self.ncol}, {nlev}); "
+                    f"and complete level/column shape ({nlev}, {self.ncol}); "
                     f"got grid {grid!r}, {shape}."
                 )
         else:
@@ -344,11 +344,11 @@ class JaxStats:
         count_bank = nsamples[bank_id]
         arr = jnp.asarray(values, dtype=core_rknd)
         if arr.ndim == 1:
-            candidate = bank.at[slot, :, 0].add(sign * arr)
-            count_candidate = count_bank.at[slot, :, 0].add(int(l_count_sample))
+            candidate = bank.at[0, :, slot].add(sign * arr)
+            count_candidate = count_bank.at[0, :, slot].add(int(l_count_sample))
         else:
-            candidate = bank.at[slot, :, :].add(sign * arr)
-            count_candidate = count_bank.at[slot, :, :].add(int(l_count_sample))
+            candidate = bank.at[:, :, slot].add(sign * arr)
+            count_candidate = count_bank.at[:, :, slot].add(int(l_count_sample))
 
         bank = jnp.where(allowed, candidate, bank)
         count_bank = jnp.where(allowed, count_candidate, count_bank)
@@ -868,11 +868,11 @@ class StatsWriter:
             raise ValueError("clubb_params_vals and param_names must be supplied together.")
         if clubb_params_vals is not None:
             params = np.asarray(clubb_params_vals)
-            if params.ndim != 2 or params.shape[0] != self.ncol_total:
-                print('stats init: clubb_params metadata must have ncol_total rows', file=sys.stderr)
-                raise ValueError("clubb_params_vals must have ncol_total rows.")
-            if len(param_names) != params.shape[1]:
-                raise ValueError("param_names must match the parameter-array width.")
+            if params.ndim != 2 or params.shape[1] != self.ncol_total:
+                print('stats init: clubb_params metadata must have ncol_total columns', file=sys.stderr)
+                raise ValueError("clubb_params_vals must have ncol_total columns.")
+            if len(param_names) != params.shape[0]:
+                raise ValueError("param_names must match the number of parameters.")
 
         source_zt = np.asarray(zt).reshape(-1)[:nzt]
         source_zm = np.asarray(zm).reshape(-1)[:nzm]
@@ -1036,8 +1036,8 @@ class StatsWriter:
         values = tuple(
             (
                 name,
-                buffers[jax_stats.name_to_slot[name][0]][jax_stats.name_to_slot[name][1]],
-                nsamples[jax_stats.name_to_slot[name][0]][jax_stats.name_to_slot[name][1]],
+                buffers[jax_stats.name_to_slot[name][0]][..., jax_stats.name_to_slot[name][1]],
+                nsamples[jax_stats.name_to_slot[name][0]][..., jax_stats.name_to_slot[name][1]],
             )
             for name in self.registry
         )
@@ -1071,9 +1071,9 @@ class StatsWriter:
                 col_start = self.active_batch_offset
                 col_end = col_start + self.ngrdcol
                 if grid in _PROFILE_GRIDS:
-                    varid[t, :, col_start:col_end] = avg.T
+                    varid[t, :, col_start:col_end] = avg
                 else:
-                    varid[t, col_start:col_end] = avg[:, 0]
+                    varid[t, col_start:col_end] = avg[0, :]
 
         # Periodically flush dirty HDF5 chunks to disk so the cache does not grow
         # unbounded over a long run. Without this, a per-step-stats run of a case with
@@ -1107,12 +1107,12 @@ class StatsWriter:
             zt, zm = self._remap_state[:2]
             return zt.copy(), zm.copy()
         zt = np.broadcast_to(
-            self._grid_levels[GRID_ZT],
-            (self.ngrdcol, self._grid_levels[GRID_ZT].size),
+            self._grid_levels[GRID_ZT][:, None],
+            (self._grid_levels[GRID_ZT].size, self.ngrdcol),
         )
         zm = np.broadcast_to(
-            self._grid_levels[GRID_ZM],
-            (self.ngrdcol, self._grid_levels[GRID_ZM].size),
+            self._grid_levels[GRID_ZM][:, None],
+            (self._grid_levels[GRID_ZM].size, self.ngrdcol),
         )
         return zt.copy(), zm.copy()
 
@@ -1130,9 +1130,9 @@ class StatsWriter:
         zt_src = np.asarray(zt_src, dtype=np.float64)
         zm_src = np.asarray(zm_src, dtype=np.float64)
         if zt_src.ndim == 1:
-            zt_src = np.broadcast_to(zt_src, (self.ngrdcol, zt_src.size)).copy()
+            zt_src = np.broadcast_to(zt_src[:, None], (zt_src.size, self.ngrdcol)).copy()
         if zm_src.ndim == 1:
-            zm_src = np.broadcast_to(zm_src, (self.ngrdcol, zm_src.size)).copy()
+            zm_src = np.broadcast_to(zm_src[:, None], (zm_src.size, self.ngrdcol)).copy()
         rho_vals = np.asarray(rho_vals, dtype=np.float64)
         rho_levels = np.asarray(rho_levels, dtype=np.float64)
         p_sfc = np.asarray(p_sfc, dtype=np.float64)
@@ -1141,16 +1141,16 @@ class StatsWriter:
             or zm_src.ndim != 2
             or rho_vals.ndim != 2
             or rho_levels.ndim != 2
-            or zt_src.shape[0] != self.ngrdcol
-            or zm_src.shape[0] != self.ngrdcol
-            or rho_vals.shape[0] != self.ngrdcol
+            or zt_src.shape[1] != self.ngrdcol
+            or zm_src.shape[1] != self.ngrdcol
+            or rho_vals.shape[1] != self.ngrdcol
             or rho_levels.shape != rho_vals.shape
             or p_sfc.shape != (self.ngrdcol,)
-            or zt_src.shape[1] != zm_src.shape[1] - 1
+            or zt_src.shape[0] != zm_src.shape[0] - 1
         ):
             raise ValueError("Invalid per-column grid or density shape for stats remapping.")
-        self._grid_levels[GRID_ZT] = zt_src[0].copy()
-        self._grid_levels[GRID_ZM] = zm_src[0].copy()
+        self._grid_levels[GRID_ZT] = zt_src[:, 0].copy()
+        self._grid_levels[GRID_ZM] = zm_src[:, 0].copy()
         self._remap_state = (
             zt_src,
             zm_src,
@@ -1170,25 +1170,25 @@ class StatsWriter:
 
         zt_src, zm_src, rho_vals, rho_levels, p_sfc = self._remap_state
         target_zt = np.broadcast_to(
-            self._output_grid_levels[GRID_ZT],
-            (self.ngrdcol, self._output_grid_levels[GRID_ZT].size),
+            self._output_grid_levels[GRID_ZT][:, None],
+            (self._output_grid_levels[GRID_ZT].size, self.ngrdcol),
         )
         target_zm = np.broadcast_to(
-            self._output_grid_levels[GRID_ZM],
-            (self.ngrdcol, self._output_grid_levels[GRID_ZM].size),
+            self._output_grid_levels[GRID_ZM][:, None],
+            (self._output_grid_levels[GRID_ZM].size, self.ngrdcol),
         )
         if grid == GRID_ZT:
             source_edges = zm_src
             target_edges = target_zm
         else:
-            source_edges = np.concatenate((zm_src[:, :1], zt_src, zm_src[:, -1:]), axis=1)
-            target_edges = np.concatenate((target_zm[:, :1], target_zt, target_zm[:, -1:]), axis=1)
+            source_edges = np.concatenate((zm_src[:1, :], zt_src, zm_src[-1:, :]), axis=0)
+            target_edges = np.concatenate((target_zm[:1, :], target_zt, target_zm[-1:, :]), axis=0)
         return np.asarray(
             remap_vals_to_target_helper(
-                self.ngrdcol, source_edges.shape[1], target_edges.shape[1],
+                self.ngrdcol, source_edges.shape[0], target_edges.shape[0],
                 source_edges,
                 target_edges,
-                rho_vals.shape[1], rho_vals,
+                rho_vals.shape[0], rho_vals,
                 rho_levels,
                 values,
                 1, p_sfc,
@@ -1274,22 +1274,22 @@ class StatsWriter:
         self._lh_initialized = True
 
     def stats_lh_samples_write_lognormal(self, samples: np.ndarray) -> None:
-        """Write SILHS lognormal samples shaped ``(col, sample, zt, var)``."""
+        """Write SILHS lognormal samples shaped ``(var, zt, sample, col)``."""
         if not self.enabled or self._ncid is None or not self._lh_initialized or not self.l_last_sample:
             return
         samples = np.asarray(samples, dtype=np.float64)
         expected = (
-            self.ngrdcol,
-            self._lh_num_samples,
-            self._lh_nzt,
             len(self._lh_nl_varids),
+            self._lh_nzt,
+            self._lh_num_samples,
+            self.ngrdcol,
         )
         if samples.shape != expected:
             raise ValueError(f"SILHS lognormal samples must have shape {expected}.")
         t = self._time_index
         col = slice(self.active_batch_offset, self.active_batch_offset + self.ngrdcol)
         for ivar, varid in enumerate(self._lh_nl_varids):
-            varid[t, :, :, col] = samples[:, :, :, ivar].transpose(2, 1, 0)
+            varid[t, :, :, col] = samples[ivar]
 
     def stats_lh_samples_write_uniform(
         self,
@@ -1303,22 +1303,22 @@ class StatsWriter:
         uniform_vals = np.asarray(uniform_vals, dtype=np.float64)
         mixture_comp = np.asarray(mixture_comp)
         sample_weights = np.asarray(sample_weights, dtype=np.float64)
-        base_shape = (self.ngrdcol, self._lh_num_samples, self._lh_nzt)
+        base_shape = (self._lh_nzt, self._lh_num_samples, self.ngrdcol)
         if (
             uniform_vals.ndim != 4
-            or uniform_vals.shape[:3] != base_shape
+            or uniform_vals.shape[1:] != base_shape
             or mixture_comp.shape != base_shape
             or sample_weights.shape != base_shape
         ):
             raise ValueError("SILHS uniform sample arrays have inconsistent shapes.")
-        if uniform_vals.shape[3] + 2 != len(self._lh_u_varids):
+        if uniform_vals.shape[0] + 2 != len(self._lh_u_varids):
             raise ValueError("SILHS uniform variable count does not match its definition.")
         t = self._time_index
         col = slice(self.active_batch_offset, self.active_batch_offset + self.ngrdcol)
-        for ivar in range(uniform_vals.shape[3]):
-            self._lh_u_varids[ivar][t, :, :, col] = uniform_vals[:, :, :, ivar].transpose(2, 1, 0)
-        self._lh_u_varids[-2][t, :, :, col] = mixture_comp.transpose(2, 1, 0)
-        self._lh_u_varids[-1][t, :, :, col] = sample_weights.transpose(2, 1, 0)
+        for ivar in range(uniform_vals.shape[0]):
+            self._lh_u_varids[ivar][t, :, :, col] = uniform_vals[ivar]
+        self._lh_u_varids[-2][t, :, :, col] = mixture_comp
+        self._lh_u_varids[-1][t, :, :, col] = sample_weights
 
     def finalize(self) -> None:
         """Flush and close the NetCDF file."""
@@ -1431,8 +1431,7 @@ class StatsWriter:
             cpv = ds.createVariable("clubb_params", "f8", ("param", "col"))
             cpv.long_name = "clubb_params"
             vals = np.asarray(clubb_params_vals, dtype=np.float64)
-            # vals shape: (ngrdcol, nparam) → transpose to (nparam, ngrdcol)
-            cpv[:, :vals.shape[0]] = vals.T
+            cpv[:, :vals.shape[1]] = vals
 
         # All registered stats variables
         grid_to_dim = {

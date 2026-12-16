@@ -40,7 +40,7 @@ def test_weight_limiter_error_reaches_importance_driver(monkeypatch):
         1, True,             # In
         True, False, False,  # In
         x, x, x,             # InOut
-        jax.random.PRNGKey(2),  # In
+        (jax.random.PRNGKey(2)).T,  # In
     ))
     assert bool(run(samples)[-1])
 
@@ -49,13 +49,13 @@ def test_weight_limiter_error_reaches_importance_driver(monkeypatch):
 @pytest.mark.parametrize("invalid", [-0.125, 1.125])
 def test_kessler_invalid_fraction_is_local_to_column(fraction, invalid):
     fractions = {
-        "mixture": jnp.full((2, 1), 0.5),
-        "cloud1": jnp.full((2, 1), 0.25),
-        "cloud2": jnp.full((2, 1), 0.75),
+        "mixture": jnp.full((1, 2), 0.5),
+        "cloud1": jnp.full((1, 2), 0.25),
+        "cloud2": jnp.full((1, 2), 0.75),
     }
-    fractions[fraction] = fractions[fraction].at[0, 0].set(invalid)
+    fractions[fraction] = fractions[fraction].at[..., 0, 0].set(invalid)
     rc = jnp.array([0.0, 0.0004, 0.0008, 0.0006])[None, :, None]
-    rc = jnp.broadcast_to(rc, (2, 4, 1))
+    rc = jnp.broadcast_to(rc, (1, 4, 2))
     component = jnp.broadcast_to(jnp.array([1, 2, 1, 2])[None, :, None], rc.shape)
     run = jax.jit(lambda mixture, cloud1, cloud2: calc_estimate(
         4, mixture, cloud1, cloud2, rc,  # In
@@ -64,15 +64,15 @@ def test_kessler_invalid_fraction_is_local_to_column(fraction, invalid):
         1.0e-3, 0.2e-3,                 # In
     ))
     estimate, error = run(fractions["mixture"], fractions["cloud1"], fractions["cloud2"])
-    np.testing.assert_array_equal(error[:, 0], [True, False])
-    np.testing.assert_allclose(estimate[:, 0], 3.0e-7, rtol=0.0, atol=1.0e-22)
+    np.testing.assert_array_equal(error[..., 0, :], [True, False])
+    np.testing.assert_allclose(estimate[..., 0, :], 3.0e-7, rtol=0.0, atol=1.0e-22)
 
 
 def test_kessler_empty_sample_reports_source_stop():
-    empty = jnp.empty((2, 0, 1))
+    empty = jnp.empty((1, 0, 2))
     _, error = calc_estimate(
-        0, jnp.full((2, 1), 0.5),     # In
-        jnp.ones((2, 1)), jnp.ones((2, 1)), empty,  # In
+        0, jnp.full((1, 2), 0.5),     # In
+        jnp.ones((1, 2)), jnp.ones((1, 2)), empty,  # In
         empty.astype(jnp.int32), empty,  # In
         False,                           # In
         1.0, 0.0,                       # In

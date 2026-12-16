@@ -42,6 +42,7 @@ import jax
 
 import jax.numpy as jnp
 
+from clubb_jax.src import VERTICAL_UNROLL
 from clubb_jax.src.CLUBB_core.T_in_K_module import thlm2T_in_K
 from clubb_jax.src.CLUBB_core.constants_clubb import (
     Cp,
@@ -124,10 +125,10 @@ def set_boundary_conditions_lhs(
     high = int(high_bound) - 1
 
     # Set the lower boundaries for the first variable.
-    lhs = lhs.at[:, low].set(0.0).at[diag, low].set(1.0)
+    lhs = lhs.at[low, :].set(0.0).at[low, diag].set(1.0)
 
     # Set the upper boundaries for the first variable.
-    lhs = lhs.at[:, high].set(0.0).at[diag, high].set(1.0)
+    lhs = lhs.at[high, :].set(0.0).at[high, diag].set(1.0)
 
     if low_bound2 is not None:
         if diag_index2 is None:
@@ -135,7 +136,7 @@ def set_boundary_conditions_lhs(
         low2 = int(low_bound2) - 1
         diag2 = int(diag_index2) - 1
         # Set the lower boundaries for the second variable, if it is provided.
-        lhs = lhs.at[:, low2].set(0.0).at[diag2, low2].set(1.0)
+        lhs = lhs.at[low2, :].set(0.0).at[low2, diag2].set(1.0)
 
     if high_bound2 is not None:
         if diag_index2 is None:
@@ -143,7 +144,7 @@ def set_boundary_conditions_lhs(
         high2 = int(high_bound2) - 1
         diag2 = int(diag_index2) - 1
         # Set the upper boundaries for the second variable, if it is provided.
-        lhs = lhs.at[:, high2].set(0.0).at[diag2, high2].set(1.0)
+        lhs = lhs.at[high2, :].set(0.0).at[high2, diag2].set(1.0)
 
     return lhs
 
@@ -265,7 +266,7 @@ def calc_stability_correction(
     del nzm, ngrdcol
     lambda0_stability = jnp.where(
         brunt_vaisala_freq_sqd > 0.0,
-        lambda0_stability_coef[:, None],
+        lambda0_stability_coef[None, :],
         0.0,
     )
     stability_correction = 1.0 + jnp.minimum(
@@ -403,7 +404,7 @@ def calc_brunt_vaisala_freq_sqd(
     ice_supersat_frac_zm = zt2zm(nzm, nzt, ngrdcol, gr, ice_supersat_frac, zero_threshold)
     brunt_vaisala_freq_sqd_mixed = (
         brunt_vaisala_freq_sqd_moist
-        + jnp.exp(-bv_efold[:, None] * ice_supersat_frac_zm)
+        + jnp.exp(-bv_efold[None, :] * ice_supersat_frac_zm)
         * (brunt_vaisala_freq_sqd_dry - brunt_vaisala_freq_sqd_moist)
     )
 
@@ -568,10 +569,10 @@ def compute_Cx_fnc_Richardson(
         # Note2: Keep in mind, that this Brunt Vaisala variable can contain negative values.
         Ri_zm_Cx = brunt_vaisala_freq_sqd * invrs_num_div_thresh
 
-    Richardson_num_max = clubb_params[:, iRichardson_num_max][:, None]
-    Richardson_num_min = clubb_params[:, iRichardson_num_min][:, None]
-    Cx_max = clubb_params[:, iCx_max][:, None]
-    Cx_min = clubb_params[:, iCx_min][:, None]
+    Richardson_num_max = clubb_params[iRichardson_num_max, :][..., None, :]
+    Richardson_num_min = clubb_params[iRichardson_num_min, :][..., None, :]
+    Cx_max = clubb_params[iCx_max, :][..., None, :]
+    Cx_min = clubb_params[iCx_min, :][..., None, :]
     invrs_min_max_diff = 1.0 / (Richardson_num_max - Richardson_num_min)
 
     # Cx_fnc_Richardson is interpolated based on the value of Richardson_num
@@ -672,14 +673,16 @@ def Lscale_width_vert_avg(
     #     by starting the search at the previous values and incrementing or
     #     decrement as needed.
     #
-    # The vectorized JAX form builds the full window mask instead.
+    # On a monotone grid, the first excluded neighbor bounds all more
+    # distant levels. Check both ends of each pair on a stretched grid.
     # -----------------------------------------------------------------------
-    zm_k = gr.zm[:, :, None]
-    zm_j = gr.zm[:, None, :]
-    in_window = jnp.abs(zm_k - zm_j) <= one_half_avg_width[:, :, None]
-
-    numer_integral = jnp.sum(numer_terms[:, None, :] * in_window, axis=2)
-    denom_integral = jnp.sum(denom_terms[:, None, :] * in_window, axis=2)
+    # Six neighbors on either side cover a 60 m half-width at 10 m spacing.
+    radius = 6  # known magic number
+    outside = radius + 1
+    gap = jnp.abs(gr.zm[outside:, :] - gr.zm[:-outside, :])
+    l_only_neighbors = jnp.all(
+        gap > jnp.maximum(one_half_avg_width[:-outside, :], one_half_avg_width[outside:, :])
+    )
 
     # Compute the number of levels below ground to include.
     #
@@ -688,20 +691,53 @@ def Lscale_width_vert_avg(
     # divided by the distance between vertical levels below ground; the
     # latter is assumed to be the same as the distance between the first and
     # second vertical levels.
-    dz_lb = gr.zm[:, 1:2] - gr.zm[:, 0:1]
-    below_dist = one_half_avg_width - (gr.zm - gr.zm[:, 0:1])
+    zm_lb = gr.zm[None, gr.k_lb_zm, :]
+    dz_lb = gr.zm[None, gr.k_lb_zm + gr.grid_dir_indx, :] - zm_lb
+    below_dist = one_half_avg_width - (gr.zm - zm_lb)
     n_below_ground_levels = jnp.where(
         below_dist > 0.0,
         jnp.floor(below_dist / dz_lb),
         0.0,
     )
-    numer_integral = (
-        numer_integral
-        + n_below_ground_levels * denom_terms[:, 0:1] * var_below_ground_value
-    )
-    denom_integral = denom_integral + n_below_ground_levels * denom_terms[:, 0:1]
+    denom_below = n_below_ground_levels * denom_terms[None, gr.k_lb_zm, :]
+    numer_below = denom_below * var_below_ground_value
 
-    # Add numerator and denominator terms for all above-ground levels
+    # Add numerator and denominator terms for all above-ground levels.
+    def nearby_levels():
+        """Sum the local window in physical bottom-to-top order."""
+        padding = ((radius, radius), (0, 0))
+        heights = jnp.pad(gr.zm, padding)
+        numer_padded = jnp.pad(numer_terms, padding)
+        denom_padded = jnp.pad(denom_terms, padding)
+        numer, denom = numer_below, denom_below
+        for offset in range(-radius, radius + 1):
+            start = radius + gr.grid_dir_indx * offset
+            levels = slice(start, start + gr.zm.shape[0])
+            in_window = jnp.abs(heights[levels] - gr.zm) <= one_half_avg_width
+            numer = numer + jnp.where(in_window, numer_padded[levels], 0.0)
+            denom = denom + jnp.where(in_window, denom_padded[levels], 0.0)
+        return numer, denom
+
+    def all_levels():
+        """Limit wide-window storage to a block of destination levels."""
+        def average_at_level(inputs):
+            """Include both endpoints of the window around this momentum level."""
+            height, half_width = inputs
+            in_window = jnp.abs(gr.zm - height) <= half_width
+            numer = jnp.sum(jnp.where(in_window, numer_terms, 0.0), axis=0)
+            denom = jnp.sum(jnp.where(in_window, denom_terms, 0.0), axis=0)
+            return numer, denom
+
+        # A loop keeps the wide reduction inside this branch. Otherwise XLA
+        # can evaluate every level pair even for narrow windows. Keep at
+        # least two blocks when the grid has fewer than 64 levels.
+        block_size = min(32, max(1, gr.zm.shape[0] // 2))  # known magic number
+        numer, denom = jax.lax.map(
+            average_at_level, (gr.zm, one_half_avg_width), batch_size=block_size,
+        )
+        return numer_below + numer, denom_below + denom
+
+    numer_integral, denom_integral = jax.lax.cond(l_only_neighbors, nearby_levels, all_levels)
     denom_safe = jnp.where(denom_integral != 0.0, denom_integral, 1.0)
     Lscale_width_vert_avg_output = numer_integral / denom_safe
     return Lscale_width_vert_avg_output
@@ -777,11 +813,11 @@ def wp23_term_splat_lhs(
     )
 
     # Vertical compression of eddies causes gustiness (increase in up2 and vp2).
-    lhs_splat_wp2 = C_wp2_splat[:, None] * brunt_vaisala_freq_splat_smooth
+    lhs_splat_wp2 = C_wp2_splat[None, :] * brunt_vaisala_freq_splat_smooth
 
     # Vertical compression of eddies also diminishes w'3.
     lhs_splat_wp3 = (
-        one_half * three * C_wp2_splat[:, None] * brunt_vaisala_freq_splat_clipped_zt
+        one_half * three * C_wp2_splat[None, :] * brunt_vaisala_freq_splat_clipped_zt
     )
     # The Fortran routine updates `bv_freq_sqd_splat` stats here when sampling.
     # Return it so the caller can handle that side effect outside this JIT.
@@ -790,7 +826,7 @@ def wp23_term_splat_lhs(
 
 @partial(jax.jit, static_argnames=("nz", "ngrdcol"))
 def smooth_min(nz: int, ngrdcol: int, input_var1, input_var2, smth_coef: float):
-    """Computes a smoothed version of the min function, using two column-by-level fields.
+    """Computes a smoothed version of the min function, using two fields on the (level, column) grid.
     This single JAX function covers all Fortran versions of the smooth_min
     interface (array and scalar inputs broadcast); the declarations below
     are those of smooth_min_arrays.
@@ -830,7 +866,7 @@ def smooth_min(nz: int, ngrdcol: int, input_var1, input_var2, smth_coef: float):
 
 @partial(jax.jit, static_argnames=("nz", "ngrdcol"))
 def smooth_max(nz: int, ngrdcol: int, input_var1, input_var2, smth_coef: float):
-    """Computes a smoothed version of the max function, using two column-by-level fields.
+    """Computes a smoothed version of the max function, using two fields on the (level, column) grid.
     This single JAX function covers all Fortran versions of the smooth_max
     interface (array and scalar inputs broadcast); the declarations below
     are those of smooth_max_arrays.
@@ -937,12 +973,12 @@ def calc_xpwp(nzm: int, nzt: int, ngrdcol: int, gr, Km_zm, xm):
         real( kind = core_rknd ), dimension(ngrdcol,nzm), intent(out) :: &
           xpwp ! x'w'   [(units vary)(m/s)]
     """
-    if Km_zm.shape != (ngrdcol, nzm) or xm.shape != (ngrdcol, nzt):
+    if Km_zm.shape != (nzm, ngrdcol) or xm.shape != (nzt, ngrdcol):
         raise ValueError("calc_xpwp requires complete column/level fields")
-    xpwp = jnp.zeros((ngrdcol, nzm), dtype=Km_zm.dtype)
+    xpwp = jnp.zeros((nzm, ngrdcol), dtype=Km_zm.dtype)
     # Solve for x'w' at all intermediate model levels.
-    interior = Km_zm[:, 1:nzm - 1] * gr.invrs_dzm[:, 1:nzm - 1] * (xm[:, 1:] - xm[:, :-1])
-    return xpwp.at[:, 1:nzm - 1].set(interior)
+    interior = Km_zm[1:nzm - 1, :] * gr.invrs_dzm[1:nzm - 1, :] * (xm[1:, :] - xm[:-1, :])
+    return xpwp.at[1:nzm - 1, :].set(interior)
 
 
 def vertical_avg(ngrdcol: int, total_idx: int, rho_ds, field, dz):
@@ -992,19 +1028,20 @@ def vertical_avg(ngrdcol: int, total_idx: int, rho_ds, field, dz):
         real( kind = core_rknd ), dimension(ngrdcol) :: &
           vertical_avg  ! Vertical average of field    [Units of field]
     """
-    if any(value.shape != (ngrdcol, total_idx) for value in (rho_ds, field, dz)):
+    if any(value.shape != (total_idx, ngrdcol) for value in (rho_ds, field, dz)):
         raise ValueError("Vertical reductions require complete column/level fields")
 
     # Carry one sum per column through levels in the Fortran input order.
     def accumulate(k, integrals):
         numer_integral, denom_integral = integrals
-        numer_integral = numer_integral + rho_ds[:, k] * dz[:, k] * field[:, k]
-        denom_integral = denom_integral + rho_ds[:, k] * dz[:, k]
+        numer_integral = numer_integral + rho_ds[k, :] * dz[k, :] * field[k, :]
+        denom_integral = denom_integral + rho_ds[k, :] * dz[k, :]
         return numer_integral, denom_integral
 
     numer_integral, denom_integral = jax.lax.fori_loop(
         0, total_idx, accumulate,
         (jnp.zeros((ngrdcol,), dtype=field.dtype), jnp.zeros((ngrdcol,), dtype=field.dtype)),
+        unroll=VERTICAL_UNROLL,
     )
     vertical_avg_result = numer_integral / denom_integral
     return vertical_avg_result
@@ -1039,20 +1076,21 @@ def vertical_integral(ngrdcol: int, total_idx: int, rho_ds, field, dz, l_active=
         real( kind = core_rknd ), dimension(ngrdcol) :: &
           vertical_integral ! Density-weighted vertical integral [field units kg/m^2]
     """
-    if any(value.shape != (ngrdcol, total_idx) for value in (rho_ds, field, dz)):
+    if any(value.shape != (total_idx, ngrdcol) for value in (rho_ds, field, dz)):
         raise ValueError("Vertical reductions require complete column/level fields")
 
     l_reduce = jnp.ones((ngrdcol,), dtype=bool) if l_active is None else l_active
 
     def accumulate(k, integral):
         # Mask operands before arithmetic so inactive columns cannot introduce NaNs.
-        field_k = jnp.where(l_reduce, field[:, k], 0.0)
-        rho_k = jnp.where(l_reduce, rho_ds[:, k], 0.0)
-        dz_k = jnp.where(l_reduce, dz[:, k], 0.0)
+        field_k = jnp.where(l_reduce, field[k, :], 0.0)
+        rho_k = jnp.where(l_reduce, rho_ds[k, :], 0.0)
+        dz_k = jnp.where(l_reduce, dz[k, :], 0.0)
         return integral + field_k * rho_k * dz_k
 
     vertical_integral = jax.lax.fori_loop(
         0, total_idx, accumulate, jnp.zeros((ngrdcol,), dtype=field.dtype),
+        unroll=VERTICAL_UNROLL,
     )
     return vertical_integral
 
@@ -1094,7 +1132,7 @@ def pvertinterp(nzt: int, ngrdcol: int, gr, p_mid, p_out: float, input_var):
     # Store level indices for interpolation.
     # If all indices for this level have been found,
     # do the interpolation
-    return jax.vmap(lambda p_col, v_col: jnp.interp(p_out, p_col[::-1], v_col[::-1]))(
+    return jax.vmap(lambda p_col, v_col: jnp.interp(p_out, p_col[::-1], v_col[::-1]), in_axes=-1, out_axes=-1)(
         p_mid,
         input_var,
     )
@@ -1148,7 +1186,7 @@ def calculate_thlp2_rad(
     rcm_zm = zt2zm(nzm, nzt, ngrdcol, gr, rcm)
     radht_zm = zt2zm(nzm, nzt, ngrdcol, gr, radht)
     increment = (
-        clubb_params[:, ithlp2_rad_coef][:, None]
+        clubb_params[ithlp2_rad_coef, :][..., None, :]
         * 2.0
         * radht_zm
         / jnp.where(rcm_zm > rc_tol, rcm_zm, 1.0)

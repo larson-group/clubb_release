@@ -50,13 +50,13 @@ def _run_both(field, rho, dz, grid_dir, fill_holes_type):
     ng = field.shape[0]
     lower, upper = (1, NZ - 1) if grid_dir == 1 else (NZ - 2, 0)
     j = np.asarray(fill_holes_vertical(
-        NZ, ng, THRESHOLD, lower, upper, jnp.asarray(dz), jnp.asarray(rho), grid_dir, fill_holes_type,
-        jnp.asarray(field),
+        NZ, ng, THRESHOLD, lower, upper, jnp.asarray(dz.T), jnp.asarray(rho.T), grid_dir, fill_holes_type,
+        jnp.asarray(field.T),
     ))
     f = np.asarray(clubb_f2py.f2py_fill_holes_vertical(
         THRESHOLD, lower + 1, upper + 1, dz.copy(), rho.copy(), grid_dir, fill_holes_type, field.copy(),
     ))
-    return j, f, slice(min(lower, upper), max(lower, upper) + 1)
+    return j.T, f, slice(min(lower, upper), max(lower, upper) + 1)
 
 
 @pytest.mark.parametrize("fill_holes_type", FILL_HOLES_TYPES)
@@ -127,11 +127,11 @@ def test_fill_holes_wp2_from_horz_tke_f2py():
         wp2 = rng.uniform(-0.1, 1.0, (ng, nzm))   # negatives / sub-threshold -> holes to fill
         up2 = rng.uniform(0.05, 1.0, (ng, nzm)); vp2 = rng.uniform(0.05, 1.0, (ng, nzm)); thr = 1e-3
         j = fill_holes_wp2_from_horz_tke(
-            nzm, ng, thr, 0, nzm - 1, jnp.asarray(wp2), jnp.asarray(up2), jnp.asarray(vp2),
+            nzm, ng, thr, 0, nzm - 1, jnp.asarray(wp2.T), jnp.asarray(up2.T), jnp.asarray(vp2.T),
         )
         f = clubb_f2py.f2py_fill_holes_wp2_from_horz_tke(thr, 1, nzm, np.asfortranarray(wp2.copy()),
                                                          np.asfortranarray(up2.copy()), np.asfortranarray(vp2.copy()))
         for k, out_name in enumerate(("wp2", "up2", "vp2")):
             worst = max(worst, float(max_abs_diff(f"fill_holes_wp2_from_horz_tke {out_name}",
-                                                  np.asarray(j[k]), np.asarray(f[k]))))
+                                                  np.asarray(j[k]).T, np.asarray(f[k]))))
     assert worst < 1e-12, f"fill_holes_wp2_from_horz_tke f2py mismatch {worst:.2e}"

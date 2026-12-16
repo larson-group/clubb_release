@@ -1,6 +1,7 @@
 """Check the JAX calc_comp_corrs_binormal + smooth_corr_quotient ports
 against Fortran."""
 
+from clubb_jax.auto_llm_generated_tests.pytests.f2py_unit_test_helpers import call_jax_from_fortran_arrays
 import jax.numpy as jnp
 import numpy as np
 
@@ -32,7 +33,7 @@ def test_f2py_oracle():
         r1, r2 = clubb_f2py.f2py_calc_comp_corrs_binormal(
             f['xpyp'], f['xm'], f['ym'], f['mu_x_1'], f['mu_x_2'], f['mu_y_1'], f['mu_y_2'],
             f['sigma_x_1_sqd'], f['sigma_x_2_sqd'], f['sigma_y_1_sqd'], f['sigma_y_2_sqd'], f['mixt_frac'])
-        g1, g2 = calc_comp_corrs_binormal(**f)
+        g1, g2 = call_jax_from_fortran_arrays(calc_comp_corrs_binormal, **f)
         d = max(max_abs_diff("calc_comp_corrs_binormal", np.asarray(g1), np.asarray(r1)),
                 max_abs_diff("calc_comp_corrs_binormal", np.asarray(g2), np.asarray(r2)))
         worst = max(worst, d)
@@ -48,7 +49,7 @@ def test_smooth_corr_quotient_f2py():
     for _ in range(40):
         ng, nz = 2, 8
         num = rng.uniform(-1e3, 1e3, (ng, nz)); den = rng.uniform(1e-4, 1e2, (ng, nz)); thr = 1e-10
-        j = np.asarray(smooth_corr_quotient(jnp.asarray(num), jnp.asarray(den), thr))
+        j = np.asarray(call_jax_from_fortran_arrays(smooth_corr_quotient, jnp.asarray(num), jnp.asarray(den), thr))
         f = np.asarray(clubb_f2py.f2py_smooth_corr_quotient(num, den, thr))
         worst = max(worst, float(max_abs_diff("calc_comp_corrs_binormal", j, f)))
     assert worst < 1e-12, f"smooth_corr_quotient f2py mismatch {worst:.2e}"

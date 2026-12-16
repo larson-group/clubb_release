@@ -1,7 +1,7 @@
 """Uniform-to-normal/lognormal transformations from transform_to_pdf_module.F90.
 
-Fortran Sigma_Cholesky/std_normal argument layouts are retained; physical sample
-arrays use (column, sample, level, variable). Output arguments become returns.
+Physical samples have axes (variate, level, sample, column). The Cholesky
+product stores its summation variate on the last axis of each input factor.
 """
 
 import jax
@@ -22,8 +22,7 @@ def transform_uniform_samples_to_pdf(
 ):
     """Transform uniform samples to samples from CLUBB's PDF.
 
-    Physical sample arrays use (column, sample, level, variable); the source
-    standard-normal and Cholesky layouts are retained by the lower routines.
+    Physical samples have axes (variate, level, sample, column).
 
     Arguments:
         nzt: Number of vertical grid levels
@@ -47,7 +46,7 @@ def transform_uniform_samples_to_pdf(
     # Generate sample points for a microphysics/radiation scheme.
     # -------------------------------------------------------------------------
     # From the Latin-hypercube sample, generate a standard-normal sample.
-    std_normal = cdfnorminv(pdf_dim, nzt, ngrdcol, num_samples, X_u_all_levs[..., :pdf_dim])
+    std_normal = cdfnorminv(pdf_dim, nzt, ngrdcol, num_samples, X_u_all_levs[:pdf_dim, ...])
 
     # Compute the nonstandard normal sample from Sigma's Cholesky factor,
     # the standard-normal sample, and the component means.
@@ -60,24 +59,24 @@ def transform_uniform_samples_to_pdf(
     # Determine lognormal variables: chi, eta and w are normal; Ncn and the
     # hydrometeors that follow them are lognormal. Convert the latter with exp.
     p = max(hm_metadata.iiPDF_chi, hm_metadata.iiPDF_eta, hm_metadata.iiPDF_w) + 1
-    X_nl_all_levs = X_nl_all_levs.at[..., p:].set(jnp.exp(X_nl_all_levs[..., p:]))
+    X_nl_all_levs = X_nl_all_levs.at[p:, ...].set(jnp.exp(X_nl_all_levs[p:, ...]))
 
     # Zero precipitation hydrometeors outside precipitation; retain Ncn.
     p = hm_metadata.iiPDF_Ncn + 1
-    X_nl_all_levs = X_nl_all_levs.at[..., p:].set(
-        jnp.where(l_in_precip_all_levs[..., None], X_nl_all_levs[..., p:], 0.0)
+    X_nl_all_levs = X_nl_all_levs.at[p:, ...].set(
+        jnp.where(l_in_precip_all_levs[None, ...], X_nl_all_levs[p:, ...], 0.0)
     )
 
     # Clip extreme sample chi values. PDF closure clips component cloud fraction
     # under extreme conditions; force chi to the same saturated/unsaturated side.
     eps = jnp.finfo(core_rknd).eps
-    chi = X_nl_all_levs[..., hm_metadata.iiPDF_chi]
+    chi = X_nl_all_levs[hm_metadata.iiPDF_chi, ...]
     chi = jnp.where(
         cloud_frac < eps,
         jnp.minimum(chi, 0.0),
         jnp.where(cloud_frac > 1.0 - eps, jnp.maximum(chi, eps), chi),
     )
-    return X_nl_all_levs.at[..., hm_metadata.iiPDF_chi].set(chi)
+    return X_nl_all_levs.at[hm_metadata.iiPDF_chi, ...].set(chi)
 
 
 # -----------------------------------------------------------------------------
@@ -97,7 +96,7 @@ def cdfnorminv(
         nzt: Number of vertical grid levels
         ngrdcol: Number of grid columns
         num_samples: Number of subcolumn samples
-        X_u_all_levs: Uniform variates, arranged as (column, sample, level, variate)
+        X_u_all_levs: Uniform variates, arranged as (variate, level, sample, column)
     """
     # Coefficients of Mike Giles's inverse-erf approximation, in source
     # Horner order: a for the central region and b for the tails. The Fortran
@@ -131,7 +130,7 @@ def cdfnorminv(
         ],
         dtype=jnp.float32,
     ).astype(X_u_all_levs.dtype)
-    x = 2.0 * X_u_all_levs[..., :pdf_dim] - 1.0
+    x = 2.0 * X_u_all_levs[:pdf_dim, ...] - 1.0
     w = -jnp.log((1.0 - x) * (1.0 + x))
 
     # Central-region shift, or tail-region square-root shift.
@@ -139,8 +138,8 @@ def cdfnorminv(
     w = jnp.where(central, w - 2.5, jnp.sqrt(jnp.where(central, 1.0, w)) - 3.0)
     std_normal = jnp.sqrt(2.0) * x * jnp.where(central, jnp.polyval(a, w), jnp.polyval(b, w))
 
-    # Preserve source std_normal(variable, column, level, sample) layout.
-    return jnp.transpose(std_normal, (3, 0, 2, 1))
+    # The Cholesky product reads each variate across samples, levels and columns.
+    return std_normal.transpose(2, 1, 3, 0)
 
 
 # -----------------------------------------------------------------------------
@@ -261,16 +260,16 @@ def multiply_Cholesky(
     """
     # Select each sample's mixture component and initialize with its mean.
     first = X_mixt_comp_all_levs == 1
-    X_nl_all_levs = jnp.where(first[..., None], mu1[:, None], mu2[:, None])
+    X_nl_all_levs = jnp.where(first[None, ...], mu1[..., None, :], mu2[..., None, :])
 
     # Compute Sigma_Cholesky * std_normal. Sequential accumulation over j
     # preserves the source triangular sum; entries j > p contribute zero.
     def step(j, values):
         coeff = jnp.where(
-            first[..., None], Sigma_Cholesky1[j, :, None], Sigma_Cholesky2[j, :, None]
+            first[None, ...], Sigma_Cholesky1[..., None, :, j], Sigma_Cholesky2[..., None, :, j]
         )
-        coeff = jnp.where(jnp.arange(pdf_dim) >= j, coeff, 0.0)
-        return values + coeff * jnp.swapaxes(std_normal[j], 1, 2)[..., None]
+        coeff = jnp.where((jnp.arange(pdf_dim) >= j)[:, None, None, None], coeff, 0.0)
+        return values + coeff * std_normal[..., j].swapaxes(0, 1)[None, ...]
 
     return jax.lax.fori_loop(0, pdf_dim, step, X_nl_all_levs)
 
@@ -311,11 +310,11 @@ def chi_eta_2_rtthl(
 
     # Select component 1 or 2 for each sample before applying its transform.
     first = X_mixt_comp_all_levs == 1
-    rt = jnp.where(first, rt_1[:, None], rt_2[:, None])
-    thl = jnp.where(first, thl_1[:, None], thl_2[:, None])
-    crt = jnp.where(first, crt_1[:, None], crt_2[:, None])
-    cthl = jnp.where(first, cthl_1[:, None], cthl_2[:, None])
-    mu_chi = jnp.where(first, mu_chi_1[:, None], mu_chi_2[:, None])
+    rt = jnp.where(first, rt_1[..., None, :], rt_2[..., None, :])
+    thl = jnp.where(first, thl_1[..., None, :], thl_2[..., None, :])
+    crt = jnp.where(first, crt_1[..., None, :], crt_2[..., None, :])
+    cthl = jnp.where(first, cthl_1[..., None, :], cthl_2[..., None, :])
+    mu_chi = jnp.where(first, mu_chi_1[..., None, :], mu_chi_2[..., None, :])
     lh_rt = rt + (0.5 / crt) * (chi - mu_chi) + (0.5 / crt) * eta
 
     # Limit the quantity by which temperature can vary [K].

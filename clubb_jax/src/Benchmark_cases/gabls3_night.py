@@ -61,8 +61,8 @@ def gabls3_night_sfclyr(
     # scalar landflx routine without changing landflx's source-level interface.
     wpthlp_sfc, wprtp_sfc, ubar, ustar = jax.vmap(
         landflx,
-        in_axes=(0, None, 0, None, 0, 0, 0, None),
-    )(thlm_sfc, ts, rtm_sfc, qs, um_sfc, vm_sfc, lowest_level, z0)
+        in_axes=(-1, None, -1, None, -1, -1, -1, None),
+    out_axes=-1)(thlm_sfc, ts, rtm_sfc, qs, um_sfc, vm_sfc, lowest_level, z0)
 
     if time_dependent_input.l_input_xpwp_sfc:
         # Feed in momentum fluxes

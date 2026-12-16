@@ -15,6 +15,7 @@ from __future__ import annotations
 import jax
 import jax.numpy as jnp
 
+from clubb_jax.src import VERTICAL_UNROLL
 from clubb_jax.src.CLUBB_core.T_in_K_module import thlm2T_in_K
 from clubb_jax.src.CLUBB_core.Skx_module import Skx_func, compute_gamma_Skw
 from clubb_jax.src.CLUBB_core.advance_helper_module import (
@@ -204,16 +205,16 @@ def stats_accumulate(
             stats = stats.update("rcm_in_cloud", rcm_in_cloud)
 
         if stats.var_on_stats_list("shear"):
-            shear = jnp.zeros((ngrdcol, nzm))
+            shear = jnp.zeros((nzm, ngrdcol))
             shear_int = (
-                -upwp[:, 1:nzm - 1]
-                * (um[:, 1:nzm - 1] - um[:, :nzm - 2])
-                * gr.invrs_dzm[:, 1:nzm - 1]
-                - vpwp[:, 1:nzm - 1]
-                * (vm[:, 1:nzm - 1] - vm[:, :nzm - 2])
-                * gr.invrs_dzm[:, 1:nzm - 1]
+                -upwp[1:nzm - 1, :]
+                * (um[1:nzm - 1, :] - um[:nzm - 2, :])
+                * gr.invrs_dzm[1:nzm - 1, :]
+                - vpwp[1:nzm - 1, :]
+                * (vm[1:nzm - 1, :] - vm[:nzm - 2, :])
+                * gr.invrs_dzm[1:nzm - 1, :]
             )
-            shear = shear.at[:, 1:nzm - 1].set(shear_int)
+            shear = shear.at[1:nzm - 1, :].set(shear_int)
             stats = stats.update("shear", shear)
 
         for name, value in (
@@ -244,15 +245,15 @@ def stats_accumulate(
         if sclr_dim > 0:
             for sclr in range(sclr_dim):
                 sclr_idx = sclr + 1
-                stats = stats.update(f"sclr{sclr_idx}m", sclrm[:, :, sclr])
-                stats = stats.update(f"sclr{sclr_idx}m_f", sclrm_forcing[:, :, sclr])
+                stats = stats.update(f"sclr{sclr_idx}m", sclrm[sclr, :, :])
+                stats = stats.update(f"sclr{sclr_idx}m_f", sclrm_forcing[sclr, :, :])
 
         if edsclr_dim > 0:
             for edsclr in range(edsclr_dim):
                 edsclr_idx = edsclr + 1
-                stats = stats.update(f"edsclr{edsclr_idx}m", edsclrm[:, :, edsclr])
+                stats = stats.update(f"edsclr{edsclr_idx}m", edsclrm[edsclr, :, :])
                 stats = stats.update(
-                    f"edsclr{edsclr_idx}m_f", edsclrm_forcing[:, :, edsclr],
+                    f"edsclr{edsclr_idx}m_f", edsclrm_forcing[edsclr, :, :],
                 )
 
         for name, value in (
@@ -295,31 +296,31 @@ def stats_accumulate(
         if sclr_dim > 0:
             for sclr in range(sclr_dim):
                 sclr_idx = sclr + 1
-                stats = stats.update(f"sclr{sclr_idx}p2", sclrp2[:, :, sclr])
-                stats = stats.update(f"sclr{sclr_idx}prtp", sclrprtp[:, :, sclr])
-                stats = stats.update(f"sclr{sclr_idx}pthlp", sclrpthlp[:, :, sclr])
-                stats = stats.update(f"wpsclr{sclr_idx}p", wpsclrp[:, :, sclr])
+                stats = stats.update(f"sclr{sclr_idx}p2", sclrp2[sclr, :, :])
+                stats = stats.update(f"sclr{sclr_idx}prtp", sclrprtp[sclr, :, :])
+                stats = stats.update(f"sclr{sclr_idx}pthlp", sclrpthlp[sclr, :, :])
+                stats = stats.update(f"wpsclr{sclr_idx}p", wpsclrp[sclr, :, :])
 
         if edsclr_dim > 0:
             for edsclr in range(edsclr_dim):
                 edsclr_idx = edsclr + 1
-                stats = stats.update(f"wpedsclr{edsclr_idx}p", wpedsclrp[:, :, edsclr])
+                stats = stats.update(f"wpedsclr{edsclr_idx}p", wpedsclrp[edsclr, :, :])
 
         # Surface diagnostics contain one value per column.
-        stats = stats.update("cc", jnp.max(cloud_frac, axis=1))
+        stats = stats.update("cc", jnp.max(cloud_frac, axis=-2))
 
         if stats.var_on_stats_list("z_cloud_base"):
             cloudy = rcm >= rc_tol
-            k = jnp.where(jnp.any(cloudy, axis=1), jnp.argmax(cloudy, axis=1), nzt - 1)
+            k = jnp.where(jnp.any(cloudy, axis=-2), jnp.argmax(cloudy, axis=-2), nzt - 1)
             k_prev = jnp.maximum(k - 1, 0)
             columns = jnp.arange(ngrdcol)
-            rcm_k = rcm[columns, k]
-            rcm_km1 = rcm[columns, k_prev]
-            zt_k = gr.zt[columns, k]
-            zt_km1 = gr.zt[columns, k_prev]
+            rcm_k = rcm[k, columns]
+            rcm_km1 = rcm[k_prev, columns]
+            zt_k = gr.zt[k, columns]
+            zt_km1 = gr.zt[k_prev, columns]
             denom = jnp.where((k > 0) & (k < nzt - 1), rcm_k - rcm_km1, 1.0)
             z_cloud_base = ((rc_tol - rcm_km1) / denom) * (zt_k - zt_km1) + zt_km1
-            z_cloud_base = jnp.where(k == 0, gr.zt[:, 0], jnp.where(k < nzt - 1, z_cloud_base, -10.0))
+            z_cloud_base = jnp.where(k == 0, gr.zt[0, :], jnp.where(k < nzt - 1, z_cloud_base, -10.0))
             stats = stats.update("z_cloud_base", z_cloud_base)
 
         if stats.var_on_stats_list("lwp"):
@@ -357,38 +358,41 @@ def stats_accumulate(
         )
 
         if stats.var_on_stats_list("tot_vartn_normlzd_rtm"):
-            span = jnp.abs(rtm[:, nzt - 1] - rtm[:, 0])
+            span = jnp.abs(rtm[nzt - 1, :] - rtm[0, :])
             denominator = jnp.where(span < eps, 1.0, span)
             xtmp = jax.lax.fori_loop(
                 1, nzt,
-                lambda k, total: total + jnp.abs(rtm[:, k] - rtm[:, k - 1]) / denominator,
+                lambda k, total: total + jnp.abs(rtm[k, :] - rtm[k - 1, :]) / denominator,
                 jnp.zeros((ngrdcol,), dtype=rtm.dtype),
+                unroll=VERTICAL_UNROLL,
             )
             stats = stats.update("tot_vartn_normlzd_rtm", jnp.where(span < eps, -999.0, xtmp))
 
         if stats.var_on_stats_list("tot_vartn_normlzd_thlm"):
-            span = jnp.abs(thlm[:, nzt - 1] - thlm[:, 0])
+            span = jnp.abs(thlm[nzt - 1, :] - thlm[0, :])
             denominator = jnp.where(span < eps, 1.0, span)
             xtmp = jax.lax.fori_loop(
                 1, nzt,
-                lambda k, total: total + jnp.abs(thlm[:, k] - thlm[:, k - 1]) / denominator,
+                lambda k, total: total + jnp.abs(thlm[k, :] - thlm[k - 1, :]) / denominator,
                 jnp.zeros((ngrdcol,), dtype=thlm.dtype),
+                unroll=VERTICAL_UNROLL,
             )
             stats = stats.update("tot_vartn_normlzd_thlm", jnp.where(span < eps, -999.0, xtmp))
 
         if stats.var_on_stats_list("tot_vartn_normlzd_wprtp"):
-            span = jnp.abs(wprtp[:, nzm - 1] - wprtp[:, 0])
+            span = jnp.abs(wprtp[nzm - 1, :] - wprtp[0, :])
             denominator = jnp.where(span < eps, 1.0, span)
             xtmp = jax.lax.fori_loop(
                 1, nzm,
-                lambda k, total: total + jnp.abs(wprtp[:, k] - wprtp[:, k - 1]) / denominator,
+                lambda k, total: total + jnp.abs(wprtp[k, :] - wprtp[k - 1, :]) / denominator,
                 jnp.zeros((ngrdcol,), dtype=wprtp.dtype),
+                unroll=VERTICAL_UNROLL,
             )
             stats = stats.update("tot_vartn_normlzd_wprtp", jnp.where(span < eps, -999.0, xtmp))
 
         # Skip columns with imposed mean advection, as in the Fortran diagnostics.
         l_calc_spur_src = l_implemented | (
-            jnp.all(jnp.abs(wm_zt) < eps, axis=1) & jnp.all(jnp.abs(wm_zm) < eps, axis=1)
+            jnp.all(jnp.abs(wm_zt) < eps, axis=-2) & jnp.all(jnp.abs(wm_zm) < eps, axis=-2)
         )
         rtm_integral_before = vertical_integral(
             ngrdcol, nzt, rho_ds_zt, rtm_before, dzt, l_calc_spur_src,
@@ -400,10 +404,10 @@ def stats_accumulate(
             ngrdcol, nzt, rho_ds_zt, rtm_forcing, dzt, l_calc_spur_src,
         )
         rtm_flux_top = jnp.where(
-            l_calc_spur_src, rho_ds_zm[:, gr.k_ub_zm], 0.0,
-        ) * jnp.where(l_calc_spur_src, wprtp[:, gr.k_ub_zm], 0.0)
+            l_calc_spur_src, rho_ds_zm[gr.k_ub_zm, :], 0.0,
+        ) * jnp.where(l_calc_spur_src, wprtp[gr.k_ub_zm, :], 0.0)
         rtm_flux_sfc = jnp.where(
-            l_calc_spur_src & ~jnp.asarray(l_host_applies_sfc_fluxes), rho_ds_zm[:, gr.k_lb_zm], 0.0,
+            l_calc_spur_src & ~jnp.asarray(l_host_applies_sfc_fluxes), rho_ds_zm[gr.k_lb_zm, :], 0.0,
         ) * jnp.where(l_calc_spur_src & ~jnp.asarray(l_host_applies_sfc_fluxes), wprtp_sfc, 0.0)
         rtm_spur_src = calculate_spurious_source(
             rtm_integral_after, rtm_integral_before,
@@ -419,10 +423,10 @@ def stats_accumulate(
             ngrdcol, nzt, rho_ds_zt, thlm_forcing, dzt, l_calc_spur_src,
         )
         thlm_flux_top = jnp.where(
-            l_calc_spur_src, rho_ds_zm[:, gr.k_ub_zm], 0.0,
-        ) * jnp.where(l_calc_spur_src, wpthlp[:, gr.k_ub_zm], 0.0)
+            l_calc_spur_src, rho_ds_zm[gr.k_ub_zm, :], 0.0,
+        ) * jnp.where(l_calc_spur_src, wpthlp[gr.k_ub_zm, :], 0.0)
         thlm_flux_sfc = jnp.where(
-            l_calc_spur_src & ~jnp.asarray(l_host_applies_sfc_fluxes), rho_ds_zm[:, gr.k_lb_zm], 0.0,
+            l_calc_spur_src & ~jnp.asarray(l_host_applies_sfc_fluxes), rho_ds_zm[gr.k_lb_zm, :], 0.0,
         ) * jnp.where(l_calc_spur_src & ~jnp.asarray(l_host_applies_sfc_fluxes), wpthlp_sfc, 0.0)
         thlm_spur_src = calculate_spurious_source(
             thlm_integral_after, thlm_integral_before,
@@ -488,7 +492,7 @@ def stats_accumulate_hydromet_api(
         ("birim", hm_metadata.iibirim),
     ]:
         if idx >= 0:
-            stats = stats.update(name, hydromet[..., idx])
+            stats = stats.update(name, hydromet[idx, ...])
 
     # Column snow/ice/rain water paths: integrate mixing ratio against dry
     # static density and layer thickness, only for requested diagnostics.
@@ -498,7 +502,7 @@ def stats_accumulate_hydromet_api(
         ("rwp", hm_metadata.iirr),
     ]:
         if idx >= 0 and stats.var_on_stats_list(name):
-            xtmp = vertical_integral(ngrdcol, gr.nzt, rho_ds_zt, hydromet[:, :, idx], gr.dzt)
+            xtmp = vertical_integral(ngrdcol, gr.nzt, rho_ds_zt, hydromet[idx, :, :], gr.dzt)
             stats = stats.update(name, xtmp)
     return stats
 
@@ -569,7 +573,7 @@ def stats_accumulate_lh_tend(
             ("Ngm", hm_metadata.iiNg),
         ):
             if index >= 0:
-                stats = stats.update("lh_" + name + "_mc", lh_hydromet_mc[..., index])
+                stats = stats.update("lh_" + name + "_mc", lh_hydromet_mc[index, ...])
         for name, value in (
             ("AKm", AKm),
             ("lh_AKm", lh_AKm),

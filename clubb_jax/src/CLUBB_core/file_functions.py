@@ -134,7 +134,7 @@ def file_read_2d(
         raise ValueError(
             f"Expected {num_datapts} values in {file_path}, found {variable.size}"
         )
-    return variable.reshape(file_dimension1, file_dimension2)
+    return variable.reshape(file_dimension2, file_dimension1, order='F')
 
 
 # ===============================================================================

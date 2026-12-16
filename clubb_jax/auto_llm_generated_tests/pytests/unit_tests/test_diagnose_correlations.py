@@ -34,7 +34,7 @@ def test_helpers():
 def test_corr_array_assertion_checks():
     c = _corr_matrix(5, 9)                       # valid: symmetric, unit diag, off-diag in (-0.9,0.9)
     assert corr_array_assertion_checks(c) is True, "valid correlation matrix rejected"
-    bad = c.copy(); bad[0, 1] = bad[1, 0] = 1.5  # off-diagonal out of [-0.99, 0.99]
+    bad = c.copy(); bad[1, 0] = bad[0, 1] = 1.5  # off-diagonal out of [-0.99, 0.99]
     assert corr_array_assertion_checks(bad) is False, "out-of-range off-diagonal accepted"
     nd = c.copy(); nd[2, 2] = 0.9                # diagonal != 1
     assert corr_array_assertion_checks(nd) is False, "non-unit-diagonal accepted"

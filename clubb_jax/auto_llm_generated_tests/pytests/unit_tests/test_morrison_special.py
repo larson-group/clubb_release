@@ -12,7 +12,7 @@ def test_derf1_vs_scipy():
     coefficients + branch logic were transcribed correctly."""
     _scipy_erf = pytest.importorskip("scipy.special").erf
     x = np.concatenate([np.linspace(-7.0, 7.0, 600),
-                        np.array([0.0, 2.2, 2.2 - 1e-9, 6.9, 6.9 - 1e-9, -2.2, -6.9, 1.0, -1.0])])
+                        np.array([0.0, 2.2, 2.2 - 1e-9, 6.9, 6.9 - 1e-9, -2.2, -6.9, 1.0, -1.0])], axis=-1)
     j = np.array(DERF1(jnp.asarray(x)))
     s = _scipy_erf(x)
     err = np.abs(j - s)
@@ -29,5 +29,5 @@ def test_derf1_identities():
     assert abs(float(DERF1(jnp.array(8.0))) - 1.0) < 1e-15, "erf(8)≠1"
     assert abs(float(DERF1(jnp.array(-8.0))) + 1.0) < 1e-15, "erf(-8)≠-1"
     g = np.array(DERF1(jnp.linspace(-6.0, 6.0, 200)))
-    assert np.all(np.diff(g) >= -1e-15), "erf not monotonic"
+    assert np.all(np.diff(g, axis=0) >= -1e-15), "erf not monotonic"
     print("  DERF1 identities (zero/odd/saturation/monotonic)  PASS")

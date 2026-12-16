@@ -28,22 +28,22 @@ NG, NZT = 2, 5
 
 def _inputs(seed):
     rng = np.random.default_rng(seed)
-    mu_x_1 = rng.uniform(0.5, 3.0, (NG, NZT, PDF_DIM))
-    mu_x_2 = rng.uniform(0.5, 3.0, (NG, NZT, PDF_DIM))
-    mu_x_1[:, :, W] = rng.uniform(-1, 1, (NG, NZT))   # w mean can be negative
-    mu_x_2[:, :, W] = rng.uniform(-1, 1, (NG, NZT))
-    sigma_x_1 = rng.uniform(0.1, 1.0, (NG, NZT, PDF_DIM))
-    sigma_x_2 = rng.uniform(0.1, 1.0, (NG, NZT, PDF_DIM))
-    sigma_x_1_n = rng.uniform(0.1, 1.0, (NG, NZT, PDF_DIM))
-    sigma_x_2_n = rng.uniform(0.1, 1.0, (NG, NZT, PDF_DIM))
-    wm_zt = rng.uniform(-1, 1, (NG, NZT))
-    rc_1 = rng.choice([0.0, 2e-3], (NG, NZT))         # straddle rc_tol
-    rc_2 = rng.choice([0.0, 2e-3], (NG, NZT))
-    mixt_frac = rng.uniform(0.3, 0.7, (NG, NZT))
-    pf1 = rng.uniform(0.4, 1.0, (NG, NZT))
-    pf2 = rng.uniform(0.4, 1.0, (NG, NZT))
-    wpNcnp = rng.uniform(-1, 1, (NG, NZT))
-    wphmp = rng.uniform(-1e-3, 1e-3, (NG, NZT, HM_DIM))
+    mu_x_1 = rng.uniform(0.5, 3.0, (PDF_DIM, NZT, NG))
+    mu_x_2 = rng.uniform(0.5, 3.0, (PDF_DIM, NZT, NG))
+    mu_x_1[W, :, :] = rng.uniform(-1, 1, (NZT, NG))   # w mean can be negative
+    mu_x_2[W, :, :] = rng.uniform(-1, 1, (NZT, NG))
+    sigma_x_1 = rng.uniform(0.1, 1.0, (PDF_DIM, NZT, NG))
+    sigma_x_2 = rng.uniform(0.1, 1.0, (PDF_DIM, NZT, NG))
+    sigma_x_1_n = rng.uniform(0.1, 1.0, (PDF_DIM, NZT, NG))
+    sigma_x_2_n = rng.uniform(0.1, 1.0, (PDF_DIM, NZT, NG))
+    wm_zt = rng.uniform(-1, 1, (NZT, NG))
+    rc_1 = rng.choice([0.0, 2e-3], (NZT, NG))         # straddle rc_tol
+    rc_2 = rng.choice([0.0, 2e-3], (NZT, NG))
+    mixt_frac = rng.uniform(0.3, 0.7, (NZT, NG))
+    pf1 = rng.uniform(0.4, 1.0, (NZT, NG))
+    pf2 = rng.uniform(0.4, 1.0, (NZT, NG))
+    wpNcnp = rng.uniform(-1, 1, (NZT, NG))
+    wphmp = rng.uniform(-1e-3, 1e-3, (HM_DIM, NZT, NG))
     # Prescribed correlation arrays (lower triangular meaningful); symmetric-ish random in (-0.8,0.8).
     cc = rng.uniform(-0.8, 0.8, (PDF_DIM, PDF_DIM))
     cb = rng.uniform(-0.8, 0.8, (PDF_DIM, PDF_DIM))
@@ -64,9 +64,9 @@ def test_structure():
     inp = _inputs(1)
     A1, A2 = _call(inp, iiPDF_type=6, l_calc_w_corr=True, l_fix=True)
     for A in (np.asarray(A1), np.asarray(A2)):
-        assert A.shape == (NG, NZT, PDF_DIM, PDF_DIM)
-        assert np.max(np.abs(A - np.swapaxes(A, -1, -2))) < 1e-14, "not symmetric"
-        diag = A[:, :, np.arange(PDF_DIM), np.arange(PDF_DIM)]
+        assert A.shape == (PDF_DIM, PDF_DIM, NZT, NG)
+        assert np.max(np.abs(A - np.swapaxes(A, 0, 1))) < 1e-14, "not symmetric"
+        diag = A[..., np.arange(PDF_DIM), np.arange(PDF_DIM), :, :]
         assert np.max(np.abs(diag - 1.0)) < 1e-14, "diagonal not 1"
         assert np.max(np.abs(A)) <= 1.0 + 1e-12, "correlation magnitude > 1"
     print("  structure: symmetric, unit diagonal, |corr|<=1  PASS")
@@ -80,33 +80,33 @@ def test_assembly_rules():
     rc_1, rc_2 = inp['rc_1'], inp['rc_2']
 
     # (eta, chi): component_corr_chi_eta with l_limit=True
-    e1, e2 = call_jax(component_corr_chi_eta, rc_1, rc_2, cc[ETA, CHI], cb[ETA, CHI], True)
-    assert np.max(np.abs(A1[:, :, ETA, CHI] - np.asarray(e1))) < 1e-14
-    assert np.max(np.abs(A2[:, :, ETA, CHI] - np.asarray(e2))) < 1e-14
+    e1, e2 = call_jax(component_corr_chi_eta, rc_1, rc_2, cc[..., CHI, ETA], cb[..., CHI, ETA], True)
+    assert np.max(np.abs(A1[..., CHI, ETA, :, :] - np.asarray(e1))) < 1e-14
+    assert np.max(np.abs(A2[..., CHI, ETA, :, :] - np.asarray(e2))) < 1e-14
 
     # (w, chi): component_corr_w_x (non-ADG -> cloud/below)
-    w1, w2 = call_jax(component_corr_w_x, rc_1, rc_2, cc[W, CHI], cb[W, CHI], 6, True)
-    assert np.max(np.abs(A1[:, :, W, CHI] - np.asarray(w1))) < 1e-14
-    assert np.max(np.abs(A2[:, :, W, CHI] - np.asarray(w2))) < 1e-14
+    w1, w2 = call_jax(component_corr_w_x, rc_1, rc_2, cc[..., CHI, W], cb[..., CHI, W], 6, True)
+    assert np.max(np.abs(A1[..., CHI, W, :, :] - np.asarray(w1))) < 1e-14
+    assert np.max(np.abs(A2[..., CHI, W, :, :] - np.asarray(w2))) < 1e-14
 
     # (Ncn, chi): cloud value used twice -> constant cc[Ncn,chi] everywhere
-    assert np.max(np.abs(A1[:, :, NCN, CHI] - cc[NCN, CHI])) < 1e-14
-    assert np.max(np.abs(A2[:, :, NCN, CHI] - cc[NCN, CHI])) < 1e-14
+    assert np.max(np.abs(A1[..., CHI, NCN, :, :] - cc[..., CHI, NCN])) < 1e-14
+    assert np.max(np.abs(A2[..., CHI, NCN, :, :] - cc[..., CHI, NCN])) < 1e-14
 
     # (hm, eta): product of (eta,chi) and (hm,chi)
     for j in (4, 5):
-        assert np.max(np.abs(A1[:, :, j, ETA] - A1[:, :, ETA, CHI] * A1[:, :, j, CHI])) < 1e-14
-        assert np.max(np.abs(A2[:, :, j, ETA] - A2[:, :, ETA, CHI] * A2[:, :, j, CHI])) < 1e-14
+        assert np.max(np.abs(A1[..., ETA, j, :, :] - A1[..., CHI, ETA, :, :] * A1[..., CHI, j, :, :])) < 1e-14
+        assert np.max(np.abs(A2[..., ETA, j, :, :] - A2[..., CHI, ETA, :, :] * A2[..., CHI, j, :, :])) < 1e-14
 
     # (Ncn, w): component_corr_w_hm_n_ip of calc_corr_w_hm_n diagnosis (l_calc_w_corr=True -> passthrough)
     cwn1, cwn2 = calc_corr_w_hm_n(
-        inp['wm_zt'], inp['wpNcnp_zt'], inp['mu_x_1'][:, :, W], inp['mu_x_2'][:, :, W],
-        inp['mu_x_1'][:, :, NCN], inp['mu_x_2'][:, :, NCN], inp['sigma_x_1'][:, :, W], inp['sigma_x_2'][:, :, W],
-        inp['sigma_x_1'][:, :, NCN], inp['sigma_x_2'][:, :, NCN], inp['sigma_x_1_n'][:, :, NCN],
-        inp['sigma_x_2_n'][:, :, NCN], inp['mixt_frac'], np.ones((NG, NZT)), np.ones((NG, NZT)), NCN_TOL)
-    p1, p2 = call_jax(component_corr_w_hm_n_ip, cwn1, rc_1, cwn2, rc_2, cc[NCN, W], cb[NCN, W], True)
-    assert np.max(np.abs(A1[:, :, NCN, W] - np.asarray(p1))) < 1e-13, "(Ncn,w) mismatch"
-    assert np.max(np.abs(A2[:, :, NCN, W] - np.asarray(p2))) < 1e-13
+        inp['wm_zt'], inp['wpNcnp_zt'], inp['mu_x_1'][W, :, :], inp['mu_x_2'][W, :, :],
+        inp['mu_x_1'][NCN, :, :], inp['mu_x_2'][NCN, :, :], inp['sigma_x_1'][W, :, :], inp['sigma_x_2'][W, :, :],
+        inp['sigma_x_1'][NCN, :, :], inp['sigma_x_2'][NCN, :, :], inp['sigma_x_1_n'][NCN, :, :],
+        inp['sigma_x_2_n'][NCN, :, :], inp['mixt_frac'], np.ones((NZT, NG)), np.ones((NZT, NG)), NCN_TOL)
+    p1, p2 = call_jax(component_corr_w_hm_n_ip, cwn1, rc_1, cwn2, rc_2, cc[..., W, NCN], cb[..., W, NCN], True)
+    assert np.max(np.abs(A1[..., W, NCN, :, :] - np.asarray(p1))) < 1e-13, "(Ncn,w) mismatch"
+    assert np.max(np.abs(A2[..., W, NCN, :, :] - np.asarray(p2))) < 1e-13
     print("  assembly rules: chi_eta / w_x / Ncn-chi-twice / eta_hm product / w_hm from calc_corr_w_hm_n  PASS")
 
 
@@ -114,8 +114,8 @@ def test_adg_zeros_w_corr():
     inp = _inputs(3)
     A1, A2 = _call(inp, iiPDF_type=1, l_calc_w_corr=True, l_fix=True)   # ADG1 -> corr(w,chi)=corr(w,eta)=0
     A1 = np.asarray(A1); A2 = np.asarray(A2)
-    assert np.all(A1[:, :, W, CHI] == 0.0) and np.all(A1[:, :, W, ETA] == 0.0), "ADG1 should zero w-chi/w-eta"
-    assert np.all(A2[:, :, W, CHI] == 0.0) and np.all(A2[:, :, W, ETA] == 0.0)
+    assert np.all(A1[..., CHI, W, :, :] == 0.0) and np.all(A1[..., ETA, W, :, :] == 0.0), "ADG1 should zero w-chi/w-eta"
+    assert np.all(A2[..., CHI, W, :, :] == 0.0) and np.all(A2[..., ETA, W, :, :] == 0.0)
     print("  ADG1 PDF type: corr(w,chi)=corr(w,eta)=0  PASS")
 
 
@@ -125,6 +125,6 @@ def test_no_w_corr_uses_prescribed():
     A1, _ = _call(inp, iiPDF_type=6, l_calc_w_corr=False, l_fix=True)
     A1 = np.asarray(A1)
     cc, cb, rc_1 = inp['corr_array_n_cloud'], inp['corr_array_n_below'], inp['rc_1']
-    expect = np.where(rc_1 > 1e-6, cc[NCN, W], cb[NCN, W])
-    assert np.max(np.abs(A1[:, :, NCN, W] - expect)) < 1e-14, "no-w-corr (Ncn,w) should be cloud/below"
+    expect = np.where(rc_1 > 1e-6, cc[..., W, NCN], cb[..., W, NCN])
+    assert np.max(np.abs(A1[..., W, NCN, :, :] - expect)) < 1e-14, "no-w-corr (Ncn,w) should be cloud/below"
     print("  l_calc_w_corr=False: w-correlations use prescribed cloud/below values  PASS")

@@ -1,6 +1,7 @@
 """Check advance_xp3_module.py:diagnose_xp3 against Fortran diagnose_xp3."""
 
-from clubb_jax.auto_llm_generated_tests.pytests.array_inputs import call_jax
+from clubb_jax.auto_llm_generated_tests.pytests.f2py_unit_test_helpers import call_jax_from_fortran_arrays
+from clubb_jax.auto_llm_generated_tests.pytests.f2py_unit_test_helpers import call_jax_from_fortran_arrays as call_jax
 
 from input.scripts.create_case_namelist import create_case_namelist_file
 
@@ -49,10 +50,10 @@ def _inputs(rng, ng, nzm, nzt, sclr_dim):
 def test_f2py_oracle():
     """diagnose_xp3 matches Fortran for the ADG1 ansatz and the xp3_coef_fnc branch, including scalars."""
     jgr, fgr = setup_matching_grids(_NG, _DZ, _ZTOP)
-    ng, nzm = jgr.zm.shape
+    nzm, ng = jgr.zm.shape
     nzt = nzm - 1
     sclr_dim = _SCLR_TOL.size
-    clubb_params = np.asarray(init_clubb_params(ng, filename=_TUNABLE_PARAMS))
+    clubb_params = np.asarray(call_jax_from_fortran_arrays(init_clubb_params, ng, filename=_TUNABLE_PARAMS))
     rng = np.random.default_rng(5)
     for iipdf_type in (iiPDF_ADG1, iiPDF_new):
         worst = {}

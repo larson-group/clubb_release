@@ -38,7 +38,7 @@ def bomex_tndcy(ngrdcol, sclr_dim, edsclr_dim, sclr_idx, gr, rtm):
     )
 
     # Radiative theta-l tendency
-    thlm_forcing = jnp.zeros((ngrdcol, gr.nzt), dtype=rtm.dtype)
+    thlm_forcing = jnp.zeros((gr.nzt, ngrdcol), dtype=rtm.dtype)
 
     # Convert forcings from terms of total water specific humidity to terms of
     # total water mixing ratio.
@@ -49,22 +49,22 @@ def bomex_tndcy(ngrdcol, sclr_dim, edsclr_dim, sclr_idx, gr, rtm):
         qtm_forcing,
     )
 
-    sclrm_forcing = jnp.zeros((ngrdcol, gr.nzt, sclr_dim), dtype=rtm.dtype)
-    edsclrm_forcing = jnp.zeros((ngrdcol, gr.nzt, edsclr_dim), dtype=rtm.dtype)
+    sclrm_forcing = jnp.zeros((sclr_dim, gr.nzt, ngrdcol), dtype=rtm.dtype)
+    edsclrm_forcing = jnp.zeros((edsclr_dim, gr.nzt, ngrdcol), dtype=rtm.dtype)
 
     # Test scalars with thetal and rt if desired
     if sclr_dim > 0:
         if sclr_idx.iisclr_thl > 0:
-            sclrm_forcing = sclrm_forcing.at[:, :, sclr_idx.iisclr_thl - 1].set(thlm_forcing)
+            sclrm_forcing = sclrm_forcing.at[sclr_idx.iisclr_thl - 1, :, :].set(thlm_forcing)
         if sclr_idx.iisclr_rt > 0:
-            sclrm_forcing = sclrm_forcing.at[:, :, sclr_idx.iisclr_rt - 1].set(rtm_forcing)
+            sclrm_forcing = sclrm_forcing.at[sclr_idx.iisclr_rt - 1, :, :].set(rtm_forcing)
     if edsclr_dim > 0:
         if sclr_idx.iiedsclr_thl > 0:
-            edsclrm_forcing = edsclrm_forcing.at[:, :, sclr_idx.iiedsclr_thl - 1].set(
+            edsclrm_forcing = edsclrm_forcing.at[sclr_idx.iiedsclr_thl - 1, :, :].set(
                 thlm_forcing
             )
         if sclr_idx.iiedsclr_rt > 0:
-            edsclrm_forcing = edsclrm_forcing.at[:, :, sclr_idx.iiedsclr_rt - 1].set(
+            edsclrm_forcing = edsclrm_forcing.at[sclr_idx.iiedsclr_rt - 1, :, :].set(
                 rtm_forcing
             )
     return thlm_forcing, rtm_forcing, sclrm_forcing, edsclrm_forcing

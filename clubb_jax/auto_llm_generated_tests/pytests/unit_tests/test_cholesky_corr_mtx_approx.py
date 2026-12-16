@@ -10,8 +10,8 @@ from clubb_jax.src.CLUBB_core.diagnose_correlations_module import setup_corr_cho
 def _corr_matrix(n, seed):
     rng = np.random.default_rng(seed)
     B = rng.standard_normal((n, n))
-    cov = B @ B.T + n * np.eye(n)
-    d = np.sqrt(np.diag(cov))
+    cov = (B.T @ B) + n * np.eye(n)
+    d = np.sqrt((np.diag((cov).T)).T)
     return np.asfortranarray(cov / np.outer(d, d))
 
 
@@ -23,7 +23,7 @@ def test_reconstruction():
     L = setup_corr_cholesky_mtx(n, corr)
     approx = np.asarray(cholesky_to_corr_mtx_approx(L))
     # Diagonal of the approximation is 1 (rows of L' are unit-norm by the angle construction).
-    assert np.max(np.abs(np.diag(approx) - 1.0)) < 1e-12, "approx diagonal != 1"
+    assert np.max(np.abs((np.diag((approx).T)).T - 1.0)) < 1e-12, "approx diagonal != 1"
     # First column reproduced exactly: approx[j,0] == corr[j,0].
-    assert np.max(np.abs(approx[1:, 0] - corr[1:, 0])) < 1e-12, "first column not reproduced"
+    assert np.max(np.abs(approx[0, 1:] - corr[0, 1:])) < 1e-12, "first column not reproduced"
     print("  reconstruction: C=L'L'^T has unit diagonal and reproduces the first column  PASS")

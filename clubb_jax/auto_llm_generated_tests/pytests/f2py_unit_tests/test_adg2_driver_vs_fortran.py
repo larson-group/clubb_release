@@ -1,6 +1,7 @@
 """Check the JAX ADG2_pdf_driver port (adg1_adg2_3d_luhar_pdf.F90)
 against Fortran."""
 
+from clubb_jax.auto_llm_generated_tests.pytests.f2py_unit_test_helpers import call_jax_from_fortran_arrays
 import jax.numpy as jnp
 import numpy as np
 
@@ -20,7 +21,7 @@ def ADG2_pdf_driver(wm, rtm, thlm, wp2, rtp2, thlp2, Skw, wprtp, wpthlp, sqrt_wp
     sclrm = jnp.zeros((ng, nz, sclr_dim), dtype=jnp.float64)
     sclrp2 = jnp.ones((ng, nz, sclr_dim), dtype=jnp.float64) * 1e-6
     wpsclrp = jnp.zeros((ng, nz, sclr_dim), dtype=jnp.float64)
-    return _ADG2_pdf_driver(
+    return call_jax_from_fortran_arrays(_ADG2_pdf_driver,
         nz,
         ng,
         sclr_dim,

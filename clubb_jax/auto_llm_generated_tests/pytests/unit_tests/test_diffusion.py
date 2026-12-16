@@ -59,7 +59,7 @@ def _to_jax(gr):
 
 def term_dp1_lhs(Cn, invrs_tau):
     """Test helper for current explicit term_dp1_lhs."""
-    ngrdcol, nzm = Cn.shape
+    nzm, ngrdcol = Cn.shape
     gr = make_even_grid(nzm=nzm, ngrdcol=ngrdcol)
     return _term_dp1_lhs(nzm, ngrdcol, gr, Cn, invrs_tau)
 
@@ -68,20 +68,20 @@ def xp2_xpyp_lhs(ta, ma, diff, dp1, dt=60.0, gamma=1.5):
     """Test helper for current explicit xp2_xpyp_lhs."""
     if gamma != 1.5:
         raise ValueError("current source uses gamma_over_implicit_ts=1.5")
-    ngrdcol, nzm = dp1.shape
+    nzm, ngrdcol = dp1.shape
     gr = make_even_grid(nzm=nzm, ngrdcol=ngrdcol)
     return _xp2_xpyp_lhs(nzm, ngrdcol, dt, gr, ta, ma, diff, dp1)
 
 
 def call_diffusion_zt_lhs(K_zm, nu, invrs_rho_ds_zt, rho_ds_zm, gr):
-    K_zt = jnp.zeros((gr.ngrdcol, gr.nzt), dtype=jnp.float64)
+    K_zt = jnp.zeros((gr.nzt, gr.ngrdcol), dtype=jnp.float64)
     return diffusion_zt_lhs(
         gr.nzm, gr.nzt, gr.ngrdcol, gr, K_zm, K_zt, nu, invrs_rho_ds_zt, rho_ds_zm
     )
 
 
 def call_diffusion_zm_lhs(K_zt, nu, invrs_rho_ds_zm, rho_ds_zt, gr):
-    K_zm = jnp.zeros((gr.ngrdcol, gr.nzm), dtype=jnp.float64)
+    K_zm = jnp.zeros((gr.nzm, gr.ngrdcol), dtype=jnp.float64)
     return diffusion_zm_lhs(
         gr.nzm, gr.nzt, gr.ngrdcol, gr, K_zt, K_zm, nu, invrs_rho_ds_zm, rho_ds_zt
     )
@@ -104,18 +104,18 @@ def test_diffusion_zt_lhs_conservation():
     nzm, nzt, ngrdcol = 7, 6, 3
     gr = make_even_grid(nzm=nzm, ngrdcol=ngrdcol)
     gr_j = _to_jax(gr)
-    K_zm = 3.0 * jnp.ones((ngrdcol, nzm))
+    K_zm = 3.0 * jnp.ones((nzm, ngrdcol))
     nu = 0.5 * jnp.ones(ngrdcol)
-    invrs_rho_ds_zt = 0.8 * jnp.ones((ngrdcol, nzt))
-    rho_ds_zm = 1.25 * jnp.ones((ngrdcol, nzm))
+    invrs_rho_ds_zt = 0.8 * jnp.ones((nzt, ngrdcol))
+    rho_ds_zm = 1.25 * jnp.ones((nzm, ngrdcol))
     lhs = np.asarray(call_diffusion_zt_lhs(K_zm, nu, invrs_rho_ds_zt, rho_ds_zm, gr_j))
-    super_d, main_d, sub_d = lhs[0], lhs[1], lhs[2]    # (ngrdcol, nzt)
+    super_d, main_d, sub_d = lhs[..., 0], lhs[..., 1], lhs[..., 2]    # (ngrdcol, nzt)
     dzt = np.asarray(1.0 / gr.invrs_dzt)                 # (ngrdcol, nzt)
 
     # Weighted column sum: col_sum[j] = sum_k{ dzt[k] * lhs_kj }
     col_sum = dzt * main_d
-    col_sum[:, 1:] += dzt[:, :-1] * super_d[:, :-1]   # super at k → col k+1
-    col_sum[:, :-1] += dzt[:, 1:] * sub_d[:, 1:]      # sub at k → col k-1
+    col_sum[1:, :] += dzt[:-1, :] * super_d[..., :-1, :]   # super at k → col k+1
+    col_sum[:-1, :] += dzt[1:, :] * sub_d[..., 1:, :]      # sub at k → col k-1
 
     max_err = np.max(np.abs(col_sum))
     print(f"  max column sum = {max_err:.3e}  PASS" if max_err < 1e-12
@@ -137,22 +137,22 @@ def test_diffusion_zt_lhs_values():
         pytest.skip("  SKIP (JAX not available)")
     nzm, nzt, ngrdcol = 5, 4, 1
     gr = _to_jax(make_even_grid(nzm=nzm, deltaz=100.0, ngrdcol=ngrdcol))
-    K_zm = 10.0 * jnp.ones((ngrdcol, nzm))
+    K_zm = 10.0 * jnp.ones((nzm, ngrdcol))
     nu = jnp.zeros(ngrdcol)
-    invrs_rho_ds_zt = jnp.ones((ngrdcol, nzt))
-    rho_ds_zm = jnp.ones((ngrdcol, nzm))
+    invrs_rho_ds_zt = jnp.ones((nzt, ngrdcol))
+    rho_ds_zm = jnp.ones((nzm, ngrdcol))
     lhs = np.asarray(call_diffusion_zt_lhs(K_zm, nu, invrs_rho_ds_zt, rho_ds_zm, gr))
-    assert lhs.shape == (3, ngrdcol, nzt)
+    assert lhs.shape == (nzt, ngrdcol, 3)
     C = 0.001
     expected_super = np.array([-C, -C, -C,  0.0])
     expected_main  = np.array([ C, 2*C, 2*C, C])
     expected_sub   = np.array([ 0.0, -C, -C, -C])
     err = max(
-        np.max(np.abs(lhs[0, 0] - expected_super)),
-        np.max(np.abs(lhs[1, 0] - expected_main)),
-        np.max(np.abs(lhs[2, 0] - expected_sub)),
+        np.max(np.abs(lhs[..., 0, 0] - expected_super)),
+        np.max(np.abs(lhs[..., 0, 1] - expected_main)),
+        np.max(np.abs(lhs[..., 0, 2] - expected_sub)),
     )
-    print(f"  super={lhs[0,0]}, main={lhs[1,0]}, sub={lhs[2,0]}")
+    print(f"  super={lhs[..., 0, 0]}, main={lhs[..., 0, 1]}, sub={lhs[..., 0, 2]}")
     print(f"  max_err = {err:.3e}  PASS" if err < 1e-15 else f"  FAIL err={err}")
     assert err < 1e-15
 
@@ -176,21 +176,21 @@ def test_diffusion_zm_lhs_conservation():
     nzm, nzt, ngrdcol = 7, 6, 3
     gr = make_even_grid(nzm=nzm, ngrdcol=ngrdcol)
     gr_j = _to_jax(gr)
-    K_zt = 2.5 * jnp.ones((ngrdcol, nzt))
+    K_zt = 2.5 * jnp.ones((nzt, ngrdcol))
     nu = 0.3 * jnp.ones(ngrdcol)
-    invrs_rho_ds_zm = (1.0 / 1.2) * jnp.ones((ngrdcol, nzm))
-    rho_ds_zt = 1.2 * jnp.ones((ngrdcol, nzt))
+    invrs_rho_ds_zm = (1.0 / 1.2) * jnp.ones((nzm, ngrdcol))
+    rho_ds_zt = 1.2 * jnp.ones((nzt, ngrdcol))
     lhs = np.asarray(call_diffusion_zm_lhs(K_zt, nu, invrs_rho_ds_zm, rho_ds_zt, gr_j))
-    super_d, main_d, sub_d = lhs[0], lhs[1], lhs[2]   # (ngrdcol, nzm)
+    super_d, main_d, sub_d = lhs[..., 0], lhs[..., 1], lhs[..., 2]   # (ngrdcol, nzm)
     dzm = np.asarray(1.0 / gr.invrs_dzm)                # (ngrdcol, nzm)
 
     # Check conservation for columns j=1..nzm-1 (lower boundary excluded)
     col_sum = dzm * main_d
-    col_sum[:, 1:] += dzm[:, :-1] * super_d[:, :-1]
-    col_sum[:, :-1] += dzm[:, 1:] * sub_d[:, 1:]
+    col_sum[1:, :] += dzm[:-1, :] * super_d[..., :-1, :]
+    col_sum[:-1, :] += dzm[1:, :] * sub_d[..., 1:, :]
 
     # Only check j=1..nzm-1 (exclude j=0 which uses unused lower boundary row)
-    max_err = np.max(np.abs(col_sum[:, 1:]))
+    max_err = np.max(np.abs(col_sum[1:, :]))
     print(f"  max column sum (j>=1) = {max_err:.3e}  PASS" if max_err < 1e-12
           else f"  FAIL max_err={max_err}")
     assert max_err < 1e-12, f"Conservation violated: max col sum = {max_err}"
@@ -210,24 +210,24 @@ def test_diffusion_zm_lhs_values():
         pytest.skip("  SKIP (JAX not available)")
     nzm, nzt, ngrdcol = 5, 4, 1
     gr = _to_jax(make_even_grid(nzm=nzm, deltaz=100.0, ngrdcol=ngrdcol))
-    K_zt = 1.0 * jnp.ones((ngrdcol, nzt))
+    K_zt = 1.0 * jnp.ones((nzt, ngrdcol))
     nu = jnp.zeros(ngrdcol)
-    invrs_rho_ds_zm = jnp.ones((ngrdcol, nzm))
-    rho_ds_zt = jnp.ones((ngrdcol, nzt))
+    invrs_rho_ds_zm = jnp.ones((nzm, ngrdcol))
+    rho_ds_zt = jnp.ones((nzt, ngrdcol))
     lhs = np.asarray(call_diffusion_zm_lhs(K_zt, nu, invrs_rho_ds_zm, rho_ds_zt, gr))
-    assert lhs.shape == (3, ngrdcol, nzm)
+    assert lhs.shape == (nzm, ngrdcol, 3)
     C = 0.0001
     expected_super = np.array([-C, -C, -C, -C,  0.0])
     expected_main  = np.array([ C, 2*C, 2*C, 2*C, C])
     expected_sub   = np.array([ 0.0, -C, -C, -C, -C])
     err = max(
-        np.max(np.abs(lhs[0, 0] - expected_super)),
-        np.max(np.abs(lhs[1, 0] - expected_main)),
-        np.max(np.abs(lhs[2, 0] - expected_sub)),
+        np.max(np.abs(lhs[..., 0, 0] - expected_super)),
+        np.max(np.abs(lhs[..., 0, 1] - expected_main)),
+        np.max(np.abs(lhs[..., 0, 2] - expected_sub)),
     )
-    print(f"  super={lhs[0,0]}")
-    print(f"  main ={lhs[1,0]}")
-    print(f"  sub  ={lhs[2,0]}")
+    print(f"  super={lhs[..., 0, 0]}")
+    print(f"  main ={lhs[..., 0, 1]}")
+    print(f"  sub  ={lhs[..., 0, 2]}")
     print(f"  max_err = {err:.3e}  PASS" if err < 1e-15 else f"  FAIL err={err}")
     assert err < 1e-15
 
@@ -242,16 +242,16 @@ def test_term_dp1_lhs_interior_values():
     if not HAS_JAX:
         pytest.skip("  SKIP (JAX not available)")
     nzm, ngrdcol = 5, 1
-    Cn = jnp.array([[0.5, 0.7, 0.9, 1.1, 1.3]])
-    invrs_tau = jnp.array([[0.1, 0.2, 0.3, 0.4, 0.5]])
+    Cn = (jnp.array([[0.5, 0.7, 0.9, 1.1, 1.3]])).T
+    invrs_tau = (jnp.array([[0.1, 0.2, 0.3, 0.4, 0.5]])).T
     lhs = np.asarray(term_dp1_lhs(Cn, invrs_tau))
-    assert lhs.shape == (ngrdcol, nzm)
+    assert lhs.shape == (nzm, ngrdcol)
     # Boundaries must be zero
-    assert lhs[0, 0] == 0.0 and lhs[0, -1] == 0.0
+    assert lhs[0, 0] == 0.0 and lhs[-1, 0] == 0.0
     # Interior: lhs[k] = Cn[k] * invrs_tau[k] for k=1..nzm-2
-    expected_interior = np.asarray(Cn)[0, 1:-1] * np.asarray(invrs_tau)[0, 1:-1]
-    err = np.max(np.abs(lhs[0, 1:-1] - expected_interior))
-    print(f"  interior={lhs[0, 1:-1]}, expected={expected_interior}")
+    expected_interior = np.asarray(Cn)[1:-1, 0] * np.asarray(invrs_tau)[1:-1, 0]
+    err = np.max(np.abs(lhs[1:-1, 0] - expected_interior))
+    print(f"  interior={lhs[1:-1, 0]}, expected={expected_interior}")
     print(f"  max_err = {err:.3e}  PASS" if err == 0.0 else f"  FAIL err={err}")
     assert err == 0.0, f"Interior mismatch: {err}"
 
@@ -262,11 +262,11 @@ def test_term_dp1_lhs_multi_col():
         pytest.skip("  SKIP (JAX not available)")
     nzm, ngrdcol = 8, 3
     rng = np.random.default_rng(99)
-    Cn_np = rng.uniform(0.1, 3.0, (ngrdcol, nzm))
-    tau_np = rng.uniform(0.01, 2.0, (ngrdcol, nzm))
+    Cn_np = rng.uniform(0.1, 3.0, (nzm, ngrdcol))
+    tau_np = rng.uniform(0.01, 2.0, (nzm, ngrdcol))
     lhs = np.asarray(term_dp1_lhs(jnp.array(Cn_np), jnp.array(tau_np)))
     ref = Cn_np * tau_np
-    ref[:, 0] = 0.0;  ref[:, -1] = 0.0
+    ref[0, :] = 0.0;  ref[-1, :] = 0.0
     err = np.max(np.abs(lhs - ref))
     print(f"  max_err = {err:.3e}  PASS" if err == 0.0 else f"  FAIL err={err}")
     assert err == 0.0
@@ -279,8 +279,8 @@ def test_term_dp1_lhs_multi_col():
 def _make_random_3band(ngrdcol, nzm, seed):
     """Random (3, ngrdcol, nzm) tridiagonal with zero boundaries."""
     rng = np.random.default_rng(seed)
-    arr = rng.uniform(-1.0, 1.0, (3, ngrdcol, nzm))
-    arr[:, :, 0] = 0.0;  arr[:, :, -1] = 0.0
+    arr = rng.uniform(-1.0, 1.0, (nzm, ngrdcol, 3))
+    arr[0, :, :] = 0.0;  arr[-1, :, :] = 0.0
     return arr
 
 
@@ -290,16 +290,16 @@ def test_xp2_xpyp_lhs_boundary_conditions():
         pytest.skip("  SKIP (JAX not available)")
     nzm, ngrdcol = 6, 2
     rng = np.random.default_rng(7)
-    ta = jnp.array(rng.uniform(-1.0, 1.0, (3, ngrdcol, nzm)))
-    ma = jnp.array(rng.uniform(-1.0, 1.0, (3, ngrdcol, nzm)))
-    diff = jnp.array(rng.uniform(-1.0, 1.0, (3, ngrdcol, nzm)))
-    dp1 = jnp.array(rng.uniform(0.0, 1.0, (ngrdcol, nzm)))
+    ta = jnp.array(rng.uniform(-1.0, 1.0, (nzm, ngrdcol, 3)))
+    ma = jnp.array(rng.uniform(-1.0, 1.0, (nzm, ngrdcol, 3)))
+    diff = jnp.array(rng.uniform(-1.0, 1.0, (nzm, ngrdcol, 3)))
+    dp1 = jnp.array(rng.uniform(0.0, 1.0, (nzm, ngrdcol)))
     lhs = np.asarray(xp2_xpyp_lhs(ta, ma, diff, dp1, dt=30.0))
     for bnd in [0, -1]:
-        assert np.all(lhs[0, :, bnd] == 0.0), f"super at bnd={bnd}: {lhs[0,:,bnd]}"
-        assert np.all(lhs[1, :, bnd] == 1.0), f"main at bnd={bnd}: {lhs[1,:,bnd]}"
-        assert np.all(lhs[2, :, bnd] == 0.0), f"sub at bnd={bnd}: {lhs[2,:,bnd]}"
-    print(f"  lower=[{lhs[0,0,0]},{lhs[1,0,0]},{lhs[2,0,0]}]  upper=[{lhs[0,0,-1]},{lhs[1,0,-1]},{lhs[2,0,-1]}]  PASS")
+        assert np.all(lhs[bnd, :, 0] == 0.0), f"super at bnd={bnd}: {lhs[bnd, :, 0]}"
+        assert np.all(lhs[bnd, :, 1] == 1.0), f"main at bnd={bnd}: {lhs[bnd, :, 1]}"
+        assert np.all(lhs[bnd, :, 2] == 0.0), f"sub at bnd={bnd}: {lhs[bnd, :, 2]}"
+    print(f"  lower=[{lhs[0, 0, 0]},{lhs[0, 0, 1]},{lhs[0, 0, 2]}]  upper=[{lhs[-1, 0, 0]},{lhs[-1, 0, 1]},{lhs[-1, 0, 2]}]  PASS")
 
 
 def test_xp2_xpyp_lhs_interior_formula():
@@ -313,25 +313,25 @@ def test_xp2_xpyp_lhs_interior_formula():
     ta_np   = _make_random_3band(ngrdcol, nzm, 11)
     ma_np   = _make_random_3band(ngrdcol, nzm, 12)
     diff_np = _make_random_3band(ngrdcol, nzm, 13)
-    dp1_np  = np.abs(rng.uniform(0.0, 0.5, (ngrdcol, nzm)))
-    dp1_np[:, 0] = 0.0;  dp1_np[:, -1] = 0.0
+    dp1_np  = np.abs(rng.uniform(0.0, 0.5, (nzm, ngrdcol)))
+    dp1_np[0, :] = 0.0;  dp1_np[-1, :] = 0.0
 
     lhs_jax = np.asarray(xp2_xpyp_lhs(
         jnp.array(ta_np), jnp.array(ma_np), jnp.array(diff_np),
         jnp.array(dp1_np), dt=dt, gamma=gamma,
     ))
 
-    assert lhs_jax.shape == (3, ngrdcol, nzm)
+    assert lhs_jax.shape == (nzm, ngrdcol, 3)
     # numpy reference for interior k=1..nzm-2
-    super_ref = diff_np[0,:,1:-1] + ma_np[0,:,1:-1] + ta_np[0,:,1:-1] * gamma
-    main_ref  = (diff_np[1,:,1:-1] + ma_np[1,:,1:-1] + ta_np[1,:,1:-1] * gamma
-                 + dp1_np[:,1:-1] + 1.0/dt)
-    sub_ref   = diff_np[2,:,1:-1] + ma_np[2,:,1:-1] + ta_np[2,:,1:-1] * gamma
+    super_ref = diff_np[1:-1, :, 0] + ma_np[1:-1, :, 0] + ta_np[1:-1, :, 0] * gamma
+    main_ref  = (diff_np[1:-1, :, 1] + ma_np[1:-1, :, 1] + ta_np[1:-1, :, 1] * gamma
+                 + dp1_np[1:-1, :] + 1.0/dt)
+    sub_ref   = diff_np[1:-1, :, 2] + ma_np[1:-1, :, 2] + ta_np[1:-1, :, 2] * gamma
 
     err = max(
-        np.max(np.abs(lhs_jax[0, :, 1:-1] - super_ref)),
-        np.max(np.abs(lhs_jax[1, :, 1:-1] - main_ref)),
-        np.max(np.abs(lhs_jax[2, :, 1:-1] - sub_ref)),
+        np.max(np.abs(lhs_jax[1:-1, :, 0] - super_ref)),
+        np.max(np.abs(lhs_jax[1:-1, :, 1] - main_ref)),
+        np.max(np.abs(lhs_jax[1:-1, :, 2] - sub_ref)),
     )
     print(f"  interior max_err = {err:.3e}  PASS" if err < 1e-14 else f"  FAIL err={err}")
     assert err < 1e-14

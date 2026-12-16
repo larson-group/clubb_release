@@ -21,10 +21,10 @@ _NZ = 12
 
 
 def _setup(rng):
-    rho_dz = rng.uniform(0.5, 2.0, (1, _NZ))
-    field = rng.uniform(0.8, 3.0, (1, _NZ))
+    rho_dz = rng.uniform(0.5, 2.0, (_NZ, 1))
+    field = rng.uniform(0.8, 3.0, (_NZ, 1))
     for k in (2, 4, 7, 9):
-        field[0, k] = rng.uniform(-0.3, 0.05)   # holes scattered through the range
+        field[k, 0] = rng.uniform(-0.3, 0.05)   # holes scattered through the range
     return field, rho_dz
 
 
@@ -36,19 +36,19 @@ def test_conservation_and_no_holes():
     out = np.asarray(fill_holes_sliding_window(
         _NZ, 1, thr, lo, hi, jnp.ones_like(field), jnp.asarray(rho_dz), jnp.asarray(field),
     ))
-    m_in = np.sum(field[0, lo:hi + 1] * rho_dz[0, lo:hi + 1])
-    m_out = np.sum(out[0, lo:hi + 1] * rho_dz[0, lo:hi + 1])
+    m_in = np.sum(field[..., lo:hi + 1, 0] * rho_dz[..., lo:hi + 1, 0])
+    m_out = np.sum(out[lo:hi + 1, 0] * rho_dz[..., lo:hi + 1, 0])
     assert abs(m_in - m_out) / (abs(m_in) + 1e-300) < 1e-12, f"mass not conserved: {m_in} vs {m_out}"
-    assert np.all(out[0, lo:hi + 1] >= thr - 1e-12), f"holes remain: {out[0, lo:hi+1].min()}"
-    assert out[0, 0] == field[0, 0] and out[0, 11] == field[0, 11], "out-of-range modified"
+    assert np.all(out[lo:hi + 1, 0] >= thr - 1e-12), f"holes remain: {out[lo:hi+1, 0].min()}"
+    assert out[0, 0] == field[..., 0, 0] and out[11, 0] == field[..., 11, 0], "out-of-range modified"
     print(f"  windowed fill: ρ·dz mass conserved (Δ {abs(m_in-m_out):.1e}); no holes ≥thr; out-of-range untouched  PASS")
 
 
 def test_no_holes_is_noop():
     # field already everywhere ≥ threshold -> unchanged (mass trivially conserved).
     rng = np.random.default_rng(3)
-    rho_dz = rng.uniform(0.5, 2.0, (1, _NZ))
-    field = rng.uniform(0.5, 3.0, (1, _NZ))   # all > thr=0.1
+    rho_dz = rng.uniform(0.5, 2.0, (_NZ, 1))
+    field = rng.uniform(0.5, 3.0, (_NZ, 1))   # all > thr=0.1
     out = np.asarray(fill_holes_sliding_window(
         _NZ, 1, 0.1, 1, 10, jnp.ones_like(field), jnp.asarray(rho_dz), jnp.asarray(field),
     ))

@@ -320,7 +320,7 @@ def pdf_closure(
             vpwp=vpwp,
             sqrt_wp2=sqrt_wp2,
             sigma_sqd_w=sigma_sqd_w,
-            beta=clubb_params[:, ibeta],
+            beta=clubb_params[ibeta, :],
             mixt_frac_max_mag=mixt_frac_max_mag,
         )
     elif iiPDF_type == iiPDF_ADG2:
@@ -337,7 +337,7 @@ def pdf_closure(
             nz, ngrdcol, sclr_dim, sclr_tol,
             wm, rtm, thlm, wp2, rtp2, thlp2,
             Skw, wprtp, wpthlp, sqrt_wp2,
-            clubb_params[:, ibeta],
+            clubb_params[ibeta, :],
             sclrm, sclrp2, wpsclrp, sclr_dim > 0,
         )
         adg1 = {
@@ -531,8 +531,8 @@ def pdf_closure(
             wp2, rtp2, thlp2, up2, vp2,
             Skw, wprtp, wpthlp, upwp, vpwp,
             gamma_Skw_fnc,
-            clubb_params[:, islope_coef_spread_DG_means_w],
-            clubb_params[:, ipdf_component_stdev_factor_w],
+            clubb_params[islope_coef_spread_DG_means_w, :],
+            clubb_params[ipdf_component_stdev_factor_w, :],
             Skrt_in, Skthl_in, Sku_in, Skv_in,
             pdf_implicit_coefs_terms,
             sclrm=sclrm if sclr_dim > 0 else None,
@@ -582,10 +582,10 @@ def pdf_closure(
                     adg1["w_2_n"],
                     adg1["mixt_frac"],
                     sigma_sqd_w,
-                    clubb_params[:, ibeta],
+                    clubb_params[ibeta, :],
                 ),
-                in_axes=(2, 2, 2),
-                out_axes=-1,
+                in_axes=(-3, -3, -3),
+                out_axes=0,
             )(sclrm, sclrp2, wpsclrp)
         elif iiPDF_type == iiPDF_new_hybrid:
             sclr1 = new_hybrid["mu_sclr_1"]
@@ -598,10 +598,10 @@ def pdf_closure(
             varnce_sclr1 = sclrp2
             varnce_sclr2 = sclrp2
     else:
-        sclr1 = jnp.zeros((ngrdcol, nz, 0))
-        sclr2 = jnp.zeros((ngrdcol, nz, 0))
-        varnce_sclr1 = jnp.zeros((ngrdcol, nz, 0))
-        varnce_sclr2 = jnp.zeros((ngrdcol, nz, 0))
+        sclr1 = jnp.zeros((0, nz, ngrdcol))
+        sclr2 = jnp.zeros((0, nz, ngrdcol))
+        varnce_sclr1 = jnp.zeros((0, nz, ngrdcol))
+        varnce_sclr2 = jnp.zeros((0, nz, ngrdcol))
 
     # Calculate the PDF component correlations of rt and thl.
     corr_rt_thl_1, corr_rt_thl_2 = calc_comp_corrs_binormal(
@@ -659,8 +659,8 @@ def pdf_closure(
                     adg1["mixt_frac"],
                 )
             ),
-            in_axes=(2, 2, 2, 2, 2, 2),
-            out_axes=-1,
+            in_axes=(-3, -3, -3, -3, -3, -3),
+            out_axes=0,
         )(sclrpthlp, sclrm, sclr1, sclr2, varnce_sclr1, varnce_sclr2)
         # Calculate the PDF component correlations of a passive scalar and rt.
         corr_sclr_rt_1, corr_sclr_rt_2 = jax.vmap(
@@ -680,8 +680,8 @@ def pdf_closure(
                     adg1["mixt_frac"],
                 )
             ),
-            in_axes=(2, 2, 2, 2, 2, 2),
-            out_axes=-1,
+            in_axes=(-3, -3, -3, -3, -3, -3),
+            out_axes=0,
         )(sclrprtp, sclrm, sclr1, sclr2, varnce_sclr1, varnce_sclr2)
         if iiPDF_type in (iiPDF_ADG1, iiPDF_ADG2, iiPDF_new_hybrid):
             # These PDF types define all PDF component correlations involving w
@@ -707,16 +707,16 @@ def pdf_closure(
                         adg1["mixt_frac"],
                     )
                 ),
-                in_axes=(2, 2, 2, 2, 2, 2),
-                out_axes=-1,
+                in_axes=(-3, -3, -3, -3, -3, -3),
+                out_axes=0,
             )(wpsclrp, sclrm, sclr1, sclr2, varnce_sclr1, varnce_sclr2)
     else:
-        corr_sclr_thl_1 = jnp.zeros((ngrdcol, nz, 0))
-        corr_sclr_thl_2 = jnp.zeros((ngrdcol, nz, 0))
-        corr_sclr_rt_1 = jnp.zeros((ngrdcol, nz, 0))
-        corr_sclr_rt_2 = jnp.zeros((ngrdcol, nz, 0))
-        corr_w_sclr_1 = jnp.zeros((ngrdcol, nz, 0))
-        corr_w_sclr_2 = jnp.zeros((ngrdcol, nz, 0))
+        corr_sclr_thl_1 = jnp.zeros((0, nz, ngrdcol))
+        corr_sclr_thl_2 = jnp.zeros((0, nz, ngrdcol))
+        corr_sclr_rt_1 = jnp.zeros((0, nz, ngrdcol))
+        corr_sclr_rt_2 = jnp.zeros((0, nz, ngrdcol))
+        corr_w_sclr_1 = jnp.zeros((0, nz, ngrdcol))
+        corr_w_sclr_2 = jnp.zeros((0, nz, ngrdcol))
 
     mf = adg1["mixt_frac"]
     zero_pdf = jnp.zeros_like(mf)
@@ -947,111 +947,111 @@ def pdf_closure(
     if sclr_dim > 0:
         # Scalar Addition to higher order moments
         wp2sclrp = calc_wp2xp_pdf(
-            wm[:, :, None],
+            wm[None, :, :],
             sclrm,
-            w1[:, :, None],
-            w2[:, :, None],
+            w1[..., None, :, :],
+            w2[..., None, :, :],
             sclr1,
             sclr2,
-            vw1[:, :, None],
-            vw2[:, :, None],
+            vw1[..., None, :, :],
+            vw2[..., None, :, :],
             varnce_sclr1,
             varnce_sclr2,
             corr_w_sclr_1,
             corr_w_sclr_2,
-            mf[:, :, None],
+            mf[None, :, :],
         )
         wpsclrp2 = calc_wpxp2_pdf(
-            wm[:, :, None],
+            wm[None, :, :],
             sclrm,
-            w1[:, :, None],
-            w2[:, :, None],
+            w1[..., None, :, :],
+            w2[..., None, :, :],
             sclr1,
             sclr2,
-            vw1[:, :, None],
-            vw2[:, :, None],
+            vw1[..., None, :, :],
+            vw2[..., None, :, :],
             varnce_sclr1,
             varnce_sclr2,
             corr_w_sclr_1,
             corr_w_sclr_2,
-            mf[:, :, None],
+            mf[None, :, :],
         )
         wpsclrprtp = calc_wpxpyp_pdf(
-            wm[:, :, None],
+            wm[None, :, :],
             sclrm,
-            rtm[:, :, None],
-            w1[:, :, None],
-            w2[:, :, None],
+            rtm[None, :, :],
+            w1[..., None, :, :],
+            w2[..., None, :, :],
             sclr1,
             sclr2,
-            adg1["rt_1"][:, :, None],
-            adg1["rt_2"][:, :, None],
-            vw1[:, :, None],
-            vw2[:, :, None],
+            adg1["rt_1"][None, :, :],
+            adg1["rt_2"][None, :, :],
+            vw1[..., None, :, :],
+            vw2[..., None, :, :],
             varnce_sclr1,
             varnce_sclr2,
-            adg1["varnce_rt_1"][:, :, None],
-            adg1["varnce_rt_2"][:, :, None],
+            adg1["varnce_rt_1"][None, :, :],
+            adg1["varnce_rt_2"][None, :, :],
             corr_w_sclr_1,
             corr_w_sclr_2,
-            zero_pdf[:, :, None],
-            zero_pdf[:, :, None],
+            zero_pdf[None, :, :],
+            zero_pdf[None, :, :],
             corr_sclr_rt_1,
             corr_sclr_rt_2,
-            mf[:, :, None],
+            mf[None, :, :],
         )
         wpsclrpthlp = calc_wpxpyp_pdf(
-            wm[:, :, None],
+            wm[None, :, :],
             sclrm,
-            thlm[:, :, None],
-            w1[:, :, None],
-            w2[:, :, None],
+            thlm[None, :, :],
+            w1[..., None, :, :],
+            w2[..., None, :, :],
             sclr1,
             sclr2,
-            adg1["thl_1"][:, :, None],
-            adg1["thl_2"][:, :, None],
-            vw1[:, :, None],
-            vw2[:, :, None],
+            adg1["thl_1"][None, :, :],
+            adg1["thl_2"][None, :, :],
+            vw1[..., None, :, :],
+            vw2[..., None, :, :],
             varnce_sclr1,
             varnce_sclr2,
-            adg1["varnce_thl_1"][:, :, None],
-            adg1["varnce_thl_2"][:, :, None],
+            adg1["varnce_thl_1"][None, :, :],
+            adg1["varnce_thl_2"][None, :, :],
             corr_w_sclr_1,
             corr_w_sclr_2,
-            zero_pdf[:, :, None],
-            zero_pdf[:, :, None],
+            zero_pdf[None, :, :],
+            zero_pdf[None, :, :],
             corr_sclr_thl_1,
             corr_sclr_thl_2,
-            mf[:, :, None],
+            mf[None, :, :],
         )
         sclrprcp = (
-            mf[:, :, None] * ((sclr1 - sclrm) * rc_1[:, :, None])
-            + (1.0 - mf[:, :, None]) * ((sclr2 - sclrm) * rc_2[:, :, None])
-            + mf[:, :, None] * corr_sclr_rt_1 * crt_1[:, :, None]
-            * sqrt_clipped(varnce_sclr1 * adg1["varnce_rt_1"][:, :, None])
-            * cloud_frac_1[:, :, None]
-            + (1.0 - mf[:, :, None]) * corr_sclr_rt_2 * crt_2[:, :, None]
-            * sqrt_clipped(varnce_sclr2 * adg1["varnce_rt_2"][:, :, None])
-            * cloud_frac_2[:, :, None]
-            - mf[:, :, None] * corr_sclr_thl_1 * cthl_1[:, :, None]
-            * sqrt_clipped(varnce_sclr1 * adg1["varnce_thl_1"][:, :, None])
-            * cloud_frac_1[:, :, None]
-            - (1.0 - mf[:, :, None]) * corr_sclr_thl_2 * cthl_2[:, :, None]
-            * sqrt_clipped(varnce_sclr2 * adg1["varnce_thl_2"][:, :, None])
-            * cloud_frac_2[:, :, None]
+            mf[None, :, :] * ((sclr1 - sclrm) * rc_1[..., None, :, :])
+            + (1.0 - mf[None, :, :]) * ((sclr2 - sclrm) * rc_2[..., None, :, :])
+            + mf[None, :, :] * corr_sclr_rt_1 * crt_1[..., None, :, :]
+            * sqrt_clipped(varnce_sclr1 * adg1["varnce_rt_1"][None, :, :])
+            * cloud_frac_1[..., None, :, :]
+            + (1.0 - mf[None, :, :]) * corr_sclr_rt_2 * crt_2[..., None, :, :]
+            * sqrt_clipped(varnce_sclr2 * adg1["varnce_rt_2"][None, :, :])
+            * cloud_frac_2[..., None, :, :]
+            - mf[None, :, :] * corr_sclr_thl_1 * cthl_1[..., None, :, :]
+            * sqrt_clipped(varnce_sclr1 * adg1["varnce_thl_1"][None, :, :])
+            * cloud_frac_1[..., None, :, :]
+            - (1.0 - mf[None, :, :]) * corr_sclr_thl_2 * cthl_2[..., None, :, :]
+            * sqrt_clipped(varnce_sclr2 * adg1["varnce_thl_2"][None, :, :])
+            * cloud_frac_2[..., None, :, :]
         )
         sclrpthvp = (
             sclrpthlp
-            + ep1 * thv_ds[:, :, None] * sclrprtp
-            + rc_coef[:, :, None] * sclrprcp
+            + ep1 * thv_ds[None, :, :] * sclrprtp
+            + rc_coef[None, :, :] * sclrprcp
         )
     else:
-        wp2sclrp = jnp.zeros((ngrdcol, nz, 0))
-        wpsclrp2 = jnp.zeros((ngrdcol, nz, 0))
-        wpsclrprtp = jnp.zeros((ngrdcol, nz, 0))
-        wpsclrpthlp = jnp.zeros((ngrdcol, nz, 0))
-        sclrprcp = jnp.zeros((ngrdcol, nz, 0))
-        sclrpthvp = jnp.zeros((ngrdcol, nz, 0))
+        wp2sclrp = jnp.zeros((0, nz, ngrdcol))
+        wpsclrp2 = jnp.zeros((0, nz, ngrdcol))
+        wpsclrprtp = jnp.zeros((0, nz, ngrdcol))
+        wpsclrpthlp = jnp.zeros((0, nz, ngrdcol))
+        sclrprcp = jnp.zeros((0, nz, ngrdcol))
+        sclrpthvp = jnp.zeros((0, nz, ngrdcol))
 
     if iiPDF_type in (iiPDF_ADG1, iiPDF_ADG2, iiPDF_new_hybrid):
         # Calculate mean cloudy updraft speed.
@@ -2587,62 +2587,62 @@ def pdf_closure_driver(
 
     if sclr_dim > 0:
         wpsclrp_zt = jnp.moveaxis(
-            jax.vmap(lambda field: zm2zt(nzm, nzt, ngrdcol, gr, field), in_axes=2)(
+            jax.vmap(lambda field: zm2zt(nzm, nzt, ngrdcol, gr, field), in_axes=-3, out_axes=-1)(
                 wpsclrp,
             ),
-            0,
             -1,
+            0,
         )
         sclrprtp_zt = jnp.moveaxis(
-            jax.vmap(lambda field: zm2zt(nzm, nzt, ngrdcol, gr, field), in_axes=2)(
+            jax.vmap(lambda field: zm2zt(nzm, nzt, ngrdcol, gr, field), in_axes=-3, out_axes=-1)(
                 sclrprtp,
             ),
-            0,
             -1,
+            0,
         )
         sclrpthlp_zt = jnp.moveaxis(
-            jax.vmap(lambda field: zm2zt(nzm, nzt, ngrdcol, gr, field), in_axes=2)(
+            jax.vmap(lambda field: zm2zt(nzm, nzt, ngrdcol, gr, field), in_axes=-3, out_axes=-1)(
                 sclrpthlp,
             ),
-            0,
             -1,
+            0,
         )
         sclrp2_zt = jnp.moveaxis(
             jax.vmap(
                 lambda field, tol: zm2zt(nzm, nzt, ngrdcol, gr, field, tol ** 2),
-                in_axes=(2, 0),
-            )(sclrp2, sclr_tol),
-            0,
+                in_axes=(-3, -1),
+            out_axes=-1)(sclrp2, sclr_tol),
             -1,
+            0,
         )
         Sksclr_zt = jnp.moveaxis(
             jax.vmap(
                 lambda sclrp2_s, sclrp3_s, tol: Skx_func(
                     nzt, ngrdcol, sclrp2_s, sclrp3_s, tol, clubb_params,
                 ),
-                in_axes=(2, 2, 0),
-            )(sclrp2_zt, sclrp3, sclr_tol),
-            0,
+                in_axes=(-3, -3, -1),
+            out_axes=-1)(sclrp2_zt, sclrp3, sclr_tol),
             -1,
+            0,
         )
     else:
-        wpsclrp_zt = jnp.zeros((ngrdcol, nzt, 0))
-        sclrprtp_zt = jnp.zeros((ngrdcol, nzt, 0))
-        sclrpthlp_zt = jnp.zeros((ngrdcol, nzt, 0))
-        sclrp2_zt = jnp.zeros((ngrdcol, nzt, 0))
-        Sksclr_zt = jnp.zeros((ngrdcol, nzt, 0))
+        wpsclrp_zt = jnp.zeros((0, nzt, ngrdcol))
+        sclrprtp_zt = jnp.zeros((0, nzt, ngrdcol))
+        sclrpthlp_zt = jnp.zeros((0, nzt, ngrdcol))
+        sclrp2_zt = jnp.zeros((0, nzt, ngrdcol))
+        Sksclr_zt = jnp.zeros((0, nzt, ngrdcol))
 
     # Interpolate hydrometeor mixed moments to momentum levels.
     if hydromet_dim > 0:
         wphydrometp_zt = jnp.moveaxis(
-            jax.vmap(lambda field: zm2zt(nzm, nzt, ngrdcol, gr, field), in_axes=2)(
+            jax.vmap(lambda field: zm2zt(nzm, nzt, ngrdcol, gr, field), in_axes=-3, out_axes=-1)(
                 wphydrometp,
             ),
-            0,
             -1,
+            0,
         )
     else:
-        wphydrometp_zt = jnp.zeros((ngrdcol, nzt, 0))
+        wphydrometp_zt = jnp.zeros((0, nzt, ngrdcol))
 
     #----------------------------------------------------------------
     # Call closure scheme
@@ -2687,52 +2687,52 @@ def pdf_closure_driver(
     )
     del wphydrometp_zt
 
-    zero_zt = jnp.zeros((ngrdcol, nzt))
-    zero_zm = jnp.zeros((ngrdcol, nzm))
+    zero_zt = jnp.zeros((nzt, ngrdcol))
+    zero_zm = jnp.zeros((nzm, ngrdcol))
 
     wp4 = zt2zm(nzm, nzt, ngrdcol, gr, wp4_zt, zero_threshold)
-    wp4 = wp4.at[:, gr.k_lb_zm].set(0.0).at[:, gr.k_ub_zm].set(0.0)
+    wp4 = wp4.at[gr.k_lb_zm, :].set(0.0).at[gr.k_ub_zm, :].set(0.0)
 
-    wpthvp = zt2zm(nzm, nzt, ngrdcol, gr, wpthvp_zt).at[:, gr.k_ub_zm].set(0.0)
-    thlpthvp = zt2zm(nzm, nzt, ngrdcol, gr, thlpthvp_zt).at[:, gr.k_ub_zm].set(0.0)
-    rtpthvp = zt2zm(nzm, nzt, ngrdcol, gr, rtpthvp_zt).at[:, gr.k_ub_zm].set(0.0)
-    wprcp = zt2zm(nzm, nzt, ngrdcol, gr, wprcp_zt).at[:, gr.k_ub_zm].set(0.0)
-    rc_coef_zm = zt2zm(nzm, nzt, ngrdcol, gr, rc_coef).at[:, gr.k_ub_zm].set(0.0)
-    rtprcp = zt2zm(nzm, nzt, ngrdcol, gr, rtprcp_zt).at[:, gr.k_ub_zm].set(0.0)
-    thlprcp = zt2zm(nzm, nzt, ngrdcol, gr, thlprcp_zt).at[:, gr.k_ub_zm].set(0.0)
-    uprcp = zt2zm(nzm, nzt, ngrdcol, gr, uprcp_zt).at[:, gr.k_ub_zm].set(0.0)
-    vprcp = zt2zm(nzm, nzt, ngrdcol, gr, vprcp_zt).at[:, gr.k_ub_zm].set(0.0)
-    wp2up2 = zt2zm(nzm, nzt, ngrdcol, gr, wp2up2_zt).at[:, gr.k_ub_zm].set(0.0)
-    wp2vp2 = zt2zm(nzm, nzt, ngrdcol, gr, wp2vp2_zt).at[:, gr.k_ub_zm].set(0.0)
+    wpthvp = zt2zm(nzm, nzt, ngrdcol, gr, wpthvp_zt).at[gr.k_ub_zm, :].set(0.0)
+    thlpthvp = zt2zm(nzm, nzt, ngrdcol, gr, thlpthvp_zt).at[gr.k_ub_zm, :].set(0.0)
+    rtpthvp = zt2zm(nzm, nzt, ngrdcol, gr, rtpthvp_zt).at[gr.k_ub_zm, :].set(0.0)
+    wprcp = zt2zm(nzm, nzt, ngrdcol, gr, wprcp_zt).at[gr.k_ub_zm, :].set(0.0)
+    rc_coef_zm = zt2zm(nzm, nzt, ngrdcol, gr, rc_coef).at[gr.k_ub_zm, :].set(0.0)
+    rtprcp = zt2zm(nzm, nzt, ngrdcol, gr, rtprcp_zt).at[gr.k_ub_zm, :].set(0.0)
+    thlprcp = zt2zm(nzm, nzt, ngrdcol, gr, thlprcp_zt).at[gr.k_ub_zm, :].set(0.0)
+    uprcp = zt2zm(nzm, nzt, ngrdcol, gr, uprcp_zt).at[gr.k_ub_zm, :].set(0.0)
+    vprcp = zt2zm(nzm, nzt, ngrdcol, gr, vprcp_zt).at[gr.k_ub_zm, :].set(0.0)
+    wp2up2 = zt2zm(nzm, nzt, ngrdcol, gr, wp2up2_zt).at[gr.k_ub_zm, :].set(0.0)
+    wp2vp2 = zt2zm(nzm, nzt, ngrdcol, gr, wp2vp2_zt).at[gr.k_ub_zm, :].set(0.0)
 
     rcp2 = zt2zm(nzm, nzt, ngrdcol, gr, rcp2_zt, zero_threshold)
-    rcp2 = rcp2.at[:, gr.k_ub_zm].set(0.0)
+    rcp2 = rcp2.at[gr.k_ub_zm, :].set(0.0)
 
     if sclr_dim > 0:
         sclrpthvp = jnp.moveaxis(
             jax.vmap(
                 lambda field: zt2zm(nzm, nzt, ngrdcol, gr, field)
-                .at[:, gr.k_ub_zm].set(0.0),
-                in_axes=2,
-            )(sclrpthvp_zt),
-            0,
+                .at[gr.k_ub_zm, :].set(0.0),
+                in_axes=-3,
+            out_axes=-1)(sclrpthvp_zt),
             -1,
+            0,
         )
         sclrprcp = jnp.moveaxis(
             jax.vmap(
                 lambda field: zt2zm(nzm, nzt, ngrdcol, gr, field)
-                .at[:, gr.k_ub_zm].set(0.0),
-                in_axes=2,
-            )(sclrprcp_zt),
-            0,
+                .at[gr.k_ub_zm, :].set(0.0),
+                in_axes=-3,
+            out_axes=-1)(sclrprcp_zt),
             -1,
+            0,
         )
     else:
         sclrpthvp = jnp.zeros_like(wpsclrp)
         sclrprcp = jnp.zeros_like(wpsclrp)
 
     cloud_frac_zm = zt2zm(nzm, nzt, ngrdcol, gr, cloud_frac)
-    cloud_frac_zm = cloud_frac_zm.at[:, gr.k_ub_zm].set(0.0)
+    cloud_frac_zm = cloud_frac_zm.at[gr.k_ub_zm, :].set(0.0)
     ice_supersat_frac_zm = zero_zm
     rtm_zm = zero_zm
     thlm_zm = zero_zm
@@ -2745,10 +2745,10 @@ def pdf_closure_driver(
     wp2thvp_zm = zero_zm
     wp2up_zm = zero_zm
     wp2rcp_zm = zero_zm
-    wpsclrprtp_zm = jnp.zeros((ngrdcol, nzm, sclr_dim))
-    wpsclrp2_zm = jnp.zeros((ngrdcol, nzm, sclr_dim))
-    wpsclrpthlp_zm = jnp.zeros((ngrdcol, nzm, sclr_dim))
-    wp2sclrp_zm = jnp.zeros((ngrdcol, nzm, sclr_dim))
+    wpsclrprtp_zm = jnp.zeros((sclr_dim, nzm, ngrdcol))
+    wpsclrp2_zm = jnp.zeros((sclr_dim, nzm, ngrdcol))
+    wpsclrpthlp_zm = jnp.zeros((sclr_dim, nzm, ngrdcol))
+    wp2sclrp_zm = jnp.zeros((sclr_dim, nzm, ngrdcol))
 
     if l_call_pdf_closure_twice:
         if l_rtm_nudge:
@@ -2793,7 +2793,7 @@ def pdf_closure_driver(
 
         if not l_trapezoidal_rule_zt:
             cloud_frac_zm = zt2zm(nzm, nzt, ngrdcol, gr, cloud_frac)
-            cloud_frac_zm = cloud_frac_zm.at[:, gr.k_ub_zm].set(0.0)
+            cloud_frac_zm = cloud_frac_zm.at[gr.k_ub_zm, :].set(0.0)
 
     if l_trapezoidal_rule_zt:
         (
@@ -2986,12 +2986,12 @@ def pdf_closure_driver(
     if l_samp_stats_in_pdf_call and sclr_dim > 0:
         for sclr in range(sclr_dim):
             sclr_idx = sclr + 1
-            stats = stats.update(f"sclr{sclr_idx}pthvp", sclrpthvp[:, :, sclr])
-            stats = stats.update(f"sclr{sclr_idx}prcp", sclrprcp[:, :, sclr])
-            stats = stats.update(f"wp2sclr{sclr_idx}p", wp2sclrp[:, :, sclr])
-            stats = stats.update(f"wpsclr{sclr_idx}p2", wpsclrp2[:, :, sclr])
-            stats = stats.update(f"wpsclr{sclr_idx}prtp", wpsclrprtp[:, :, sclr])
-            stats = stats.update(f"wpsclr{sclr_idx}pthlp", wpsclrpthlp[:, :, sclr])
+            stats = stats.update(f"sclr{sclr_idx}pthvp", sclrpthvp[sclr, :, :])
+            stats = stats.update(f"sclr{sclr_idx}prcp", sclrprcp[sclr, :, :])
+            stats = stats.update(f"wp2sclr{sclr_idx}p", wp2sclrp[sclr, :, :])
+            stats = stats.update(f"wpsclr{sclr_idx}p2", wpsclrp2[sclr, :, :])
+            stats = stats.update(f"wpsclr{sclr_idx}prtp", wpsclrprtp[sclr, :, :])
+            stats = stats.update(f"wpsclr{sclr_idx}pthlp", wpsclrpthlp[sclr, :, :])
 
     return (
         rtm, pdf_implicit_coefs_terms, pdf_params, pdf_params_zm, err_info,
@@ -3156,9 +3156,9 @@ def pdf_closure_driver_zm(
           wp2sclrp_zm       ! w'^2 sclr' on momentum grid
     """
     p_in_Pa_zm = zt2zm(nzm, nzt, ngrdcol, gr, p_in_Pa)
-    p_in_Pa_zm = p_in_Pa_zm.at[:, gr.k_lb_zm].set(p_sfc)
-    p_in_Pa_zm = p_in_Pa_zm.at[:, gr.k_ub_zm].set(
-        jnp.maximum(p_in_Pa_zm[:, gr.k_ub_zm], 0.5 * p_in_Pa[:, gr.k_ub_zt])
+    p_in_Pa_zm = p_in_Pa_zm.at[gr.k_lb_zm, :].set(p_sfc)
+    p_in_Pa_zm = p_in_Pa_zm.at[gr.k_ub_zm, :].set(
+        jnp.maximum(p_in_Pa_zm[gr.k_ub_zm, :], 0.5 * p_in_Pa[..., gr.k_ub_zt, :])
     )
     exner_zm = (p_in_Pa_zm / p0) ** kappa
 
@@ -3167,30 +3167,30 @@ def pdf_closure_driver_zm(
 
     if hydromet_dim > 0:
         rtphmp = jnp.moveaxis(
-            jax.vmap(lambda field: zt2zm(nzm, nzt, ngrdcol, gr, field), in_axes=2)(
+            jax.vmap(lambda field: zt2zm(nzm, nzt, ngrdcol, gr, field), in_axes=-3, out_axes=-1)(
                 rtphmp_zt,
             ),
-            0,
             -1,
+            0,
         )
         thlphmp = jnp.moveaxis(
-            jax.vmap(lambda field: zt2zm(nzm, nzt, ngrdcol, gr, field), in_axes=2)(
+            jax.vmap(lambda field: zt2zm(nzm, nzt, ngrdcol, gr, field), in_axes=-3, out_axes=-1)(
                 thlphmp_zt,
             ),
-            0,
             -1,
+            0,
         )
         wp2hmp_zm = jnp.moveaxis(
-            jax.vmap(lambda field: zt2zm(nzm, nzt, ngrdcol, gr, field), in_axes=2)(
+            jax.vmap(lambda field: zt2zm(nzm, nzt, ngrdcol, gr, field), in_axes=-3, out_axes=-1)(
                 wp2hmp,
             ),
-            0,
             -1,
+            0,
         )
     else:
-        rtphmp = jnp.zeros((ngrdcol, nzm, 0))
-        thlphmp = jnp.zeros((ngrdcol, nzm, 0))
-        wp2hmp_zm = jnp.zeros((ngrdcol, nzm, 0))
+        rtphmp = jnp.zeros((0, nzm, ngrdcol))
+        thlphmp = jnp.zeros((0, nzm, ngrdcol))
+        wp2hmp_zm = jnp.zeros((0, nzm, ngrdcol))
 
     um_zm = zt2zm(nzm, nzt, ngrdcol, gr, um)
     vm_zm = zt2zm(nzm, nzt, ngrdcol, gr, vm)
@@ -3205,32 +3205,32 @@ def pdf_closure_driver_zm(
         sclrm_zm = jnp.moveaxis(
             jax.vmap(
                 lambda field, tol: zt2zm(nzm, nzt, ngrdcol, gr, field, tol),
-                in_axes=(2, 0),
-            )(sclrm, sclr_tol),
-            0,
+                in_axes=(-3, -1),
+            out_axes=-1)(sclrm, sclr_tol),
             -1,
+            0,
         )
         sclrp3_zm = jnp.moveaxis(
-            jax.vmap(lambda field: zt2zm(nzm, nzt, ngrdcol, gr, field), in_axes=2)(
+            jax.vmap(lambda field: zt2zm(nzm, nzt, ngrdcol, gr, field), in_axes=-3, out_axes=-1)(
                 sclrp3,
             ),
-            0,
             -1,
+            0,
         )
         Sksclr_zm = jnp.moveaxis(
             jax.vmap(
                 lambda sclrp2_s, sclrp3_s, tol: Skx_func(
                     nzm, ngrdcol, sclrp2_s, sclrp3_s, tol, clubb_params,
                 ),
-                in_axes=(2, 2, 0),
-            )(sclrp2, sclrp3_zm, sclr_tol),
-            0,
+                in_axes=(-3, -3, -1),
+            out_axes=-1)(sclrp2, sclrp3_zm, sclr_tol),
             -1,
+            0,
         )
     else:
-        sclrm_zm = jnp.zeros((ngrdcol, nzm, 0))
-        sclrp3_zm = jnp.zeros((ngrdcol, nzm, 0))
-        Sksclr_zm = jnp.zeros((ngrdcol, nzm, 0))
+        sclrm_zm = jnp.zeros((0, nzm, ngrdcol))
+        sclrp3_zm = jnp.zeros((0, nzm, ngrdcol))
+        Sksclr_zm = jnp.zeros((0, nzm, ngrdcol))
 
     if iiPDF_type in (iiPDF_new, iiPDF_new_hybrid):
         pdf_implicit_coefs_terms_zm = init_pdf_implicit_coefs_terms_api(
@@ -3396,42 +3396,42 @@ def trapezoidal_rule_zt(
 
         # Since top momentum level is higher than top thermo. level,
         # set variables at top momentum level to 0.
-        wprtp2_zm = wprtp2_zm.at[:, gr.k_ub_zm].set(0.0)
-        wpthlp2_zm = wpthlp2_zm.at[:, gr.k_ub_zm].set(0.0)
-        wprtpthlp_zm = wprtpthlp_zm.at[:, gr.k_ub_zm].set(0.0)
-        cloud_frac_zm = cloud_frac_zm.at[:, gr.k_ub_zm].set(0.0)
-        ice_supersat_frac_zm = ice_supersat_frac_zm.at[:, gr.k_ub_zm].set(0.0)
-        rcm_zm = rcm_zm.at[:, gr.k_ub_zm].set(0.0)
-        wp2thvp_zm = wp2thvp_zm.at[:, gr.k_ub_zm].set(0.0)
-        wp2up_zm = wp2up_zm.at[:, gr.k_ub_zm].set(0.0)
+        wprtp2_zm = wprtp2_zm.at[gr.k_ub_zm, :].set(0.0)
+        wpthlp2_zm = wpthlp2_zm.at[gr.k_ub_zm, :].set(0.0)
+        wprtpthlp_zm = wprtpthlp_zm.at[gr.k_ub_zm, :].set(0.0)
+        cloud_frac_zm = cloud_frac_zm.at[gr.k_ub_zm, :].set(0.0)
+        ice_supersat_frac_zm = ice_supersat_frac_zm.at[gr.k_ub_zm, :].set(0.0)
+        rcm_zm = rcm_zm.at[gr.k_ub_zm, :].set(0.0)
+        wp2thvp_zm = wp2thvp_zm.at[gr.k_ub_zm, :].set(0.0)
+        wp2up_zm = wp2up_zm.at[gr.k_ub_zm, :].set(0.0)
 
         if sclr_dim > 0:
             wpsclrprtp_zm = jnp.moveaxis(
                 jax.vmap(
                     lambda field: zt2zm(nzm, nzt, ngrdcol, gr, field)
-                    .at[:, gr.k_ub_zm].set(0.0),
-                    in_axes=2,
-                )(wpsclrprtp),
-                0,
+                    .at[gr.k_ub_zm, :].set(0.0),
+                    in_axes=-3,
+                out_axes=-1)(wpsclrprtp),
                 -1,
+                0,
             )
             wpsclrp2_zm = jnp.moveaxis(
                 jax.vmap(
                     lambda field: zt2zm(nzm, nzt, ngrdcol, gr, field)
-                    .at[:, gr.k_ub_zm].set(0.0),
-                    in_axes=2,
-                )(wpsclrp2),
-                0,
+                    .at[gr.k_ub_zm, :].set(0.0),
+                    in_axes=-3,
+                out_axes=-1)(wpsclrp2),
                 -1,
+                0,
             )
             wpsclrpthlp_zm = jnp.moveaxis(
                 jax.vmap(
                     lambda field: zt2zm(nzm, nzt, ngrdcol, gr, field)
-                    .at[:, gr.k_ub_zm].set(0.0),
-                    in_axes=2,
-                )(wpsclrpthlp),
-                0,
+                    .at[gr.k_ub_zm, :].set(0.0),
+                    in_axes=-3,
+                out_axes=-1)(wpsclrpthlp),
                 -1,
+                0,
             )
 
     if stats.names:
@@ -3450,30 +3450,30 @@ def trapezoidal_rule_zt(
                     lambda variable_zm, variable_zt: calc_trapezoid_zt(
                         nzm, nzt, ngrdcol, gr, variable_zm, variable_zt,
                     ),
-                    in_axes=(2, 2),
-                )(wpsclrprtp_zm, wpsclrprtp),
-                0,
+                    in_axes=(-3, -3),
+                out_axes=-1)(wpsclrprtp_zm, wpsclrprtp),
                 -1,
+                0,
             )
             wpsclrpthlp = jnp.moveaxis(
                 jax.vmap(
                     lambda variable_zm, variable_zt: calc_trapezoid_zt(
                         nzm, nzt, ngrdcol, gr, variable_zm, variable_zt,
                     ),
-                    in_axes=(2, 2),
-                )(wpsclrpthlp_zm, wpsclrpthlp),
-                0,
+                    in_axes=(-3, -3),
+                out_axes=-1)(wpsclrpthlp_zm, wpsclrpthlp),
                 -1,
+                0,
             )
             wpsclrp2 = jnp.moveaxis(
                 jax.vmap(
                     lambda variable_zm, variable_zt: calc_trapezoid_zt(
                         nzm, nzt, ngrdcol, gr, variable_zm, variable_zt,
                     ),
-                    in_axes=(2, 2),
-                )(wpsclrp2_zm, wpsclrp2),
-                0,
+                    in_axes=(-3, -3),
+                out_axes=-1)(wpsclrp2_zm, wpsclrp2),
                 -1,
+                0,
             )
 
     cloud_frac = calc_trapezoid_zt(nzm, nzt, ngrdcol, gr, cloud_frac_zm, cloud_frac)
@@ -3571,32 +3571,26 @@ def calc_trapezoid_zt(nzm, nzt, ngrdcol, gr, variable_zm, variable_zt):
     """
     del nzm, nzt, ngrdcol
 
-    def body(level, variable_zt):
-        k = gr.k_lb_zt + gr.grid_dir_indx * level
-        if gr.grid_dir_indx > 0:
-            # Ascending grid
-            k_zmp1 = k + 1
-            k_zm = k
-        else:
-            # Descending grid
-            k_zmp1 = k
-            k_zm = k + 1
+    first = min(gr.k_lb_zt, gr.k_ub_zt)
+    stop = max(gr.k_lb_zt, gr.k_ub_zt) + 1
+    k = slice(first, stop)
+    next_k = slice(first + 1, stop + 1)
+    if gr.grid_dir_indx > 0:
+        k_zmp1, k_zm = next_k, k
+    else:
+        k_zmp1, k_zm = k, next_k
 
-        # Trapezoidal rule from calculus
-        variable_zt = variable_zt.at[:, k].set(
-            0.5
-            * (variable_zm[:, k_zmp1] + variable_zt[:, k])
-            * (gr.zm[:, k_zmp1] - gr.zt[:, k])
-            * gr.grid_dir * gr.invrs_dzt[:, k]
-            + 0.5
-            * (variable_zt[:, k] + variable_zm[:, k_zm])
-            * (gr.zt[:, k] - gr.zm[:, k_zm])
-            * gr.grid_dir * gr.invrs_dzt[:, k]
-        )
-        return variable_zt
-
-    nlev = abs(gr.k_ub_zt - gr.k_lb_zt) + 1
-    variable_zt = jax.lax.fori_loop(0, nlev, body, variable_zt)
+    # Trapezoidal rule from calculus. Each level reads its own input value.
+    variable_zt = variable_zt.at[k, :].set(
+        0.5
+        * (variable_zm[k_zmp1, :] + variable_zt[k, :])
+        * (gr.zm[k_zmp1, :] - gr.zt[k, :])
+        * gr.grid_dir * gr.invrs_dzt[k, :]
+        + 0.5
+        * (variable_zt[k, :] + variable_zm[k_zm, :])
+        * (gr.zt[k, :] - gr.zm[k_zm, :])
+        * gr.grid_dir * gr.invrs_dzt[k, :]
+    )
     return variable_zt
 
 
@@ -3629,37 +3623,27 @@ def calc_trapezoid_zm(nzm, nzt, ngrdcol, gr, variable_zt, variable_zm):
           variable_zm    ! Variable on the zm grid
     """
     del nzm, nzt, ngrdcol
-    start = gr.k_lb_zm + gr.grid_dir_indx
-    stop = gr.k_ub_zm - gr.grid_dir_indx
+    # The trapezoidal rule excludes both momentum boundary levels.
+    first = min(gr.k_lb_zm, gr.k_ub_zm) + 1
+    stop = max(gr.k_lb_zm, gr.k_ub_zm)
+    k = slice(first, stop)
+    prev_k = slice(first - 1, max(0, stop - 1))
+    if gr.grid_dir_indx > 0:
+        k_zt, k_ztm1 = k, prev_k
+    else:
+        k_zt, k_ztm1 = prev_k, k
 
-    # Boundary conditions: trapezoidal rule not valid at top zm level, nzmax.
-    # Trapezoidal rule also not used at zm level 1.
-    def body(level, variable_zm):
-        k = start + gr.grid_dir_indx * level
-        if gr.grid_dir_indx > 0:
-            # Ascending grid
-            k_zt = k
-            k_ztm1 = k - 1
-        else:
-            # Descending grid
-            k_zt = k - 1
-            k_ztm1 = k
-
-        # Trapezoidal rule from calculus
-        variable_zm = variable_zm.at[:, k].set(
-            0.5
-            * (variable_zt[:, k_zt] + variable_zm[:, k])
-            * (gr.zt[:, k_zt] - gr.zm[:, k])
-            * gr.grid_dir * gr.invrs_dzm[:, k]
-            + 0.5
-            * (variable_zm[:, k] + variable_zt[:, k_ztm1])
-            * (gr.zm[:, k] - gr.zt[:, k_ztm1])
-            * gr.grid_dir * gr.invrs_dzm[:, k]
-        )
-        return variable_zm
-
-    nlev = max((stop - start) * gr.grid_dir_indx + 1, 0)
-    variable_zm = jax.lax.fori_loop(0, nlev, body, variable_zm)
+    # Trapezoidal rule from calculus.
+    variable_zm = variable_zm.at[k, :].set(
+        0.5
+        * (variable_zt[k_zt, :] + variable_zm[k, :])
+        * (gr.zt[k_zt, :] - gr.zm[k, :])
+        * gr.grid_dir * gr.invrs_dzm[k, :]
+        + 0.5
+        * (variable_zm[k, :] + variable_zt[k_ztm1, :])
+        * (gr.zm[k, :] - gr.zt[k_ztm1, :])
+        * gr.grid_dir * gr.invrs_dzm[k, :]
+    )
     return variable_zm
 
 
@@ -3715,81 +3699,74 @@ def compute_cloud_cover(gr, nzt, ngrdcol, pdf_params, cloud_frac, rcm):
     cloud_cover = cloud_frac
     rcm_in_layer = rcm
 
-    nlev = abs(gr.k_ub_zt - gr.k_lb_zt)
+    # The top level retains its input value. All other levels read the original
+    # neighboring cloud and parcel fields, so they can be evaluated together.
+    step = gr.grid_dir_indx
+    if step > 0:
+        first, stop = gr.k_lb_zt, gr.k_ub_zt
+    else:
+        first, stop = gr.k_ub_zt + 1, gr.k_lb_zt + 1
+    k = slice(first, stop)
+    levels = jnp.arange(first, stop)
+    km1 = jnp.clip(levels - step, 0, nzt - 1)
+    kp1 = jnp.clip(levels + step, 0, nzt - 1)
+    next_k = slice(first + 1, stop + 1)
+    if step > 0:
+        k_zmp1, k_zm = next_k, k
+    else:
+        k_zmp1, k_zm = k, next_k
 
-    def body(level, state):
-        cloud_cover, rcm_in_layer = state
-        k = gr.k_lb_zt + gr.grid_dir_indx * level
-        if gr.grid_dir_indx > 0:
-            km1 = jnp.maximum(k - 1, 0)
-            kp1 = jnp.minimum(k + 1, nzt - 1)
-            k_zmp1 = k + 1
-            k_zm = k
-        else:
-            km1 = jnp.minimum(k + 1, nzt - 1)
-            kp1 = jnp.maximum(k - 1, 0)
-            k_zmp1 = k
-            k_zm = k + 1
+    no_cloud = rcm[k, :] < rc_tol
+    filled = (rcm[kp1, :] >= rc_tol) & (rcm[km1, :] >= rc_tol)
+    use_layer = (~no_cloud) & (~filled)
 
-        no_cloud = rcm[:, k] < rc_tol
-        filled = (rcm[:, kp1] >= rc_tol) & (rcm[:, km1] >= rc_tol)
+    # First let the cloud fill the entire grid box, then overwrite
+    # vert_cloud_frac_upper(k) and/or vert_cloud_frac_lower(k)
+    # for a cloud top, cloud base, or one-point cloud.
 
-        # First let the cloud fill the entire grid box, then overwrite
-        # vert_cloud_frac_upper(k) and/or vert_cloud_frac_lower(k)
-        # for a cloud top, cloud base, or one-point cloud.
-        upper = jnp.full((ngrdcol,), 0.5)
-        lower = jnp.full((ngrdcol,), 0.5)
-
-        # Cloud top
-        top = rcm[:, kp1] < rc_tol
-        top_scale = (
-            (0.5 / (gr.grid_dir * gr.invrs_dzm[:, k_zmp1]))
-            / (gr.zm[:, k_zmp1] - gr.zt[:, k])
-        )
-        top_frac = top_scale * (
-            rcm[:, k] / (rcm[:, k] + jnp.abs(chi_mean[:, kp1]))
-        )
-        top_frac = jnp.minimum(0.5, top_frac)
-        # Make the transition in cloudiness more gradual than using
-        # the above min statement alone.
-        top_frac = top_frac + (rcm[:, kp1] / rc_tol) * (0.5 - top_frac)
-        upper = jnp.where(top, top_frac, upper)
-
-        # Cloud base
-        base = rcm[:, km1] < rc_tol
-        base_scale = (
-            (0.5 / (gr.grid_dir * gr.invrs_dzm[:, k_zm]))
-            / (gr.zt[:, k] - gr.zm[:, k_zm])
-        )
-        base_frac = base_scale * (
-            rcm[:, k] / (rcm[:, k] + jnp.abs(chi_mean[:, km1]))
-        )
-        base_frac = jnp.minimum(0.5, base_frac)
-        # Make the transition in cloudiness more gradual than using
-        # the above min statement alone.
-        base_frac = base_frac + (rcm[:, km1] / rc_tol) * (0.5 - base_frac)
-        lower = jnp.where(base, base_frac, lower)
-
-        vert_cloud_frac = upper + lower
-        vert_cloud_frac = jnp.maximum(
-            cloud_frac[:, k],
-            jnp.minimum(1.0, vert_cloud_frac),
-        )
-        maybe_cover = cloud_frac[:, k] / vert_cloud_frac
-        maybe_rcm = rcm[:, k] / vert_cloud_frac
-
-        use_layer = (~no_cloud) & (~filled)
-        cloud_cover = cloud_cover.at[:, k].set(
-            jnp.where(use_layer, maybe_cover, cloud_cover[:, k])
-        )
-        rcm_in_layer = rcm_in_layer.at[:, k].set(
-            jnp.where(use_layer, maybe_rcm, rcm_in_layer[:, k])
-        )
-        return cloud_cover, rcm_in_layer
-
-    cloud_cover, rcm_in_layer = jax.lax.fori_loop(
-        0, nlev, body, (cloud_cover, rcm_in_layer),
+    # Cloud top
+    top = use_layer & (rcm[kp1, :] < rc_tol)
+    top_scale = (
+        (0.5 / (gr.grid_dir * gr.invrs_dzm[k_zmp1, :]))
+        / (gr.zm[k_zmp1, :] - gr.zt[k, :])
     )
-    cloud_cover = cloud_cover.at[:, gr.k_ub_zt].set(cloud_frac[:, gr.k_ub_zt])
-    rcm_in_layer = rcm_in_layer.at[:, gr.k_ub_zt].set(rcm[:, gr.k_ub_zt])
+    top_frac = top_scale * (
+        rcm[k, :] / jnp.where(top, rcm[k, :] + jnp.abs(chi_mean[kp1, :]), 1.0)
+    )
+    top_frac = jnp.minimum(0.5, top_frac)
+    # Make the transition in cloudiness more gradual than using
+    # the above min statement alone.
+    top_frac = top_frac + (rcm[kp1, :] / rc_tol) * (0.5 - top_frac)
+    upper = jnp.where(top, top_frac, 0.5)
+
+    # Cloud base
+    base = use_layer & (rcm[km1, :] < rc_tol)
+    base_scale = (
+        (0.5 / (gr.grid_dir * gr.invrs_dzm[k_zm, :]))
+        / (gr.zt[k, :] - gr.zm[k_zm, :])
+    )
+    base_frac = base_scale * (
+        rcm[k, :] / jnp.where(base, rcm[k, :] + jnp.abs(chi_mean[km1, :]), 1.0)
+    )
+    base_frac = jnp.minimum(0.5, base_frac)
+    # Make the transition in cloudiness more gradual than using
+    # the above min statement alone.
+    base_frac = base_frac + (rcm[km1, :] / rc_tol) * (0.5 - base_frac)
+    lower = jnp.where(base, base_frac, 0.5)
+
+    vert_cloud_frac = upper + lower
+    vert_cloud_frac = jnp.maximum(
+        cloud_frac[k, :],
+        jnp.minimum(1.0, vert_cloud_frac),
+    )
+    vert_cloud_frac = jnp.where(use_layer, vert_cloud_frac, 1.0)
+    maybe_cover = cloud_frac[k, :] / vert_cloud_frac
+    maybe_rcm = rcm[k, :] / vert_cloud_frac
+
+    cloud_cover = cloud_cover.at[k, :].set(
+        jnp.where(use_layer, maybe_cover, cloud_cover[k, :])
+    )
+    rcm_in_layer = rcm_in_layer.at[k, :].set(
+        jnp.where(use_layer, maybe_rcm, rcm_in_layer[k, :])
+    )
     return cloud_cover, rcm_in_layer

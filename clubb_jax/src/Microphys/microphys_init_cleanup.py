@@ -502,7 +502,7 @@ def init_microphys(
     if (
         clubb_at_least_debug_level(1)
         and parameters.microphys_scheme != "none"
-        and abs(float(clubb_params[0, izeta_vrnce_rat])) < np.finfo(float).eps
+        and abs(float(clubb_params[izeta_vrnce_rat, 0])) < np.finfo(float).eps
     ):
         from clubb_jax.src.CLUBB_core.index_mapping import pdf2hydromet_idx
         from clubb_jax.src.CLUBB_core.pdf_utilities import stdev_L2N
@@ -510,14 +510,14 @@ def init_microphys(
         from clubb_jax.src.CLUBB_core.matrix_operations import mirror_lower_triangular_matrix
 
         # The standalone source uses one column and one level for this report.
-        sigma2_on_mu2_ip_cloud = jnp.zeros((1, 1, pdf_dim))
+        sigma2_on_mu2_ip_cloud = jnp.zeros((pdf_dim, 1, 1))
         if not l_const_Nc_in_cloud:
-            sigma2_on_mu2_ip_cloud = sigma2_on_mu2_ip_cloud.at[..., hm_metadata.iiPDF_Ncn].set(
+            sigma2_on_mu2_ip_cloud = sigma2_on_mu2_ip_cloud.at[hm_metadata.iiPDF_Ncn, ...].set(
                 hm_metadata.Ncnp2_on_Ncnm2
             )
         for ivar in range(hm_metadata.iiPDF_Ncn + 1, pdf_dim):
-            sigma2_on_mu2_ip_cloud = sigma2_on_mu2_ip_cloud.at[..., ivar].set(
-                clubb_params[0, iomicron]
+            sigma2_on_mu2_ip_cloud = sigma2_on_mu2_ip_cloud.at[ivar, ...].set(
+                clubb_params[iomicron, 0]
                 * hm_metadata.hmp2_ip_on_hmm2_ip[pdf2hydromet_idx(ivar, hm_metadata)]
             )
         sigma2_on_mu2_ip_below = sigma2_on_mu2_ip_cloud
@@ -526,13 +526,13 @@ def init_microphys(
         corr_array_cloud, corr_array_below = denorm_transform_corr(
             sigma_x_n_cloud, sigma_x_n_below,                 # In
             sigma2_on_mu2_ip_cloud, sigma2_on_mu2_ip_below,  # In
-            corr_array_n_cloud[None, None, :, :],             # In
-            corr_array_n_below[None, None, :, :],             # In
+            corr_array_n_cloud[:, :, None, None],             # In
+            corr_array_n_below[:, :, None, None],             # In
             hm_metadata.iiPDF_chi, hm_metadata.iiPDF_eta,    # In
             hm_metadata.iiPDF_w, hm_metadata.iiPDF_Ncn,      # In
         )
-        corr_array_cloud = mirror_lower_triangular_matrix(corr_array_cloud[0, 0])
-        corr_array_below = mirror_lower_triangular_matrix(corr_array_below[0, 0])
+        corr_array_cloud = mirror_lower_triangular_matrix(corr_array_cloud[:, :, 0, 0])
+        corr_array_below = mirror_lower_triangular_matrix(corr_array_below[:, :, 0, 0])
 
         report = []
         for label, matrix in (("in cloud", corr_array_cloud), ("below cloud", corr_array_below)):

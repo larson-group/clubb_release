@@ -7,10 +7,10 @@
 // For a short BOMEX reproduction, use the same -multicol, -stats and -debug
 // settings as below, with -max_iters 40 in both run_scm.py calls:
 //   ./compile.py -gpu openacc -openacc_bfb
-//   run_scripts/run_scm.py -multicol C8/0.4:0.9/16 -stats multi_col_stats -debug 0 -max_iters 40 -output_dir gpu_async/normal bomex
+//   run_scripts/run_scm.py -multicol C8/0.4:0.9/16 -stats minimal_stats -debug 0 -max_iters 40 -output_dir gpu_async/normal bomex
 //   python3 utilities/convert_to_async.py
 //   ./compile.py -gpu openacc -openacc_bfb
-//   run_scripts/run_scm.py -multicol C8/0.4:0.9/16 -stats multi_col_stats -debug 0 -max_iters 40 -output_dir gpu_async/async bomex
+//   run_scripts/run_scm.py -multicol C8/0.4:0.9/16 -stats minimal_stats -debug 0 -max_iters 40 -output_dir gpu_async/async bomex
 //   run_scripts/run_bindiff_all.py output/gpu_async/normal output/gpu_async/async -verbose 2
 pipeline {
 
@@ -33,11 +33,11 @@ pipeline {
           sh '''
             # Allow the large Fortran automatic arrays used by these cases.
             ulimit -s 8388608
-            run_scripts/run_scm.py -multicol C8/0.4:0.9/16 -stats multi_col_stats -debug 0 -output_dir gpu_async/normal arm
-            run_scripts/run_scm.py -multicol C8/0.4:0.9/16 -stats multi_col_stats -debug 0 -output_dir gpu_async/normal atex
-            run_scripts/run_scm.py -multicol C8/0.4:0.9/16 -stats multi_col_stats -debug 0 -output_dir gpu_async/normal bomex
-            run_scripts/run_scm.py -multicol C8/0.4:0.9/16 -stats multi_col_stats -debug 0 -output_dir gpu_async/normal -override l_lh_straight_mc=true rico_silhs
-            run_scripts/run_scm.py -multicol C8/0.4:0.9/16 -stats multi_col_stats -debug 0 -output_dir gpu_async/normal -override l_lh_straight_mc=true mpace_b_silhs
+            run_scripts/run_scm.py -multicol C8/0.4:0.9/16 -stats minimal_stats -debug 0 -output_dir gpu_async/normal arm
+            run_scripts/run_scm.py -multicol C8/0.4:0.9/16 -stats minimal_stats -debug 0 -output_dir gpu_async/normal atex
+            run_scripts/run_scm.py -multicol C8/0.4:0.9/16 -stats minimal_stats -debug 0 -output_dir gpu_async/normal bomex
+            run_scripts/run_scm.py -multicol C8/0.4:0.9/16 -stats minimal_stats -debug 0 -output_dir gpu_async/normal -override l_lh_straight_mc=true rico_silhs
+            run_scripts/run_scm.py -multicol C8/0.4:0.9/16 -stats minimal_stats -debug 0 -output_dir gpu_async/normal -override l_lh_straight_mc=true mpace_b_silhs
           '''
         }
       }
@@ -63,11 +63,11 @@ pipeline {
           sh '''
             # Allow the large Fortran automatic arrays used by these cases.
             ulimit -s 8388608
-            run_scripts/run_scm.py -multicol C8/0.4:0.9/16 -stats multi_col_stats -debug 0 -output_dir gpu_async/async arm
-            run_scripts/run_scm.py -multicol C8/0.4:0.9/16 -stats multi_col_stats -debug 0 -output_dir gpu_async/async atex
-            run_scripts/run_scm.py -multicol C8/0.4:0.9/16 -stats multi_col_stats -debug 0 -output_dir gpu_async/async bomex
-            run_scripts/run_scm.py -multicol C8/0.4:0.9/16 -stats multi_col_stats -debug 0 -output_dir gpu_async/async -override l_lh_straight_mc=true rico_silhs
-            run_scripts/run_scm.py -multicol C8/0.4:0.9/16 -stats multi_col_stats -debug 0 -output_dir gpu_async/async -override l_lh_straight_mc=true mpace_b_silhs
+            run_scripts/run_scm.py -multicol C8/0.4:0.9/16 -stats minimal_stats -debug 0 -output_dir gpu_async/async arm
+            run_scripts/run_scm.py -multicol C8/0.4:0.9/16 -stats minimal_stats -debug 0 -output_dir gpu_async/async atex
+            run_scripts/run_scm.py -multicol C8/0.4:0.9/16 -stats minimal_stats -debug 0 -output_dir gpu_async/async bomex
+            run_scripts/run_scm.py -multicol C8/0.4:0.9/16 -stats minimal_stats -debug 0 -output_dir gpu_async/async -override l_lh_straight_mc=true rico_silhs
+            run_scripts/run_scm.py -multicol C8/0.4:0.9/16 -stats minimal_stats -debug 0 -output_dir gpu_async/async -override l_lh_straight_mc=true mpace_b_silhs
           '''
         }
       }

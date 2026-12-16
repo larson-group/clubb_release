@@ -16,13 +16,13 @@ def test_assert_corr_symmetric_behavior():
     n = 5
     rng = np.random.default_rng(2)
     lower = rng.uniform(-0.5, 0.5, (n, n))
-    sym = np.tril(lower, -1) + np.tril(lower, -1).T + np.eye(n)   # symmetric, unit diagonal
+    sym = (np.tril(lower, -1)).T + (np.tril(lower, -1)).T.T + np.eye(n)   # symmetric, unit diagonal
     assert assert_corr_symmetric(sym) is True, "valid symmetric unit-diagonal matrix rejected"
     # Asymmetric (perturb one off-diagonal beyond tol)
-    asym = sym.copy(); asym[0, 1] += 1e-3
+    asym = sym.copy(); asym[1, 0] += 1e-3
     assert assert_corr_symmetric(asym) is False, "asymmetric matrix accepted"
     # Within tolerance (perturb below tol) → still accepted
-    near = sym.copy(); near[0, 1] += 5e-7; near[1, 0] += 0.0
+    near = sym.copy(); near[1, 0] += 5e-7; near[0, 1] += 0.0
     assert assert_corr_symmetric(near) is True, "within-tol asymmetry wrongly rejected"
     # Non-unit diagonal
     nd = sym.copy(); nd[2, 2] = 0.9
@@ -56,7 +56,7 @@ def test_pdf_closure_check_behavior():
     """Check complete column fields, including later-column passive scalars."""
     ngrdcol, nz = 4, 10
     pp = init_pdf_params(nz, ngrdcol)
-    shape = (ngrdcol, nz)
+    shape = (nz, ngrdcol)
     closure = dict(wp4=np.zeros(shape), wp2rtp=np.zeros(shape), rcm=np.zeros(shape), crt_1=np.ones(shape))
     assert pdf_closure_check(closure, pp, sclr_dim=0) is True, "all-finite pdf_closure outputs rejected"
     bad = dict(closure)
@@ -71,7 +71,7 @@ def test_pdf_closure_check_behavior():
     assert pdf_closure_check(closure, pp_bad, sclr_dim=0) is False, "NaN pdf_params%w_1 accepted"
     # Check a later-column passive-scalar field with sclr_dim>0.
     scalar_field = np.zeros(shape)
-    scalar_field[-1, -1] = np.nan
+    scalar_field[..., -1, -1] = np.nan
     assert pdf_closure_check(closure, pp, sclr_dim=1,
                              sclr_fields=dict(sclrpthvp=scalar_field)) is False, "NaN scalar accepted"
     print("  pdf_closure_check: all-finite PASS / NaN closure+pdf_params+scalar FAIL  PASS")
@@ -81,11 +81,11 @@ def test_pdf_closure_check_behavior():
 @pytest.mark.parametrize("bad", [np.nan, np.inf, -np.inf], ids=["nan", "positive_inf", "negative_inf"])
 def test_pdf_closure_check_rejects_nonfinite_later_column(field, bad):
     """Reject invalid PDF means, variances and fractions beyond column one."""
-    shape = (4, 6)
-    pp = init_pdf_params(shape[1], shape[0])
+    shape = (6, 4)
+    pp = init_pdf_params(*shape)
     values = np.asarray(getattr(pp, field)).copy()
     assert values.shape == shape
-    values[-1, 2] = bad
+    values[..., 2, -1] = bad
     pp_bad = pp._replace(**{field: values})
     closure = dict(rcm=np.zeros(shape))
 
@@ -113,7 +113,7 @@ def test_invalid_model_arrays_behavior():
     assert invalid_model_arrays(**ok) is False, "all-finite arrays flagged invalid"
     bad = dict(ok); bad['wp3'] = np.array([np.inf] + [1.0] * (n - 1))
     assert invalid_model_arrays(**bad) is True, "Inf in wp3 not flagged"
-    hm = np.ones((n, 2)); hm[2, 1] = np.nan
+    hm = np.ones((2, n)); hm[1, 2] = np.nan
     assert invalid_model_arrays(**ok, hydromet=hm, hydromet_list=['rrm', 'Nrm']) is True, "NaN hydromet not flagged"
-    assert invalid_model_arrays(**ok, sclrm=np.ones((n, 1)), edsclrm=np.ones((n, 1))) is False
+    assert invalid_model_arrays(**ok, sclrm=np.ones((1, n)), edsclrm=np.ones((1, n))) is False
     print("  invalid_model_arrays: clean->False / Inf wp3 + NaN hydromet->True (inverse polarity)  PASS")

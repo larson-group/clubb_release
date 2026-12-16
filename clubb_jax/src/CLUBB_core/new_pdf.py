@@ -815,7 +815,7 @@ def sort_roots(roots):
         real( kind = core_rknd ), dimension(ngrdcol,nz,3) :: &
           roots_sorted    ! Roots sorted from smallest to largest    [-]
     """
-    roots_sorted = jnp.sort(roots, axis=-1)
+    roots_sorted = jnp.sort(roots, axis=0)
     return roots_sorted
 
 
@@ -883,13 +883,13 @@ def calc_limits_F_x_responder(mixt_frac, Skx, sgn_wpxp,
 
     # Find the minimum and maximum allowable values of sqrt(F_x) based on Skx
     # and sgn( <w'x'> ).
-    min_sqrt = jnp.where(pos, r2s[..., 1], r1s[..., 1])
+    min_sqrt = jnp.where(pos, r2s[1, ...], r1s[1, ...])
     max_pos_branch = jnp.where(Skx2 > max_Skx2_neg_Skx_sgn_wpxp,
-                               jnp.minimum(r1_real[..., 0], r2s[..., 2]),
-                               jnp.minimum(r1s[..., 2], r2s[..., 2]))
+                               jnp.minimum(r1_real[0, ...], r2s[2, ...]),
+                               jnp.minimum(r1s[2, ...], r2s[2, ...]))
     max_neg_branch = jnp.where(Skx2 > max_Skx2_pos_Skx_sgn_wpxp,
-                               jnp.minimum(r2_real[..., 0], r1s[..., 2]),
-                               jnp.minimum(r1s[..., 2], r2s[..., 2]))
+                               jnp.minimum(r2_real[0, ...], r1s[2, ...]),
+                               jnp.minimum(r1s[2, ...], r2s[2, ...]))
     max_sqrt = jnp.where(pos, max_pos_branch, max_neg_branch)
 
     # The minimum and maximum are also limited by 0 and 1, respectively.

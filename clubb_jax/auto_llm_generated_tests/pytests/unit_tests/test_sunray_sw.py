@@ -18,10 +18,10 @@ def test_jit_multicol():
     nzt = gr.nzt
     result = sunray_sw(
         _NG, nzt,
-        jnp.full((_NG, nzt), 1.0e-4), jnp.full((_NG, nzt), 1.0),
+        jnp.full((nzt, _NG), 1.0e-4), jnp.full((nzt, _NG), 1.0),
         0.5, gr.dzt, gr.zm, gr.zt,
         _RADIUS, _ALVDR, _GC, 1000.0, _OMEGA, True,
     )
-    assert result.shape == (_NG, nzt + 1)
+    assert result.shape == (nzt + 1, _NG)
     assert np.isfinite(np.asarray(result)).all()
     print("  sunray_sw direct JIT: multicolumn flux is finite  PASS")

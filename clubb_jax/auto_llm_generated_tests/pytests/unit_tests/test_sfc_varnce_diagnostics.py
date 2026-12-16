@@ -32,9 +32,9 @@ def diagnostic_debug_level():
 
 def _inputs(sclr_dim=0, nlevels=5, coordinates=True):
     gr = setup_grid(2, 100.0, 0.0, (nlevels - 1) * 100.0)
-    zm = jnp.ones((2, gr.nzm))
-    zt = jnp.ones((2, gr.nzt))
-    scalars = jnp.ones((2, gr.nzm, sclr_dim))
+    zm = jnp.ones((gr.nzm, 2))
+    zt = jnp.ones((gr.nzt, 2))
+    scalars = jnp.ones((sclr_dim, gr.nzm, 2))
     err_info = ErrInfo.initialized(
         2, chunk_idx=3, mpi_rank=7,
         lat=jnp.array([10.0, 20.0]) if coordinates else None,
@@ -46,7 +46,7 @@ def _inputs(sclr_dim=0, nlevels=5, coordinates=True):
         sfc_elevation=jnp.zeros(2), upwp_sfc=jnp.full(2, 0.1),
         vpwp_sfc=jnp.full(2, 0.2), wpthlp=zm * 0.01,
         wprtp_sfc=jnp.full(2, 0.001), um=zt, vm=zt, Lscale_up=zt,
-        wpsclrp_sfc=jnp.full((2, sclr_dim), 0.001),
+        wpsclrp_sfc=jnp.full((sclr_dim, 2), 0.001),
         lhs_splat_wp2=zm * 0.0, tau_zm=zm,
         l_vary_convect_depth=False, T0=300.0,
         up2_sfc_coef=jnp.ones(2), a_const=jnp.full(2, 1.8),
@@ -118,7 +118,7 @@ def test_scalar_only_nan_and_existing_fatal_headers_use_column_order(capsys):
 def test_large_field_dump_does_not_abbreviate_arrays(capsys):
     inputs = _inputs(nlevels=601)
     inputs["err_info"] = inputs["err_info"].set_fatal(jnp.array([False, True]))
-    inputs["wp2"] = inputs["wp2"].at[0, 300].set(12345.0)
+    inputs["wp2"] = inputs["wp2"].at[300, 0].set(12345.0)
     result, text = _run(inputs, capsys)
     assert "..." not in text
     with np.printoptions(threshold=np.inf):

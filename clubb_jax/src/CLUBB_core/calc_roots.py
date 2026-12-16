@@ -2,8 +2,7 @@
 
 Porting deviations:
 - The Fortran routines take an explicit ``nz`` and loop over 1D arrays.  The
-  JAX routines broadcast over any leading array shape and stack roots on the
-  last axis.
+  JAX routines broadcast over the input arrays and stack roots on the first axis.
 - ``cubic_solve`` follows the Fortran Cardano formula, but `_cardano_cbrt`
   takes the real, sign-preserving cube root when the Cardano argument is real.
   This is required for mathematically correct roots when ``D > 0`` and
@@ -149,7 +148,7 @@ def cubic_solve(a_coef, b_coef, c_coef, d_coef):
     # It is the complex conjugate of roots(2).
     # x(3) = -(1/3)*(b/a) - (1/2) * ( S + T ) - (1/2)i * sqrt(3) * ( S - T ).
     root3 = base - _C(0.5) * SpT - _C(0.5) * i_c * sqrt_3 * SmT
-    return jnp.stack([root1, root2, root3], axis=-1)
+    return jnp.stack([root1, root2, root3], axis=0)
 
 
 def quadratic_solve(a_coef, b_coef, c_coef):
@@ -215,7 +214,7 @@ def quadratic_solve(a_coef, b_coef, c_coef):
     # the complex conjugate of roots(1).
     # x(2) = ( -b - sqrt( b^2 - 4*a*c ) ) / (2*a).
     root2 = (-b_c - sqrt_det) / two_a
-    return jnp.stack([root1, root2], axis=-1)
+    return jnp.stack([root1, root2], axis=0)
 
 
 def cube_root(x):

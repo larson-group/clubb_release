@@ -37,16 +37,16 @@ def test_sampling_toggle_reuses_jit_and_preserves_all_off_sample_state():
         return stats.finalize_budget('budget', value * 4.)
 
     stats = _stats()
-    value = jnp.arange(6., dtype=jnp.float64).reshape(2, 3)
+    value = jnp.arange(6., dtype=jnp.float64).reshape(3, 2, order='F')
     for l_sample in (False, True, False, True, False):
         previous = stats.begin_timestep(l_sample=l_sample, l_reset_accumulators=False)
         stats = step(previous, value)
         if not l_sample:
             _assert_equal(stats, previous)
     assert step._cache_size() == 1
-    np.testing.assert_array_equal(stats.buffers[0][0], 2. * value)
-    np.testing.assert_array_equal(stats.buffers[0][1], 10. * value)
-    np.testing.assert_array_equal(stats.nsamples[0], np.full((2, 2, 3), 2))
+    np.testing.assert_array_equal(stats.buffers[0][..., 0], 2. * value)
+    np.testing.assert_array_equal(stats.buffers[0][..., 1], 10. * value)
+    np.testing.assert_array_equal(stats.nsamples[0], np.full((3, 2, 2), 2))
     np.testing.assert_array_equal(stats.l_budget, [False, True])
     np.testing.assert_array_equal(stats.l_in_budget, [False, False])
     np.testing.assert_array_equal(stats.issues, [0, 0])
@@ -58,7 +58,7 @@ def test_sampling_toggle_reuses_jit_and_preserves_all_off_sample_state():
 @pytest.mark.parametrize('method', ['update', 'begin_budget', 'update_budget', 'finalize_budget'])
 def test_off_sample_budget_calls_do_not_record_errors_or_modify_banks(method):
     """Exercise both legal and illegal budget state while runtime sampling is off."""
-    value = jnp.ones((2, 3))
+    value = jnp.ones((3, 2))
     stats = _stats(True).begin_budget('budget', value)
     stats = stats._new(l_sample=False)
     # update and begin are illegal while a budget is open; the other calls
@@ -77,10 +77,10 @@ def test_runtime_diagnostic_branch_skips_invalid_values_and_their_derivatives():
 
         def collect(stats):
             """Evaluate the diagnostic inside the sampling branch."""
-            return stats.update('profile', jnp.full((2, 3), jnp.sqrt(x)))
+            return stats.update('profile', jnp.full((3, 2), jnp.sqrt(x)))
 
         stats = stats.sampled(collect)
-        return jnp.sum(stats.buffers[0][0])
+        return jnp.sum(stats.buffers[0][..., 0])
 
     reverse = jax.jit(jax.value_and_grad(score))
     for x, flag, expected, derivative in ((-1., False, 0., 0.), (4., True, 12., 1.5)):
@@ -126,8 +126,8 @@ def test_runtime_condition_estimate_preserves_solve_and_skips_off_sample_estimat
 
     monkeypatch.setattr(solver, '_tridiag_rcond_multiple_lhs', estimate)
     matrix = np.array([[4., -1., 0.], [-1., 4., -1.], [0., -1., 3.]])
-    bands = jnp.array([[-1., -1., 0.], [4., 4., 3.], [0., -1., -1.]])
-    rhs = jnp.array([[1., 2., 3.]])
+    bands = jnp.array([[-1., 4., 0.], [-1., 4., -1.], [0., 3., -1.]])
+    rhs = jnp.array([[1.], [2.], [3.]])
     error = ErrInfo.initialized(1)
 
     @jax.jit
@@ -138,8 +138,8 @@ def test_runtime_condition_estimate_preserves_solve_and_skips_off_sample_estimat
 
     for flag in (False, True, False):
         _, solution, rcond = solve(flag)
-        assert solution.shape == (1, 3)
-        np.testing.assert_allclose(solution[0], np.linalg.solve(matrix, np.asarray(rhs[0])))
+        assert solution.shape == (3, 1)
+        np.testing.assert_allclose(solution[:, 0], np.linalg.solve(matrix, np.asarray(rhs[:, 0])))
         np.testing.assert_allclose(rcond, [1. / np.linalg.cond(matrix, 1) if flag else 0.])
     assert solve._cache_size() == 1
     jax.effects_barrier()
@@ -157,15 +157,15 @@ def test_checkpoint_cache_reuses_sampling_toggle(monkeypatch):
         state['_jax_stats'] = state['_jax_stats'].update('profile', state['x'])
 
     monkeypatch.setattr(driver, '_advance_timestep', step)
-    state = dict(x=jnp.ones((2, 3)), _jax_stats=_stats(), l_sample=False)
+    state = dict(x=jnp.ones((3, 2)), _jax_stats=_stats(), l_sample=False)
     cache = {}
     for itime, flag in enumerate((False, True, False, True), 1):
         state['_jax_stats'] = state['_jax_stats'].begin_timestep(
             l_sample=flag, l_reset_accumulators=False)
         driver._checkpoint_timestep(state, itime, float(itime - 1), flag, False, cache)
     assert len(cache) == 1
-    np.testing.assert_array_equal(state['_jax_stats'].buffers[0][0], np.full((2, 3), 20.))
-    np.testing.assert_array_equal(state['_jax_stats'].nsamples[0][0], np.full((2, 3), 2))
+    np.testing.assert_array_equal(state['_jax_stats'].buffers[0][..., 0], np.full((3, 2), 20.))
+    np.testing.assert_array_equal(state['_jax_stats'].nsamples[0][..., 0], np.full((3, 2), 2))
 
 
 @pytest.mark.parametrize('pdf_type,l_upwind,l_godunov,l_explicit', [
@@ -192,15 +192,15 @@ def test_sampling_preserves_physical_advection_terms(monkeypatch, pdf_type, l_up
     args = dict(nzm=nm, nzt=nt, ngrdcol=nc, sclr_dim=1, gr=grid)
     for name in ('wprtp', 'wpthlp', 'rtp2', 'thlp2', 'rtpthlp', 'upwp', 'vpwp',
                  'up2', 'vp2', 'wp2', 'wp3_on_wp2'):
-        args[name] = jnp.full((nc, nm), .2)
+        args[name] = jnp.full((nm, nc), .2)
     for name in ('wprtp2', 'wpthlp2', 'wprtpthlp', 'wp2_zt', 'wp3_on_wp2_zt'):
-        args[name] = jnp.full((nc, nt), .2)
+        args[name] = jnp.full((nt, nc), .2)
     for name in ('wpsclrp', 'sclrp2', 'sclrprtp', 'sclrpthlp'):
-        args[name] = jnp.full((nc, nm, 1), .2)
+        args[name] = jnp.full((1, nm, nc), .2)
     for name in ('wpsclrp2', 'wpsclrprtp', 'wpsclrpthlp'):
-        args[name] = jnp.full((nc, nt, 1), .2)
-    args.update(rho_ds_zt=jnp.ones((nc, nt)), rho_ds_zm=jnp.ones((nc, nm)),
-                invrs_rho_ds_zm=jnp.ones((nc, nm)), sigma_sqd_w=jnp.full((nc, nm), .1),
+        args[name] = jnp.full((1, nt, nc), .2)
+    args.update(rho_ds_zt=jnp.ones((nt, nc)), rho_ds_zm=jnp.ones((nm, nc)),
+                invrs_rho_ds_zm=jnp.ones((nm, nc)), sigma_sqd_w=jnp.full((nm, nc), .1),
                 beta=jnp.full((nc,), .8), l_scalar_calc=True, iiPDF_type=pdf_type,
                 l_upwind_xpyp_ta=l_upwind, l_godunov_upwind_xpyp_ta=l_godunov,
                 pdf_implicit_coefs_terms=jax.tree.map(
@@ -218,4 +218,4 @@ def test_sampling_preserves_physical_advection_terms(monkeypatch, pdf_type, l_up
     _assert_equal(off[-1], stats)
     for field in on[:-1]:
         assert np.isfinite(field).all()
-    np.testing.assert_array_equal(on[-1].nsamples[0], np.ones((len(names), nc, nt)))
+    np.testing.assert_array_equal(on[-1].nsamples[0], np.ones((nt, nc, len(names))))

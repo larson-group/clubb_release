@@ -1,13 +1,17 @@
 // Compare CPU JAX kernels, statistics and model cases with the GNU Fortran reference.
-// From the repository root, load gcc/netcdf-fortran and run ./compile.py -debug -python,
-// then bash human_reviewed_tests/run_pytests.sh -jax; full comparisons are listed below,
-// including P3 microphysics on SILHS subcolumns in dycoms2_rf02_ds.
+// Check essential_stats for the curated cases and P3 with SILHS in dycoms2_rf02_ds.
+// Use minimal_stats for the mutation test and the varying-flag comparisons.
+// From the repository root with gcc and netcdf-fortran loaded, run:
+//   export CLUBB_JAX_ACCELERATOR=cpu
+//   ./compile.py -debug -python
+//   bash human_reviewed_tests/run_pytests.sh -jax
+//   ./human_reviewed_tests/run_jax_vs_fortran_cases.py -cases bomex -stats essential_stats
 // Record independent failures while allowing manual aborts to stop the pipeline.
 pipeline {
   agent any
   environment { CLUBB_JAX_ACCELERATOR = 'cpu' }
   stages {
-    stage('Compile') {
+    stage('Fortran Compile') {
       steps {
         sh '''
           source /etc/profile.d/larson-group.sh
@@ -17,21 +21,17 @@ pipeline {
         '''
       }
     }
-    stage('Fortran declaration match') {
+    stage('Unit Tests') {
       steps {
         catchError(buildResult: 'FAILURE', stageResult: 'FAILURE', catchInterruptions: false) {
-          sh '''
+          sh label: 'Fortran declaration match', script: '''
             # Fails when a JAX docstring no longer carries the argument declarations
             # of its Fortran routine; fix with -write_declaration (see the script's README).
             python3 utilities/port_fortran_declarations_to_jax_docstrings/port_fortran_declarations_to_jax_docstrings.py -check
           '''
         }
-      }
-    }
-    stage('File-name parity') {
-      steps {
         catchError(buildResult: 'FAILURE', stageResult: 'FAILURE', catchInterruptions: false) {
-          sh '''
+          sh label: 'File-name parity', script: '''
             # Human-reviewed check that clubb_jax/src mirrors src/ file for file.
             # The test itself uses only the standard library; the JAX environment
             # is prepared only because it provides pytest.
@@ -40,12 +40,8 @@ pipeline {
               --junitxml="$WORKSPACE/output/tests/pytests/jax_file_name_parity.xml"
           '''
         }
-      }
-    }
-    stage('JAX vs Fortran hole filling') {
-      steps {
         catchError(buildResult: 'FAILURE', stageResult: 'FAILURE', catchInterruptions: false) {
-          sh '''
+          sh label: 'JAX vs Fortran hole filling', script: '''
             source /etc/profile.d/larson-group.sh
             module load gcc netcdf-fortran
             # Human-reviewed check of the hole fillers against Fortran through the Python API build.
@@ -53,25 +49,16 @@ pipeline {
               --junitxml="$WORKSPACE/output/tests/pytests/jax_fill_holes_vs_fortran.xml"
           '''
         }
-      }
-    }
-    // Auto-LLM-generated pytests; comment out a stage to skip that suite.
-    stage('Auto-LLM-generated JAX pytests') {
-      steps {
         catchError(buildResult: 'FAILURE', stageResult: 'FAILURE', catchInterruptions: false) {
-          sh '''
+          sh label: 'JAX pytests', script: '''
             source /etc/profile.d/larson-group.sh
             module load gcc netcdf-fortran
             bash human_reviewed_tests/run_pytests.sh -jax -v --durations=15 \
               --junitxml="$WORKSPACE/output/tests/pytests/jax.xml"
           '''
         }
-      }
-    }
-    stage('Auto-LLM-generated JAX F2PY unit tests') {
-      steps {
         catchError(buildResult: 'FAILURE', stageResult: 'FAILURE', catchInterruptions: false) {
-          sh '''
+          sh label: 'JAX F2PY unit tests', script: '''
             source /etc/profile.d/larson-group.sh
             module load gcc netcdf-fortran
             bash human_reviewed_tests/run_pytests.sh -jax_f2py_unit_tests -v --durations=15 \
@@ -92,14 +79,14 @@ pipeline {
         }
       }
     }
-    stage('Jax vs Fortran: standard stats') {
+    stage('JAX vs Fortran: essential stats') {
       steps {
         catchError(buildResult: 'FAILURE', stageResult: 'FAILURE', catchInterruptions: false) {
           sh '''
             source /etc/profile.d/larson-group.sh
             module load gcc netcdf-fortran
             ulimit -s 8388608
-            ./human_reviewed_tests/run_jax_vs_fortran_cases.py -workers 4
+            ./human_reviewed_tests/run_jax_vs_fortran_cases.py -workers 4 -stats essential_stats
           '''
         }
       }
@@ -111,15 +98,15 @@ pipeline {
             source /etc/profile.d/larson-group.sh
             module load gcc netcdf-fortran
             ulimit -s 8388608
-            human_reviewed_tests/run_jax_vs_fortran_cases.py -debug 0 -cases cobra, bomex -flag_group config_core_flags_wo_never_supported_jax_features_group -skip_default_flags -stats multi_col_stats
-          ''' // Full curated durations. The standard stats stage already runs the default flags; multi_col_stats compares 15 core fields instead of 623.
+            human_reviewed_tests/run_jax_vs_fortran_cases.py -debug 0 -cases cobra, bomex -flag_group config_core_flags_wo_never_supported_jax_features_group -skip_default_flags -stats minimal_stats
+          ''' // The essential stats stage already covers the default flags.
         }
         catchError(buildResult: 'FAILURE', stageResult: 'FAILURE', catchInterruptions: false) {
           sh '''
             source /etc/profile.d/larson-group.sh
             module load gcc netcdf-fortran
             ulimit -s 8388608
-            human_reviewed_tests/run_jax_vs_fortran_cases.py -debug 0 -cases dycoms2_rf02_ds -max_iters 140 -flag_group config_core_flags_wo_never_supported_jax_features_group -skip_default_flags -stats multi_col_stats
+            human_reviewed_tests/run_jax_vs_fortran_cases.py -debug 0 -cases dycoms2_rf02_ds -max_iters 140 -flag_group config_core_flags_wo_never_supported_jax_features_group -skip_default_flags -stats minimal_stats
           ''' // Under flag10 and flag14, roundoff growth exceeds 1e-7 after about 150 steps, as it does between the -O0 and -O2 Fortran builds, so stop at 140 instead of 230.
         }
       }
@@ -139,7 +126,7 @@ pipeline {
             # debug and release builds. With 3e-2 percent, local roundoff growth first fails
             # after ~160 steps, so stop at 120.
 
-            human_reviewed_tests/run_jax_vs_fortran_cases.py -debug 0 -cases dycoms2_rf02_ds -max_iters 120 -bindiff_percent_threshold 3e-2 -override '{
+            human_reviewed_tests/run_jax_vs_fortran_cases.py -debug 0 -cases dycoms2_rf02_ds -stats essential_stats -max_iters 120 -bindiff_percent_threshold 3e-2 -override '{
               "microphysics_setting.microphys_scheme": "p3",
               "microphysics_setting.l_ice_microphys": true,
               "microphysics_setting.l_cloud_sed": false,

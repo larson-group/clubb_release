@@ -1,5 +1,6 @@
 """Check the JAX calc_coefs_wp2xp_semiimpl port (new_pdf.F90) against Fortran."""
 
+from clubb_jax.auto_llm_generated_tests.pytests.f2py_unit_test_helpers import call_jax_from_fortran_arrays
 import numpy as np
 
 import clubb_python.CLUBB_core.new_hybrid_pdf as fortran_hybrid
@@ -25,7 +26,7 @@ def test_f2py_oracle():
         if trial % 4 == 0:   # reduced branch (zero sigma products)
             cw1 = np.zeros((NG, NZ)); cw2 = np.zeros((NG, NZ)); n_red += 1
         fc, ft = fortran.calc_coefs_wp2xp_semiimpl(NZ, NG, wp2, xp2, sgn, mf, F_w, F_x, cw1, cw2, cx1, cx2)
-        gc, gt = calc_coefs_wp2xp_semiimpl(wp2, xp2, sgn, mf, F_w, F_x, cw1, cw2, cx1, cx2)
+        gc, gt = call_jax_from_fortran_arrays(calc_coefs_wp2xp_semiimpl, wp2, xp2, sgn, mf, F_w, F_x, cw1, cw2, cx1, cx2)
         worst = max(worst, max_abs_diff("coefs_semiimpl", (gc, gt), (fc, ft)))
     assert worst < 1e-11, f"calc_coefs_wp2xp_semiimpl Fortran mismatch {worst:.2e}"
     assert n_red > 0
@@ -41,7 +42,7 @@ def test_wpxp2_f2py():
         if trial % 4 == 0:
             F_w = np.zeros((NG, NZ)); n_zero += 1   # F_w=0 -> 0,0 branch
         fc, ft = fortran_hybrid.calc_coefs_wpxp2_semiimpl(NZ, NG, wp2, wpxp, mf, F_w, cx1, cx2)
-        gc, gt = calc_coefs_wpxp2_semiimpl(wp2, wpxp, mf, F_w, cx1, cx2)
+        gc, gt = call_jax_from_fortran_arrays(calc_coefs_wpxp2_semiimpl, wp2, wpxp, mf, F_w, cx1, cx2)
         worst = max(worst, max_abs_diff("coefs_semiimpl", (gc, gt), (fc, ft)))
     assert worst < 1e-11, f"calc_coefs_wpxp2_semiimpl Fortran mismatch {worst:.2e}"
     assert n_zero > 0
@@ -63,7 +64,7 @@ def test_wpxpyp_f2py():
             cx1 = np.zeros(sh); cx2 = np.zeros(sh); n_red += 1   # reduced branch
         args = (wp2, xp2, yp2, wpxp, wpyp, sx, sy, mf, F_w, F_x, F_y, cw1, cw2, cx1, cx2, cy1, cy2)
         fc, ft = fortran.calc_coefs_wpxpyp_semiimpl(NZ, NG, *args)
-        gc, gt = calc_coefs_wpxpyp_semiimpl(*args)
+        gc, gt = call_jax_from_fortran_arrays(calc_coefs_wpxpyp_semiimpl, *args)
         worst = max(worst, max_abs_diff("coefs_semiimpl", (gc, gt), (fc, ft)))
     assert worst < 1e-11, f"calc_coefs_wpxpyp_semiimpl Fortran mismatch {worst:.2e}"
     assert n_red > 0

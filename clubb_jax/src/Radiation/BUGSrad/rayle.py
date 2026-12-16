@@ -10,15 +10,15 @@ import jax.numpy as jnp
 def rayle(ib, amu0, ri, pp, ppl):
     """Rayleigh optical depth `tray` and SSA `wray` for shortwave band `ib` (0-based; Fortran ib is
     1-based, so band 1 ⇔ ib=0). `amu0` = (ncol,) cos(zenith); `ri` = (mbs,) band coefficients;
-    `pp` = (ncol, nlm+1) level pressure [hPa]; `ppl` = (ncol, nlm) layer pressure [hPa].
-    Returns (tray, wray), each (ncol, nlm)."""
+    `pp` = (nlm+1, ncol) level pressure [hPa]; `ppl` = (nlm, ncol) layer pressure [hPa].
+    Returns (tray, wray), each (nlm, ncol)."""
     u0 = amu0
     if ib == 0:   # Fortran band 1
         x = -3.902860e-6 * u0 * u0 + 6.120070e-6 * u0 + 4.177440e-6
     else:
         x = jnp.full_like(u0, float(ri[ib]))
-    x = x[:, None]                                       # (ncol, 1) broadcast over layers
-    trp = 29.267 * ppl * jnp.log(pp[:, 1:] / pp[:, :-1])
+    x = x[None, :]                                       # (1, ncol) broadcast over layers
+    trp = 29.267 * ppl * jnp.log(pp[1:] / pp[:-1])
     tray = x * trp
     wray = jnp.ones_like(tray)
     return tray, wray

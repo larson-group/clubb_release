@@ -70,13 +70,17 @@ from __future__ import annotations
 from functools import partial
 
 import jax
-
 import jax.numpy as jnp
+
+from clubb_jax.src import VERTICAL_UNROLL
 
 
 @partial(jax.jit, static_argnames=("ndim", "ngrdcol"))
 def tridiag_lu_solve_single_rhs_multiple_lhs(ndim: int, ngrdcol: int, lhs, rhs):
-    """Written for single RHS and multiple LHS.
+    """Solve one right-hand side per column.
+
+    JAX stores the matrix as (level, column, band) and the right-hand side and
+    solution as (level, column).
 
     Fortran declarations (tridiag_lu_solve_single_rhs_multiple_lhs in src/CLUBB_core/tridiag_lu_solver.F90):
 
@@ -101,10 +105,9 @@ def tridiag_lu_solve_single_rhs_multiple_lhs(ndim: int, ngrdcol: int, lhs, rhs):
 
     # Matrices to solve, stored using band diagonal vectors
     # -2 is the uppermost band, 2 is the lower most band, 0 is diagonal
-    upper_band = lhs[0].T
-    diag_band = lhs[1].T
-    lower_band = lhs[2].T
-    rhs_t = rhs.T
+    upper_band = lhs[:, :, 0]
+    diag_band = lhs[:, :, 1]
+    lower_band = lhs[:, :, 2]
 
     # ----------------------- Begin Code -----------------------
 
@@ -114,63 +117,55 @@ def tridiag_lu_solve_single_rhs_multiple_lhs(ndim: int, ngrdcol: int, lhs, rhs):
     # First U band
     upper_0 = lower_diag_invrs_0 * upper_band[0]
 
-    def lu_step(upper_prev, x):
-        diag_k, lower_k, upper_k_lhs = x
+    soln_0 = lower_diag_invrs_0 * rhs[0]
+
+    # Forward substitution can use each L diagonal as soon as it is factored.
+    # Save the U band and the partial solution for the backward sweep.
+    def lu_and_forward(carry, x):
+        """Factor row k and substitute its right-hand side using row k-1."""
+        upper_prev, soln_prev = carry
+        diag_k, lower_k, upper_k_lhs, rhs_k = x
         lower_diag_invrs_k = 1.0 / (diag_k - lower_k * upper_prev)
         upper_k = lower_diag_invrs_k * upper_k_lhs
-        return upper_k, (lower_diag_invrs_k, upper_k)
-
-    upper_last, (lower_diag_invrs_mid, upper_mid) = jax.lax.scan(
-        lu_step,
-        upper_0,
-        (diag_band[1:-1], lower_band[1:-1], upper_band[1:-1]),
-    )
-
-    lower_diag_invrs_last = 1.0 / (
-        diag_band[-1] - lower_band[-1] * upper_last
-    )
-    lower_diag_invrs = jnp.concatenate(
-        [
-            lower_diag_invrs_0[None],
-            lower_diag_invrs_mid,
-            lower_diag_invrs_last[None],
-        ],
-        axis=0,
-    )
-    upper = jnp.concatenate([upper_0[None], upper_mid], axis=0)
-
-    soln_0 = lower_diag_invrs[0] * rhs_t[0]
-
-    def forward_substitution(soln_prev, x):
-        lower_diag_invrs_k, lower_k, rhs_k = x
         soln_k = lower_diag_invrs_k * (rhs_k - lower_k * soln_prev)
-        return soln_k, soln_k
+        return (upper_k, soln_k), (upper_k, soln_k)
 
-    _, soln_rest = jax.lax.scan(
-        forward_substitution,
-        soln_0,
-        (lower_diag_invrs[1:], lower_band[1:], rhs_t[1:]),
+    (upper_prev, soln_prev), (upper_mid, soln_mid) = jax.lax.scan(
+        lu_and_forward,
+        (upper_0, soln_0),
+        (diag_band[1:-1], lower_band[1:-1], upper_band[1:-1], rhs[1:-1]),
+        unroll=VERTICAL_UNROLL,
     )
-    soln = jnp.concatenate([soln_0[None], soln_rest], axis=0)
+
+    # The last row has no upper band.
+    lower_diag_invrs_last = 1.0 / (diag_band[-1] - lower_band[-1] * upper_prev)
+    soln_last = lower_diag_invrs_last * (rhs[-1] - lower_band[-1] * soln_prev)
+    upper = jnp.concatenate([upper_0[None], upper_mid], axis=0)
+    soln = jnp.concatenate([soln_0[None], soln_mid], axis=0)
 
     def backward_substitution(soln_next, x):
         soln_k_old, upper_k = x
         soln_k = soln_k_old - upper_k * soln_next
         return soln_k, soln_k
 
-    _, soln_reversed = jax.lax.scan(
+    _, soln = jax.lax.scan(
         backward_substitution,
-        soln[-1],
-        (soln[:-1][::-1], upper[::-1]),
+        soln_last,
+        (soln, upper),
+        reverse=True,
+        unroll=VERTICAL_UNROLL,
     )
-    return jnp.concatenate([soln_reversed[::-1], soln[-1:]], axis=0).T
+    return jnp.concatenate([soln, soln_last[None]], axis=0)
 
 
 @partial(jax.jit, static_argnames=("ndim", "nrhs", "ngrdcol"))
 def tridiag_lu_solve_multiple_rhs_lhs(
     ndim: int, nrhs: int, ngrdcol: int, lhs, rhs
 ):
-    """Written for multiple RHS and multiple LHS.
+    """Solve multiple right-hand sides per column.
+
+    JAX stores the matrix as (level, column, band) and the right-hand sides and
+    solutions as (right-hand side, level, column).
 
     Returns:
         soln
@@ -199,10 +194,10 @@ def tridiag_lu_solve_multiple_rhs_lhs(
 
     # Matrices to solve, stored using band diagonal vectors
     # -2 is the uppermost band, 2 is the lower most band, 0 is diagonal
-    upper_band = lhs[0].T
-    diag_band = lhs[1].T
-    lower_band = lhs[2].T
-    rhs_t = jnp.transpose(rhs, (1, 0, 2))
+    upper_band = lhs[:, :, 0]
+    diag_band = lhs[:, :, 1]
+    lower_band = lhs[:, :, 2]
+    rhs_by_level = jnp.swapaxes(rhs, 0, 1)
 
     # ----------------------- Begin Code -----------------------
 
@@ -212,66 +207,56 @@ def tridiag_lu_solve_multiple_rhs_lhs(
     # First U band
     upper_0 = lower_diag_invrs_0 * upper_band[0]
 
-    def lu_step(upper_prev, x):
-        diag_k, lower_k, upper_k_lhs = x
+    soln_0 = lower_diag_invrs_0 * rhs_by_level[0]
+
+    # Forward substitution can use each L diagonal as soon as it is factored.
+    # Save the U band and the partial solution for the backward sweep.
+    def lu_and_forward(carry, x):
+        """Factor row k and substitute its right-hand side using row k-1."""
+        upper_prev, soln_prev = carry
+        diag_k, lower_k, upper_k_lhs, rhs_k = x
         lower_diag_invrs_k = 1.0 / (diag_k - lower_k * upper_prev)
         upper_k = lower_diag_invrs_k * upper_k_lhs
-        return upper_k, (lower_diag_invrs_k, upper_k)
+        soln_k = lower_diag_invrs_k * (rhs_k - lower_k * soln_prev)
+        return (upper_k, soln_k), (upper_k, soln_k)
 
-    upper_last, (lower_diag_invrs_mid, upper_mid) = jax.lax.scan(
-        lu_step,
-        upper_0,
-        (diag_band[1:-1], lower_band[1:-1], upper_band[1:-1]),
+    (upper_prev, soln_prev), (upper_mid, soln_mid) = jax.lax.scan(
+        lu_and_forward,
+        (upper_0, soln_0),
+        (diag_band[1:-1], lower_band[1:-1], upper_band[1:-1], rhs_by_level[1:-1]),
+        unroll=VERTICAL_UNROLL,
     )
 
-    lower_diag_invrs_last = 1.0 / (
-        diag_band[-1] - lower_band[-1] * upper_last
-    )
-    lower_diag_invrs = jnp.concatenate(
-        [
-            lower_diag_invrs_0[None],
-            lower_diag_invrs_mid,
-            lower_diag_invrs_last[None],
-        ],
-        axis=0,
-    )
+    # The last row has no upper band.
+    lower_diag_invrs_last = 1.0 / (diag_band[-1] - lower_band[-1] * upper_prev)
+    soln_last = lower_diag_invrs_last * (rhs_by_level[-1] - lower_band[-1] * soln_prev)
     upper = jnp.concatenate([upper_0[None], upper_mid], axis=0)
-
-    soln_0 = lower_diag_invrs[0, :, None] * rhs_t[0]
-
-    def forward_substitution(soln_prev, x):
-        lower_diag_invrs_k, lower_k, rhs_k = x
-        soln_k = lower_diag_invrs_k[:, None] * (
-            rhs_k - lower_k[:, None] * soln_prev
-        )
-        return soln_k, soln_k
-
-    _, soln_rest = jax.lax.scan(
-        forward_substitution,
-        soln_0,
-        (lower_diag_invrs[1:], lower_band[1:], rhs_t[1:]),
-    )
-    soln = jnp.concatenate([soln_0[None], soln_rest], axis=0)
+    soln = jnp.concatenate([soln_0[None], soln_mid], axis=0)
 
     def backward_substitution(soln_next, x):
         soln_k_old, upper_k = x
-        soln_k = soln_k_old - upper_k[:, None] * soln_next
+        soln_k = soln_k_old - upper_k * soln_next
         return soln_k, soln_k
 
-    _, soln_reversed = jax.lax.scan(
+    _, soln = jax.lax.scan(
         backward_substitution,
-        soln[-1],
-        (soln[:-1][::-1], upper[::-1]),
+        soln_last,
+        (soln, upper),
+        reverse=True,
+        unroll=VERTICAL_UNROLL,
     )
-    soln = jnp.transpose(
-        jnp.concatenate([soln_reversed[::-1], soln[-1:]], axis=0),
-        (1, 0, 2),
+    soln = jnp.swapaxes(
+        jnp.concatenate([soln, soln_last[None]], axis=0),
+        0, 1,
     )
     return soln
 
 
 def tridiag_lu_solve(ndim: int, ngrdcol: int, lhs, rhs):
-    """Written for single RHS and multiple LHS.
+    """Solve a banded system per column for a rank-two or rank-three RHS.
+
+    The matrix has axes (level, column, band). The solution uses the same
+    axes as the RHS, with an optional leading right-hand-side dimension.
 
     Fortran declarations (tridiag_lu_solve_single_rhs_multiple_lhs in src/CLUBB_core/tridiag_lu_solver.F90):
 
@@ -298,6 +283,6 @@ def tridiag_lu_solve(ndim: int, ngrdcol: int, lhs, rhs):
         )
     if lhs.ndim == 3 and rhs.ndim == 3:
         return tridiag_lu_solve_multiple_rhs_lhs(
-            ndim, rhs.shape[2], ngrdcol, lhs, rhs
+            ndim, rhs.shape[0], ngrdcol, lhs, rhs
         )
     raise ValueError("Unsupported lhs/rhs ranks for tridiag_lu_solve")

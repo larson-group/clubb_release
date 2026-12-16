@@ -1,6 +1,7 @@
 """Check the JAX Skx_func port (Skx_module.F90:Skx_func) against Fortran."""
 
-from clubb_jax.auto_llm_generated_tests.pytests.array_inputs import call_jax
+from clubb_jax.auto_llm_generated_tests.pytests.f2py_unit_test_helpers import call_jax_from_fortran_arrays
+from clubb_jax.auto_llm_generated_tests.pytests.f2py_unit_test_helpers import call_jax_from_fortran_arrays as call_jax
 
 import numpy as np
 
@@ -49,7 +50,7 @@ def test_LG_2005_ansatz_f2py():
         Skw = rng.uniform(-3, 3, (NG, NZ)); wpxp = rng.uniform(-1, 1, (NG, NZ))
         wp2 = rng.uniform(1e-2, 2, (NG, NZ)); xp2 = rng.uniform(1e-4, 1, (NG, NZ)); ssw = rng.uniform(0, 0.6, (NG, NZ))
         args = (NZ, NG, Skw, wpxp, wp2, xp2, beta, ssw, _X_TOL)
-        w_lg = max(w_lg, max_rel_diff("LG_2005_ansatz", LG_2005_ansatz(*args), fortran.lg_2005_ansatz(*args), 1.0))
+        w_lg = max(w_lg, max_rel_diff("LG_2005_ansatz", call_jax_from_fortran_arrays(LG_2005_ansatz, *args), fortran.lg_2005_ansatz(*args), 1.0))
         args = (NZ, NG, Skw, wpxp, wp2, xp2, ssw, params, _X_TOL)
         w_xp3 = max(w_xp3, max_rel_diff("xp3_LG_2005_ansatz", call_jax(xp3_LG_2005_ansatz, *args),
                                         fortran.xp3_lg_2005_ansatz(*args), 1.0))

@@ -21,7 +21,7 @@ def test_interpolated_surface_values_match_column_reference():
         zm_init=0.0,
         zm_top=np.array([100.0, 120.0, 150.0]),
     )
-    offsets = jnp.arange(ngrdcol, dtype=jnp.float64)[:, None]
+    offsets = jnp.arange(ngrdcol, dtype=jnp.float64)[None, :]
     um = 2.0 + 0.03 * gr.zt + offsets
     vm = -1.0 + 0.02 * gr.zt - offsets
     rtm = 0.01 - 1.0e-5 * gr.zt + offsets * 1.0e-4
@@ -41,8 +41,8 @@ def test_interpolated_surface_values_match_column_reference():
         zt2zm(gr.nzm, gr.nzt, ngrdcol, gr, field)
         for field in (um, vm, rtm, thlm, exner)
     ]
-    fields_zm[-1] = fields_zm[-1].at[:, 0].set((p_sfc / p0) ** kappa)
-    k_min = jnp.argmin(jnp.abs(gr.zt - 25.0), axis=1)
+    fields_zm[-1] = fields_zm[-1].at[..., 0, :].set((p_sfc / p0) ** kappa)
+    k_min = jnp.argmin(jnp.abs(gr.zt - 25.0), axis=-2)
     expected_fields = [[] for _ in fields_zm]
     expected_rho = []
     for column in range(ngrdcol):
@@ -50,7 +50,7 @@ def test_interpolated_surface_values_match_column_reference():
         km1 = max(k00 - 1, 0)
         kp1 = k00 + 1
         kp2 = k00 + 2
-        expected_rho.append(rho_zm[column, k00])
+        expected_rho.append(rho_zm[k00, column])
         for expected, values in zip(expected_fields, fields_zm):
             expected.append(
                 mono_cubic_interp(
@@ -59,14 +59,14 @@ def test_interpolated_surface_values_match_column_reference():
                     k00,
                     kp1,
                     kp2,
-                    gr.zm[column, km1],
-                    gr.zm[column, k00],
-                    gr.zm[column, kp1],
-                    gr.zm[column, kp2],
-                    values[column, km1],
-                    values[column, k00],
-                    values[column, kp1],
-                    values[column, kp2],
+                    gr.zm[km1, column],
+                    gr.zm[k00, column],
+                    gr.zm[kp1, column],
+                    gr.zm[kp2, column],
+                    values[..., km1, column],
+                    values[..., k00, column],
+                    values[..., kp1, column],
+                    values[..., kp2, column],
                 )
             )
 

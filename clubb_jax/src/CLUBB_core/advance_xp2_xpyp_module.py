@@ -34,6 +34,7 @@ import sys
 
 import jax.numpy as jnp
 
+from clubb_jax.src import VERTICAL_UNROLL
 from clubb_jax.src.CLUBB_core.advance_helper_module import calc_wp3_on_wp2
 from clubb_jax.src.CLUBB_core.clip_explicit import clip_covar, clip_variance
 from clubb_jax.src.CLUBB_core.diffusion import diffusion_zm_lhs
@@ -133,9 +134,9 @@ def xp2_xpyp_single_lhs_valid(clubb_params, iiPDF_type, l_explicit_turbulent_adv
         bool(l_explicit_turbulent_adv_xpyp)
         or (not bool(l_explicit_turbulent_adv_xpyp) and int(iiPDF_type) == iiPDF_ADG1)
     )
-    c2rt = clubb_params[:, iC2rt]
-    c2thl = clubb_params[:, iC2thl]
-    c2rtthl = clubb_params[:, iC2rtthl]
+    c2rt = clubb_params[iC2rt, :]
+    c2thl = clubb_params[iC2thl, :]
+    c2rtthl = clubb_params[iC2rtthl, :]
     c2_equivalent = jnp.all(
         (
             jnp.abs(c2rt - c2thl)
@@ -360,30 +361,30 @@ def advance_xp2_xpyp(
         cloud_frac_mult = jnp.maximum(min_cloud_frac_mult, cloud_frac_zm)
         C2rt_zm = jnp.where(
             cloud_frac_zm >= cloud_frac_min,
-            clubb_params[:, iC2rt][:, None] * cloud_frac_mult,
-            clubb_params[:, iC2rt][:, None],
+            clubb_params[iC2rt, :][None, :] * cloud_frac_mult,
+            clubb_params[iC2rt, :][None, :],
         )
         C2thl_zm = jnp.where(
             cloud_frac_zm >= cloud_frac_min,
-            clubb_params[:, iC2thl][:, None] * cloud_frac_mult,
-            clubb_params[:, iC2thl][:, None],
+            clubb_params[iC2thl, :][None, :] * cloud_frac_mult,
+            clubb_params[iC2thl, :][None, :],
         )
         C2rtthl_zm = jnp.where(
             cloud_frac_zm >= cloud_frac_min,
-            clubb_params[:, iC2rtthl][:, None] * cloud_frac_mult,
-            clubb_params[:, iC2rtthl][:, None],
+            clubb_params[iC2rtthl, :][None, :] * cloud_frac_mult,
+            clubb_params[iC2rtthl, :][None, :],
         )
     else:
-        C2rt_zm = jnp.broadcast_to(clubb_params[:, iC2rt][:, None], (ngrdcol, nzm))
-        C2thl_zm = jnp.broadcast_to(clubb_params[:, iC2thl][:, None], (ngrdcol, nzm))
-        C2rtthl_zm = jnp.broadcast_to(clubb_params[:, iC2rtthl][:, None], (ngrdcol, nzm))
+        C2rt_zm = jnp.broadcast_to(clubb_params[iC2rt, :][..., None, :], (nzm, ngrdcol))
+        C2thl_zm = jnp.broadcast_to(clubb_params[iC2thl, :][..., None, :], (nzm, ngrdcol))
+        C2rtthl_zm = jnp.broadcast_to(clubb_params[iC2rtthl, :][..., None, :], (nzm, ngrdcol))
 
-    C2sclr_zm = jnp.broadcast_to(clubb_params[:, iC2rt][:, None], (ngrdcol, nzm))
-    C4_zm = two_thirds * jnp.broadcast_to(clubb_params[:, iC4][:, None], (ngrdcol, nzm))
-    C14_zm = one_third * jnp.broadcast_to(clubb_params[:, iC14][:, None], (ngrdcol, nzm))
+    C2sclr_zm = jnp.broadcast_to(clubb_params[iC2rt, :][..., None, :], (nzm, ngrdcol))
+    C4_zm = two_thirds * jnp.broadcast_to(clubb_params[iC4, :][..., None, :], (nzm, ngrdcol))
+    C14_zm = one_third * jnp.broadcast_to(clubb_params[iC14, :][..., None, :], (nzm, ngrdcol))
 
-    Kw2 = clubb_params[:, ic_K2][:, None] * Kh_zt
-    Kw9 = clubb_params[:, ic_K9][:, None] * Kh_zt
+    Kw2 = clubb_params[ic_K2, :][..., None, :] * Kh_zt
+    Kw9 = clubb_params[ic_K9, :][..., None, :] * Kh_zt
     Kw2_zm = jnp.maximum(zt2zm(nzm, nzt, ngrdcol, gr, Kw2), zero)
     Kw9_zm = jnp.maximum(zt2zm(nzm, nzt, ngrdcol, gr, Kw9), zero)
 
@@ -404,7 +405,7 @@ def advance_xp2_xpyp(
         rho_ds_zt, invrs_rho_ds_zm, rho_ds_zm,
         wp3_on_wp2, wp3_on_wp2_zt, sigma_sqd_w,
         pdf_implicit_coefs_terms, l_scalar_calc,
-        clubb_params[:, ibeta], iiPDF_type, l_upwind_xpyp_ta,
+        clubb_params[ibeta, :], iiPDF_type, l_upwind_xpyp_ta,
         l_godunov_upwind_xpyp_ta, stats,
     )
 
@@ -480,15 +481,15 @@ def advance_xp2_xpyp(
             nzm, nzt, ngrdcol, gr, xp2_xpyp_up2, dt,
             wp2, wpthvp, invrs_tau_C4_zm, invrs_tau_C14_zm,
             um, vm, upwp, vpwp, up2, vp2,
-            thv_ds_zm, clubb_params[:, iC4], clubb_params[:, iC_uu_shr],
-            clubb_params[:, iC_uu_buoy], clubb_params[:, iC14], lhs_splat_wp2,
+            thv_ds_zm, clubb_params[iC4, :], clubb_params[iC_uu_shr, :],
+            clubb_params[iC_uu_buoy, :], clubb_params[iC14, :], lhs_splat_wp2,
             lhs_ta_wpup2, rhs_ta_wpup2, lhs_dp1_C4, lhs_dp1_C14, stats,
         )
         if l_ho_nontrad_coriolis:
-            rhs = rhs - two * fcor_y[:, None] * upwp
+            rhs = rhs - two * fcor_y[None, :] * upwp
             def accumulate_stats(stats):
                 """Collect this diagnostic block only on sampled timesteps."""
-                stats = stats.update("up2_nct", -two * fcor_y[:, None] * upwp)
+                stats = stats.update("up2_nct", -two * fcor_y[None, :] * upwp)
 
                 return stats
 
@@ -518,8 +519,8 @@ def advance_xp2_xpyp(
             nzm, nzt, ngrdcol, gr, xp2_xpyp_vp2, dt,
             wp2, wpthvp, invrs_tau_C4_zm, invrs_tau_C14_zm,
             vm, um, vpwp, upwp, vp2, up2,
-            thv_ds_zm, clubb_params[:, iC4], clubb_params[:, iC_uu_shr],
-            clubb_params[:, iC_uu_buoy], clubb_params[:, iC14], lhs_splat_wp2,
+            thv_ds_zm, clubb_params[iC4, :], clubb_params[iC_uu_shr, :],
+            clubb_params[iC_uu_buoy, :], clubb_params[iC14, :], lhs_splat_wp2,
             lhs_ta_wpvp2, rhs_ta_wpvp2, lhs_dp1_C4, lhs_dp1_C14, stats,
         )
         vp2_solution, err_info, stats = xp2_xpyp_solve(
@@ -547,15 +548,15 @@ def advance_xp2_xpyp(
             nzm, nzt, ngrdcol, gr, xp2_xpyp_up2, dt,
             wp2, wpthvp, invrs_tau_C4_zm, invrs_tau_C14_zm,
             um, vm, upwp, vpwp, up2, vp2,
-            thv_ds_zm, clubb_params[:, iC4], clubb_params[:, iC_uu_shr],
-            clubb_params[:, iC_uu_buoy], clubb_params[:, iC14], lhs_splat_wp2,
+            thv_ds_zm, clubb_params[iC4, :], clubb_params[iC_uu_shr, :],
+            clubb_params[iC_uu_buoy, :], clubb_params[iC14, :], lhs_splat_wp2,
             lhs_ta_wpup2, rhs_ta_wpup2, lhs_dp1_C4, lhs_dp1_C14, stats,
         )
         if l_ho_nontrad_coriolis:
-            rhs_up2 = rhs_up2 - two * fcor_y[:, None] * upwp
+            rhs_up2 = rhs_up2 - two * fcor_y[None, :] * upwp
             def accumulate_stats(stats):
                 """Collect this diagnostic block only on sampled timesteps."""
-                stats = stats.update("up2_nct", -two * fcor_y[:, None] * upwp)
+                stats = stats.update("up2_nct", -two * fcor_y[None, :] * upwp)
 
                 return stats
 
@@ -564,17 +565,17 @@ def advance_xp2_xpyp(
             nzm, nzt, ngrdcol, gr, xp2_xpyp_vp2, dt,
             wp2, wpthvp, invrs_tau_C4_zm, invrs_tau_C14_zm,
             vm, um, vpwp, upwp, vp2, up2,
-            thv_ds_zm, clubb_params[:, iC4], clubb_params[:, iC_uu_shr],
-            clubb_params[:, iC_uu_buoy], clubb_params[:, iC14], lhs_splat_wp2,
+            thv_ds_zm, clubb_params[iC4, :], clubb_params[iC_uu_shr, :],
+            clubb_params[iC_uu_buoy, :], clubb_params[iC14, :], lhs_splat_wp2,
             lhs_ta_wpup2, rhs_ta_wpvp2, lhs_dp1_C4, lhs_dp1_C14, stats,
         )
-        uv_rhs = jnp.stack((rhs_up2, rhs_vp2), axis=2)
+        uv_rhs = jnp.stack((rhs_up2, rhs_vp2), axis=-3)
         uv_solution, err_info, stats = xp2_xpyp_solve(
             nzm, ngrdcol, xp2_xpyp_up2_vp2, l_implemented, gr,
             tridiag_solve_method, stats, uv_rhs, lhs, err_info,
         )
-        up2 = uv_solution[:, :, 0]
-        vp2 = uv_solution[:, :, 1]
+        up2 = uv_solution[0, :, :]
+        vp2 = uv_solution[1, :, :]
         if l_lmm_stepping:
             up2 = one_half * (up2_old + up2)
             vp2 = one_half * (vp2_old + vp2)
@@ -621,7 +622,7 @@ def advance_xp2_xpyp(
             wprtp ** 2 / (wp2 * max_mag_correlation_flux ** 2),
         )
     else:
-        threshold_array = jnp.full((ngrdcol, nzm), rt_tol ** 2)
+        threshold_array = jnp.full((nzm, ngrdcol), rt_tol ** 2)
     rtp2, stats = clip_variance(
         nzm, ngrdcol, gr, xp2_xpyp_rtp2, dt, threshold_array, stats, rtp2,
     )
@@ -634,7 +635,7 @@ def advance_xp2_xpyp(
 
     stats = stats.sampled(accumulate_stats)
     rtm_zm = jnp.maximum(zt2zm(nzm, nzt, ngrdcol, gr, rtm), zero_threshold)
-    threshold_array = jnp.maximum(rt_tol ** 2, clubb_params[:, irtp2_clip_coef][:, None] * rtm_zm ** 2)
+    threshold_array = jnp.maximum(rt_tol ** 2, clubb_params[irtp2_clip_coef, :][..., None, :] * rtm_zm ** 2)
     rtp2 = jnp.minimum(rtp2, threshold_array)
     def accumulate_stats(stats):
         """Collect this diagnostic block only on sampled timesteps."""
@@ -650,12 +651,12 @@ def advance_xp2_xpyp(
             wpthlp ** 2 / (wp2 * max_mag_correlation_flux ** 2),
         )
     else:
-        threshold_array = jnp.full((ngrdcol, nzm), thl_tol ** 2)
+        threshold_array = jnp.full((nzm, ngrdcol), thl_tol ** 2)
     thlp2, stats = clip_variance(
         nzm, ngrdcol, gr, xp2_xpyp_thlp2, dt, threshold_array, stats, thlp2,
     )
 
-    threshold_array = jnp.full((ngrdcol, nzm), w_tol_sqd)
+    threshold_array = jnp.full((nzm, ngrdcol), w_tol_sqd)
     up2, stats = clip_variance(
         nzm, ngrdcol, gr, xp2_xpyp_up2, dt, threshold_array, stats, up2,
     )
@@ -715,63 +716,63 @@ def advance_xp2_xpyp(
             for sclr in range(sclr_dim):
                 sclrp2_s, stats = pos_definite_variances(
                     nzm, ngrdcol, gr, xp2_xpyp_sclrp2, fill_holes_type,
-                    dt, sclr_tol[sclr] ** 2, rho_ds_zm, stats, sclrp2[:, :, sclr],
+                    dt, sclr_tol[sclr] ** 2, rho_ds_zm, stats, sclrp2[sclr, :, :],
                 )
-                sclrp2 = sclrp2.at[:, :, sclr].set(sclrp2_s)
+                sclrp2 = sclrp2.at[sclr, :, :].set(sclrp2_s)
                 if int(sclr_idx.iisclr_rt) == sclr + 1:
                     sclrprtp_s, stats = pos_definite_variances(
                         nzm, ngrdcol, gr, xp2_xpyp_sclrprtp, fill_holes_type,
-                        dt, sclr_tol[sclr] ** 2, rho_ds_zm, stats, sclrprtp[:, :, sclr],
+                        dt, sclr_tol[sclr] ** 2, rho_ds_zm, stats, sclrprtp[sclr, :, :],
                     )
-                    sclrprtp = sclrprtp.at[:, :, sclr].set(sclrprtp_s)
+                    sclrprtp = sclrprtp.at[sclr, :, :].set(sclrprtp_s)
                 if int(sclr_idx.iisclr_thl) == sclr + 1:
                     sclrpthlp_s, stats = pos_definite_variances(
                         nzm, ngrdcol, gr, xp2_xpyp_sclrpthlp, fill_holes_type,
-                        dt, sclr_tol[sclr] ** 2, rho_ds_zm, stats, sclrpthlp[:, :, sclr],
+                        dt, sclr_tol[sclr] ** 2, rho_ds_zm, stats, sclrpthlp[sclr, :, :],
                     )
-                    sclrpthlp = sclrpthlp.at[:, :, sclr].set(sclrpthlp_s)
+                    sclrpthlp = sclrpthlp.at[sclr, :, :].set(sclrpthlp_s)
 
         for sclr in range(sclr_dim):
             threshold_array = jnp.full(
-                (ngrdcol, nzm), sclr_tol[sclr] ** 2,
+                (nzm, ngrdcol), sclr_tol[sclr] ** 2,
             )
             sclrp2_s, stats = clip_variance(
                 nzm, ngrdcol, gr, clip_sclrp2, dt,
-                threshold_array, stats, sclrp2[:, :, sclr],
+                threshold_array, stats, sclrp2[sclr, :, :],
             )
-            sclrp2 = sclrp2.at[:, :, sclr].set(sclrp2_s)
+            sclrp2 = sclrp2.at[sclr, :, :].set(sclrp2_s)
 
         for sclr in range(sclr_dim):
             if int(sclr_idx.iisclr_rt) == sclr + 1:
                 threshold_array = jnp.full(
-                    (ngrdcol, nzm), sclr_tol[sclr] * rt_tol,
+                    (nzm, ngrdcol), sclr_tol[sclr] * rt_tol,
                 )
                 sclrprtp_s, stats = clip_variance(
                     nzm, ngrdcol, gr, clip_sclrprtp, dt,
-                    threshold_array, stats, sclrprtp[:, :, sclr],
+                    threshold_array, stats, sclrprtp[sclr, :, :],
                 )
-                sclrprtp = sclrprtp.at[:, :, sclr].set(sclrprtp_s)
+                sclrprtp = sclrprtp.at[sclr, :, :].set(sclrprtp_s)
             else:
                 sclrprtp_s, _ = clip_covar(
-                    nzm, ngrdcol, clip_sclrprtp, sclrp2[:, :, sclr], rtp2, sclrprtp[:, :, sclr],
+                    nzm, ngrdcol, clip_sclrprtp, sclrp2[sclr, :, :], rtp2, sclrprtp[sclr, :, :],
                 )
-                sclrprtp = sclrprtp.at[:, :, sclr].set(sclrprtp_s)
+                sclrprtp = sclrprtp.at[sclr, :, :].set(sclrprtp_s)
 
         for sclr in range(sclr_dim):
             if int(sclr_idx.iisclr_thl) == sclr + 1:
                 threshold_array = jnp.full(
-                    (ngrdcol, nzm), sclr_tol[sclr] * thl_tol,
+                    (nzm, ngrdcol), sclr_tol[sclr] * thl_tol,
                 )
                 sclrpthlp_s, stats = clip_variance(
                     nzm, ngrdcol, gr, clip_sclrpthlp, dt,
-                    threshold_array, stats, sclrpthlp[:, :, sclr],
+                    threshold_array, stats, sclrpthlp[sclr, :, :],
                 )
-                sclrpthlp = sclrpthlp.at[:, :, sclr].set(sclrpthlp_s)
+                sclrpthlp = sclrpthlp.at[sclr, :, :].set(sclrpthlp_s)
             else:
                 sclrpthlp_s, _ = clip_covar(
-                    nzm, ngrdcol, clip_sclrpthlp, sclrp2[:, :, sclr], thlp2, sclrpthlp[:, :, sclr],
+                    nzm, ngrdcol, clip_sclrpthlp, sclrp2[sclr, :, :], thlp2, sclrpthlp[sclr, :, :],
                 )
-                sclrpthlp = sclrpthlp.at[:, :, sclr].set(sclrpthlp_s)
+                sclrpthlp = sclrpthlp.at[sclr, :, :].set(sclrpthlp_s)
 
     if clubb_at_least_debug_level(0):
         # Host I/O adaptation: full source dump using existing immutable snapshots.
@@ -807,8 +808,8 @@ def advance_xp2_xpyp(
                 print('thv_ds_zm = ', values['thv_ds_zm'], file=sys.stderr)
                 print('wp2_zt = ', values['wp2_zt'], file=sys.stderr)
                 for sclr in range(sclr_dim):
-                    print("sclrm = ", sclr+1, values["sclrm"][:, :, sclr], file=sys.stderr)
-                    print("wpsclrp = ", sclr+1, values["wpsclrp"][:, :, sclr], file=sys.stderr)
+                    print("sclrm = ", sclr+1, values["sclrm"][sclr, :, :], file=sys.stderr)
+                    print("wpsclrp = ", sclr+1, values["wpsclrp"][sclr, :, :], file=sys.stderr)
                 print("Intent(In/Out)", file=sys.stderr)
                 for name in ("rtp2", "thlp2", "rtpthlp", "up2", "vp2"):
                     if l_lmm_stepping:
@@ -817,8 +818,8 @@ def advance_xp2_xpyp(
                 for sclr in range(sclr_dim):
                     for name, label in (("sclrp2", "sclrp2"), ("sclrprtp", "sclrprtp"), ("sclrpthlp", "sclrthlp")):
                         if l_lmm_stepping:
-                            print(label + " (pre-solve) = ", sclr+1, previous[name][:, :, sclr], file=sys.stderr)
-                        print(label + " = ", sclr+1, current[name][:, :, sclr], file=sys.stderr)
+                            print(label + " (pre-solve) = ", sclr+1, previous[name][..., sclr, :, :], file=sys.stderr)
+                        print(label + " = ", sclr+1, current[name][..., sclr, :, :], file=sys.stderr)
         jax.lax.cond(
             err_info.any_fatal(),
             lambda _: jax.debug.callback(
@@ -1014,69 +1015,69 @@ def solve_xp2_xpyp_with_single_lhs(
     lhs_dp1 = term_dp1_lhs(nzm, ngrdcol, gr, C2x, invrs_tau_xp2_zm)
     lhs_dp1 = lhs_dp1 * gamma_over_implicit_ts
     lhs = xp2_xpyp_lhs(nzm, ngrdcol, dt, gr, lhs_ta, lhs_ma, lhs_diff, lhs_dp1)
-    rhs = jnp.zeros((ngrdcol, nzm, 3 + 3 * sclr_dim))
+    rhs = jnp.zeros((3 + 3 * sclr_dim, nzm, ngrdcol))
 
     rhs_s, stats = xp2_xpyp_rhs(
         nzm, nzt, ngrdcol, gr, xp2_xpyp_rtp2, dt,
         wprtp, wprtp, rtm, rtm, rtp2, rtp2_forcing,
         C2x, invrs_tau_xp2_zm, rt_tol ** 2, lhs_ta, rhs_ta_wprtp2, stats,
     )
-    rhs = rhs.at[:, :, 0].set(rhs_s)
+    rhs = rhs.at[0, :, :].set(rhs_s)
     rhs_s, stats = xp2_xpyp_rhs(
         nzm, nzt, ngrdcol, gr, xp2_xpyp_thlp2, dt,
         wpthlp, wpthlp, thlm, thlm, thlp2, thlp2_forcing,
         C2x, invrs_tau_xp2_zm, thl_tol ** 2, lhs_ta, rhs_ta_wpthlp2, stats,
     )
-    rhs = rhs.at[:, :, 1].set(rhs_s)
+    rhs = rhs.at[1, :, :].set(rhs_s)
     rhs_s, stats = xp2_xpyp_rhs(
         nzm, nzt, ngrdcol, gr, xp2_xpyp_rtpthlp, dt,
         wprtp, wpthlp, rtm, thlm, rtpthlp, rtpthlp_forcing,
         C2x, invrs_tau_xp2_zm, zero_threshold, lhs_ta, rhs_ta_wprtpthlp, stats,
     )
-    rhs = rhs.at[:, :, 2].set(rhs_s)
+    rhs = rhs.at[2, :, :].set(rhs_s)
 
     if l_scalar_calc:
         for sclr in range(sclr_dim):
-            sclrp2_forcing = jnp.zeros((ngrdcol, nzm))
+            sclrp2_forcing = jnp.zeros((nzm, ngrdcol))
             rhs_s, stats = xp2_xpyp_rhs(
                 nzm, nzt, ngrdcol, gr, xp2_xpyp_sclrp2, dt,
-                wpsclrp[:, :, sclr], wpsclrp[:, :, sclr],
-                sclrm[:, :, sclr], sclrm[:, :, sclr],
-                sclrp2[:, :, sclr], sclrp2_forcing,
+                wpsclrp[sclr, :, :], wpsclrp[sclr, :, :],
+                sclrm[sclr, :, :], sclrm[sclr, :, :],
+                sclrp2[sclr, :, :], sclrp2_forcing,
                 C2x, invrs_tau_xp2_zm, sclr_tol[sclr] ** 2,
-                lhs_ta, rhs_ta_wpsclrp2[:, :, sclr], stats,
+                lhs_ta, rhs_ta_wpsclrp2[sclr, :, :], stats,
             )
-            rhs = rhs.at[:, :, 3 + sclr].set(rhs_s)
+            rhs = rhs.at[3 + sclr, :, :].set(rhs_s)
 
             if int(sclr_idx.iisclr_rt) == sclr + 1:
                 sclrprtp_forcing = rtp2_forcing
                 threshold = rt_tol ** 2
             else:
-                sclrprtp_forcing = jnp.zeros((ngrdcol, nzm))
+                sclrprtp_forcing = jnp.zeros((nzm, ngrdcol))
                 threshold = zero_threshold
             rhs_s, stats = xp2_xpyp_rhs(
                 nzm, nzt, ngrdcol, gr, xp2_xpyp_sclrprtp, dt,
-                wpsclrp[:, :, sclr], wprtp,
-                sclrm[:, :, sclr], rtm, sclrprtp[:, :, sclr],
+                wpsclrp[sclr, :, :], wprtp,
+                sclrm[sclr, :, :], rtm, sclrprtp[sclr, :, :],
                 sclrprtp_forcing, C2x, invrs_tau_xp2_zm, threshold,
-                lhs_ta, rhs_ta_wprtpsclrp[:, :, sclr], stats,
+                lhs_ta, rhs_ta_wprtpsclrp[sclr, :, :], stats,
             )
-            rhs = rhs.at[:, :, 3 + sclr + sclr_dim].set(rhs_s)
+            rhs = rhs.at[3 + sclr + sclr_dim, :, :].set(rhs_s)
 
             if int(sclr_idx.iisclr_thl) == sclr + 1:
                 sclrpthlp_forcing = thlp2_forcing
                 threshold = thl_tol ** 2
             else:
-                sclrpthlp_forcing = jnp.zeros((ngrdcol, nzm))
+                sclrpthlp_forcing = jnp.zeros((nzm, ngrdcol))
                 threshold = zero_threshold
             rhs_s, stats = xp2_xpyp_rhs(
                 nzm, nzt, ngrdcol, gr, xp2_xpyp_sclrpthlp, dt,
-                wpsclrp[:, :, sclr], wpthlp,
-                sclrm[:, :, sclr], thlm, sclrpthlp[:, :, sclr],
+                wpsclrp[sclr, :, :], wpthlp,
+                sclrm[sclr, :, :], thlm, sclrpthlp[sclr, :, :],
                 sclrpthlp_forcing, C2x, invrs_tau_xp2_zm, threshold,
-                lhs_ta, rhs_ta_wpthlpsclrp[:, :, sclr], stats,
+                lhs_ta, rhs_ta_wpthlpsclrp[sclr, :, :], stats,
             )
-            rhs = rhs.at[:, :, 3 + sclr + 2 * sclr_dim].set(rhs_s)
+            rhs = rhs.at[3 + sclr + 2 * sclr_dim, :, :].set(rhs_s)
 
     solution, err_info, stats = xp2_xpyp_solve(
         nzm, ngrdcol, xp2_xpyp_single_lhs, l_implemented, gr,
@@ -1099,33 +1100,33 @@ def solve_xp2_xpyp_with_single_lhs(
 
 
     if l_lmm_stepping:
-        rtp2 = one_half * (rtp2 + solution[:, :, 0])
-        thlp2 = one_half * (thlp2 + solution[:, :, 1])
-        rtpthlp = one_half * (rtpthlp + solution[:, :, 2])
+        rtp2 = one_half * (rtp2 + solution[0, :, :])
+        thlp2 = one_half * (thlp2 + solution[1, :, :])
+        rtpthlp = one_half * (rtpthlp + solution[2, :, :])
         if sclr_dim > 0:
             for sclr in range(sclr_dim):
-                sclrp2 = sclrp2.at[:, :, sclr].set(
-                    one_half * (sclrp2[:, :, sclr] + solution[:, :, 3 + sclr])
+                sclrp2 = sclrp2.at[sclr, :, :].set(
+                    one_half * (sclrp2[sclr, :, :] + solution[3 + sclr, :, :])
                 )
-                sclrprtp = sclrprtp.at[:, :, sclr].set(
+                sclrprtp = sclrprtp.at[sclr, :, :].set(
                     one_half * (
-                        sclrprtp[:, :, sclr] + solution[:, :, 3 + sclr_dim + sclr]
+                        sclrprtp[sclr, :, :] + solution[3 + sclr_dim + sclr, :, :]
                     )
                 )
-                sclrpthlp = sclrpthlp.at[:, :, sclr].set(
+                sclrpthlp = sclrpthlp.at[sclr, :, :].set(
                     one_half * (
-                        sclrpthlp[:, :, sclr] + solution[:, :, 3 + 2 * sclr_dim + sclr]
+                        sclrpthlp[sclr, :, :] + solution[3 + 2 * sclr_dim + sclr, :, :]
                     )
                 )
     else:
-        rtp2 = solution[:, :, 0]
-        thlp2 = solution[:, :, 1]
-        rtpthlp = solution[:, :, 2]
+        rtp2 = solution[0, :, :]
+        thlp2 = solution[1, :, :]
+        rtpthlp = solution[2, :, :]
         if sclr_dim > 0:
             for sclr in range(sclr_dim):
-                sclrp2 = sclrp2.at[:, :, sclr].set(solution[:, :, 3 + sclr])
-                sclrprtp = sclrprtp.at[:, :, sclr].set(solution[:, :, 3 + sclr_dim + sclr])
-                sclrpthlp = sclrpthlp.at[:, :, sclr].set(solution[:, :, 3 + 2 * sclr_dim + sclr])
+                sclrp2 = sclrp2.at[sclr, :, :].set(solution[3 + sclr, :, :])
+                sclrprtp = sclrprtp.at[sclr, :, :].set(solution[3 + sclr_dim + sclr, :, :])
+                sclrpthlp = sclrpthlp.at[sclr, :, :].set(solution[3 + 2 * sclr_dim + sclr, :, :])
 
     def accumulate_stats(stats):
         """Collect this diagnostic block only on sampled timesteps."""
@@ -1405,18 +1406,18 @@ def solve_xp2_xpyp_with_multiple_lhs(
 
         if iiPDF_type != iiPDF_ADG1:
             for sclr in range(sclr_dim):
-                sclrp2_forcing = jnp.zeros((ngrdcol, nzm))
+                sclrp2_forcing = jnp.zeros((nzm, ngrdcol))
                 lhs = xp2_xpyp_lhs(
-                    nzm, ngrdcol, dt, gr, lhs_ta_wpsclrp2[:, :, :, sclr],
+                    nzm, ngrdcol, dt, gr, lhs_ta_wpsclrp2[sclr, :, :, :],
                     lhs_ma, lhs_diff, lhs_dp1,
                 )
                 rhs, stats = xp2_xpyp_rhs(
                     nzm, nzt, ngrdcol, gr, xp2_xpyp_sclrp2, dt,
-                    wpsclrp[:, :, sclr], wpsclrp[:, :, sclr],
-                    sclrm[:, :, sclr], sclrm[:, :, sclr],
-                    sclrp2[:, :, sclr], sclrp2_forcing,
+                    wpsclrp[sclr, :, :], wpsclrp[sclr, :, :],
+                    sclrm[sclr, :, :], sclrm[sclr, :, :],
+                    sclrp2[sclr, :, :], sclrp2_forcing,
                     C2sclr_zm, invrs_tau_xp2_zm, sclr_tol[sclr] ** 2,
-                    lhs_ta_wpsclrp2[:, :, :, sclr], rhs_ta_wpsclrp2[:, :, sclr],
+                    lhs_ta_wpsclrp2[sclr, :, :, :], rhs_ta_wpsclrp2[sclr, :, :],
                     stats,
                 )
                 solution, err_info, stats = xp2_xpyp_solve(
@@ -1438,8 +1439,8 @@ def solve_xp2_xpyp_with_multiple_lhs(
                         lambda _: None, operand=None,
                     )
 
-                sclrp2 = sclrp2.at[:, :, sclr].set(
-                    one_half * (sclrp2[:, :, sclr] + solution)
+                sclrp2 = sclrp2.at[sclr, :, :].set(
+                    one_half * (sclrp2[sclr, :, :] + solution)
                     if l_lmm_stepping else solution
                 )
 
@@ -1447,18 +1448,18 @@ def solve_xp2_xpyp_with_multiple_lhs(
                     sclrprtp_forcing = rtp2_forcing
                     threshold = rt_tol ** 2
                 else:
-                    sclrprtp_forcing = jnp.zeros((ngrdcol, nzm))
+                    sclrprtp_forcing = jnp.zeros((nzm, ngrdcol))
                     threshold = zero_threshold
                 lhs = xp2_xpyp_lhs(
-                    nzm, ngrdcol, dt, gr, lhs_ta_wprtpsclrp[:, :, :, sclr],
+                    nzm, ngrdcol, dt, gr, lhs_ta_wprtpsclrp[sclr, :, :, :],
                     lhs_ma, lhs_diff, lhs_dp1,
                 )
                 rhs, stats = xp2_xpyp_rhs(
                     nzm, nzt, ngrdcol, gr, xp2_xpyp_sclrprtp, dt,
-                    wpsclrp[:, :, sclr], wprtp,
-                    sclrm[:, :, sclr], rtm, sclrprtp[:, :, sclr],
+                    wpsclrp[sclr, :, :], wprtp,
+                    sclrm[sclr, :, :], rtm, sclrprtp[sclr, :, :],
                     sclrprtp_forcing, C2sclr_zm, invrs_tau_xp2_zm, threshold,
-                    lhs_ta_wprtpsclrp[:, :, :, sclr], rhs_ta_wprtpsclrp[:, :, sclr],
+                    lhs_ta_wprtpsclrp[sclr, :, :, :], rhs_ta_wprtpsclrp[sclr, :, :],
                     stats,
                 )
                 solution, err_info, stats = xp2_xpyp_solve(
@@ -1480,8 +1481,8 @@ def solve_xp2_xpyp_with_multiple_lhs(
                         lambda _: None, operand=None,
                     )
 
-                sclrprtp = sclrprtp.at[:, :, sclr].set(
-                    one_half * (sclrprtp[:, :, sclr] + solution)
+                sclrprtp = sclrprtp.at[sclr, :, :].set(
+                    one_half * (sclrprtp[sclr, :, :] + solution)
                     if l_lmm_stepping else solution
                 )
 
@@ -1489,18 +1490,18 @@ def solve_xp2_xpyp_with_multiple_lhs(
                     sclrpthlp_forcing = thlp2_forcing
                     threshold = thl_tol ** 2
                 else:
-                    sclrpthlp_forcing = jnp.zeros((ngrdcol, nzm))
+                    sclrpthlp_forcing = jnp.zeros((nzm, ngrdcol))
                     threshold = zero_threshold
                 lhs = xp2_xpyp_lhs(
-                    nzm, ngrdcol, dt, gr, lhs_ta_wpthlpsclrp[:, :, :, sclr],
+                    nzm, ngrdcol, dt, gr, lhs_ta_wpthlpsclrp[sclr, :, :, :],
                     lhs_ma, lhs_diff, lhs_dp1,
                 )
                 rhs, stats = xp2_xpyp_rhs(
                     nzm, nzt, ngrdcol, gr, xp2_xpyp_sclrpthlp, dt,
-                    wpsclrp[:, :, sclr], wpthlp,
-                    sclrm[:, :, sclr], thlm, sclrpthlp[:, :, sclr],
+                    wpsclrp[sclr, :, :], wpthlp,
+                    sclrm[sclr, :, :], thlm, sclrpthlp[sclr, :, :],
                     sclrpthlp_forcing, C2sclr_zm, invrs_tau_xp2_zm, threshold,
-                    lhs_ta_wpthlpsclrp[:, :, :, sclr], rhs_ta_wpthlpsclrp[:, :, sclr],
+                    lhs_ta_wpthlpsclrp[sclr, :, :, :], rhs_ta_wpthlpsclrp[sclr, :, :],
                     stats,
                 )
                 solution, err_info, stats = xp2_xpyp_solve(
@@ -1522,58 +1523,58 @@ def solve_xp2_xpyp_with_multiple_lhs(
                         lambda _: None, operand=None,
                     )
 
-                sclrpthlp = sclrpthlp.at[:, :, sclr].set(
-                    one_half * (sclrpthlp[:, :, sclr] + solution)
+                sclrpthlp = sclrpthlp.at[sclr, :, :].set(
+                    one_half * (sclrpthlp[sclr, :, :] + solution)
                     if l_lmm_stepping else solution
                 )
         else:
             lhs = xp2_xpyp_lhs(
-                nzm, ngrdcol, dt, gr, lhs_ta_wpsclrp2[:, :, :, 0],
+                nzm, ngrdcol, dt, gr, lhs_ta_wpsclrp2[0, :, :, :],
                 lhs_ma, lhs_diff, lhs_dp1,
             )
-            sclr_rhs = jnp.zeros((ngrdcol, nzm, 3 * sclr_dim))
+            sclr_rhs = jnp.zeros((3 * sclr_dim, nzm, ngrdcol))
             for sclr in range(sclr_dim):
-                sclrp2_forcing = jnp.zeros((ngrdcol, nzm))
+                sclrp2_forcing = jnp.zeros((nzm, ngrdcol))
                 rhs_s, stats = xp2_xpyp_rhs(
                     nzm, nzt, ngrdcol, gr, xp2_xpyp_sclrp2, dt,
-                    wpsclrp[:, :, sclr], wpsclrp[:, :, sclr],
-                    sclrm[:, :, sclr], sclrm[:, :, sclr],
-                    sclrp2[:, :, sclr], sclrp2_forcing,
+                    wpsclrp[sclr, :, :], wpsclrp[sclr, :, :],
+                    sclrm[sclr, :, :], sclrm[sclr, :, :],
+                    sclrp2[sclr, :, :], sclrp2_forcing,
                     C2sclr_zm, invrs_tau_xp2_zm, sclr_tol[sclr] ** 2,
-                    lhs_ta_wpsclrp2[:, :, :, 0], rhs_ta_wpsclrp2[:, :, sclr],
+                    lhs_ta_wpsclrp2[0, :, :, :], rhs_ta_wpsclrp2[sclr, :, :],
                     stats,
                 )
-                sclr_rhs = sclr_rhs.at[:, :, sclr].set(rhs_s)
+                sclr_rhs = sclr_rhs.at[sclr, :, :].set(rhs_s)
                 if int(sclr_idx.iisclr_rt) == sclr + 1:
                     sclrprtp_forcing = rtp2_forcing
                     threshold = rt_tol ** 2
                 else:
-                    sclrprtp_forcing = jnp.zeros((ngrdcol, nzm))
+                    sclrprtp_forcing = jnp.zeros((nzm, ngrdcol))
                     threshold = zero_threshold
                 rhs_s, stats = xp2_xpyp_rhs(
                     nzm, nzt, ngrdcol, gr, xp2_xpyp_sclrprtp, dt,
-                    wpsclrp[:, :, sclr], wprtp,
-                    sclrm[:, :, sclr], rtm, sclrprtp[:, :, sclr],
+                    wpsclrp[sclr, :, :], wprtp,
+                    sclrm[sclr, :, :], rtm, sclrprtp[sclr, :, :],
                     sclrprtp_forcing, C2sclr_zm, invrs_tau_xp2_zm, threshold,
-                    lhs_ta_wpsclrp2[:, :, :, 0], rhs_ta_wprtpsclrp[:, :, sclr],
+                    lhs_ta_wpsclrp2[0, :, :, :], rhs_ta_wprtpsclrp[sclr, :, :],
                     stats,
                 )
-                sclr_rhs = sclr_rhs.at[:, :, sclr + sclr_dim].set(rhs_s)
+                sclr_rhs = sclr_rhs.at[sclr + sclr_dim, :, :].set(rhs_s)
                 if int(sclr_idx.iisclr_thl) == sclr + 1:
                     sclrpthlp_forcing = thlp2_forcing
                     threshold = thl_tol ** 2
                 else:
-                    sclrpthlp_forcing = jnp.zeros((ngrdcol, nzm))
+                    sclrpthlp_forcing = jnp.zeros((nzm, ngrdcol))
                     threshold = zero_threshold
                 rhs_s, stats = xp2_xpyp_rhs(
                     nzm, nzt, ngrdcol, gr, xp2_xpyp_sclrpthlp, dt,
-                    wpsclrp[:, :, sclr], wpthlp,
-                    sclrm[:, :, sclr], thlm, sclrpthlp[:, :, sclr],
+                    wpsclrp[sclr, :, :], wpthlp,
+                    sclrm[sclr, :, :], thlm, sclrpthlp[sclr, :, :],
                     sclrpthlp_forcing, C2sclr_zm, invrs_tau_xp2_zm, threshold,
-                    lhs_ta_wpsclrp2[:, :, :, 0], rhs_ta_wpthlpsclrp[:, :, sclr],
+                    lhs_ta_wpsclrp2[0, :, :, :], rhs_ta_wpthlpsclrp[sclr, :, :],
                     stats,
                 )
-                sclr_rhs = sclr_rhs.at[:, :, sclr + 2 * sclr_dim].set(rhs_s)
+                sclr_rhs = sclr_rhs.at[sclr + 2 * sclr_dim, :, :].set(rhs_s)
             sclr_solution, err_info, stats = xp2_xpyp_solve(
                 nzm, ngrdcol, xp2_xpyp_scalars, l_implemented, gr,
                 tridiag_solve_method, stats, sclr_rhs, lhs, err_info,
@@ -1595,23 +1596,23 @@ def solve_xp2_xpyp_with_multiple_lhs(
 
             for sclr in range(sclr_dim):
                 if l_lmm_stepping:
-                    sclrp2 = sclrp2.at[:, :, sclr].set(
-                        one_half * (sclrp2[:, :, sclr] + sclr_solution[:, :, sclr])
+                    sclrp2 = sclrp2.at[sclr, :, :].set(
+                        one_half * (sclrp2[sclr, :, :] + sclr_solution[sclr, :, :])
                     )
-                    sclrprtp = sclrprtp.at[:, :, sclr].set(
+                    sclrprtp = sclrprtp.at[sclr, :, :].set(
                         one_half * (
-                            sclrprtp[:, :, sclr] + sclr_solution[:, :, sclr_dim + sclr]
+                            sclrprtp[sclr, :, :] + sclr_solution[sclr_dim + sclr, :, :]
                         )
                     )
-                    sclrpthlp = sclrpthlp.at[:, :, sclr].set(
+                    sclrpthlp = sclrpthlp.at[sclr, :, :].set(
                         one_half * (
-                            sclrpthlp[:, :, sclr] + sclr_solution[:, :, 2 * sclr_dim + sclr]
+                            sclrpthlp[sclr, :, :] + sclr_solution[2 * sclr_dim + sclr, :, :]
                         )
                     )
                 else:
-                    sclrp2 = sclrp2.at[:, :, sclr].set(sclr_solution[:, :, sclr])
-                    sclrprtp = sclrprtp.at[:, :, sclr].set(sclr_solution[:, :, sclr_dim + sclr])
-                    sclrpthlp = sclrpthlp.at[:, :, sclr].set(sclr_solution[:, :, 2 * sclr_dim + sclr])
+                    sclrp2 = sclrp2.at[sclr, :, :].set(sclr_solution[sclr, :, :])
+                    sclrprtp = sclrprtp.at[sclr, :, :].set(sclr_solution[sclr_dim + sclr, :, :])
+                    sclrpthlp = sclrpthlp.at[sclr, :, :].set(sclr_solution[2 * sclr_dim + sclr, :, :])
 
     return rtp2, thlp2, rtpthlp, sclrp2, sclrprtp, sclrpthlp, err_info, stats
 
@@ -1666,32 +1667,32 @@ def xp2_xpyp_lhs(nzm, ngrdcol, dt, gr, lhs_ta, lhs_ma, lhs_diff, lhs_dp1):
         real( kind = core_rknd ), intent(in) :: &
           dt
     """
-    lhs = jnp.zeros((ndiags3, ngrdcol, nzm))
+    lhs = jnp.zeros((nzm, ngrdcol, ndiags3))
     interior = slice(1, nzm - 1)
-    lhs = lhs.at[0, :, interior].set(
-        lhs_diff[0, :, interior]
-        + lhs_ma[0, :, interior]
-        + lhs_ta[0, :, interior] * gamma_over_implicit_ts
+    lhs = lhs.at[interior, :, 0].set(
+        lhs_diff[interior, :, 0]
+        + lhs_ma[interior, :, 0]
+        + lhs_ta[interior, :, 0] * gamma_over_implicit_ts
     )
-    lhs = lhs.at[1, :, interior].set(
-        lhs_diff[1, :, interior]
-        + lhs_ma[1, :, interior]
-        + lhs_ta[1, :, interior] * gamma_over_implicit_ts
-        + lhs_dp1[:, interior]
+    lhs = lhs.at[interior, :, 1].set(
+        lhs_diff[interior, :, 1]
+        + lhs_ma[interior, :, 1]
+        + lhs_ta[interior, :, 1] * gamma_over_implicit_ts
+        + lhs_dp1[interior, :]
         + one / dt
     )
-    lhs = lhs.at[2, :, interior].set(
-        lhs_diff[2, :, interior]
-        + lhs_ma[2, :, interior]
-        + lhs_ta[2, :, interior] * gamma_over_implicit_ts
+    lhs = lhs.at[interior, :, 2].set(
+        lhs_diff[interior, :, 2]
+        + lhs_ma[interior, :, 2]
+        + lhs_ta[interior, :, 2] * gamma_over_implicit_ts
     )
 
-    lhs = lhs.at[0, :, gr.k_lb_zm].set(zero)
-    lhs = lhs.at[1, :, gr.k_lb_zm].set(one)
-    lhs = lhs.at[2, :, gr.k_lb_zm].set(zero)
-    lhs = lhs.at[0, :, gr.k_ub_zm].set(zero)
-    lhs = lhs.at[1, :, gr.k_ub_zm].set(one)
-    lhs = lhs.at[2, :, gr.k_ub_zm].set(zero)
+    lhs = lhs.at[gr.k_lb_zm, :, 0].set(zero)
+    lhs = lhs.at[gr.k_lb_zm, :, 1].set(one)
+    lhs = lhs.at[gr.k_lb_zm, :, 2].set(zero)
+    lhs = lhs.at[gr.k_ub_zm, :, 0].set(zero)
+    lhs = lhs.at[gr.k_ub_zm, :, 1].set(one)
+    lhs = lhs.at[gr.k_ub_zm, :, 2].set(zero)
     return lhs
 
 
@@ -1785,7 +1786,7 @@ def xp2_xpyp_solve(
     if l_force_descending_solves and gr.grid_dir_indx > 0:
         lhs_solve = lhs_solve[::-1, :, ::-1]
         if rhs_solve.ndim == 2:
-            rhs_solve = rhs_solve[:, ::-1]
+            rhs_solve = rhs_solve[..., ::-1, :]
         else:
             rhs_solve = rhs_solve[:, ::-1, :]
 
@@ -1844,9 +1845,9 @@ def xp2_xpyp_solve(
 
     if l_force_descending_solves and gr.grid_dir_indx > 0:
         if solution.ndim == 2:
-            solution = solution[:, ::-1]
+            solution = solution[..., ::-1, :]
         else:
-            solution = solution[:, ::-1, :]
+            solution = solution[..., :, ::-1, :]
 
     return solution, err_info, stats
 
@@ -1903,40 +1904,40 @@ def stats_finalize_xp2_xpyp_terms(
         km1 = slice(1 - grid_dir, nzm - 1 - grid_dir)
         kp1 = slice(1 + grid_dir, nzm - 1 + grid_dir)
 
-        stats_tmp = jnp.zeros((ngrdcol, nzm))
-        stats_tmp = stats_tmp.at[:, interior].set(
-            -lhs_dp1[:, interior] * xapxbp[:, interior]
+        stats_tmp = jnp.zeros((nzm, ngrdcol))
+        stats_tmp = stats_tmp.at[interior, :].set(
+            -lhs_dp1[interior, :] * xapxbp[interior, :]
         )
         stats = stats.finalize_budget(name_dp1, stats_tmp)
 
         if solve_type in (xp2_xpyp_up2, xp2_xpyp_vp2):
-            stats_tmp = jnp.zeros((ngrdcol, nzm))
-            stats_tmp = stats_tmp.at[:, interior].set(
-                -lhs_dp1_pr1[:, interior] * xapxbp[:, interior]
+            stats_tmp = jnp.zeros((nzm, ngrdcol))
+            stats_tmp = stats_tmp.at[interior, :].set(
+                -lhs_dp1_pr1[interior, :] * xapxbp[interior, :]
             )
             stats = stats.finalize_budget(name_pr1, stats_tmp)
 
-        stats_tmp = jnp.zeros((ngrdcol, nzm))
-        stats_tmp = stats_tmp.at[:, interior].set(
-            (-gamma_over_implicit_ts * lhs_ta[1 + grid_dir, :, interior]) * xapxbp[:, km1]
-            + (-gamma_over_implicit_ts * lhs_ta[1, :, interior]) * xapxbp[:, interior]
-            + (-gamma_over_implicit_ts * lhs_ta[1 - grid_dir, :, interior]) * xapxbp[:, kp1]
+        stats_tmp = jnp.zeros((nzm, ngrdcol))
+        stats_tmp = stats_tmp.at[interior, :].set(
+            (-gamma_over_implicit_ts * lhs_ta[interior, :, 1 + grid_dir]) * xapxbp[km1, :]
+            + (-gamma_over_implicit_ts * lhs_ta[interior, :, 1]) * xapxbp[interior, :]
+            + (-gamma_over_implicit_ts * lhs_ta[interior, :, 1 - grid_dir]) * xapxbp[kp1, :]
         )
         stats = stats.finalize_budget(name_ta, stats_tmp)
 
-        stats_tmp = jnp.zeros((ngrdcol, nzm))
-        stats_tmp = stats_tmp.at[:, interior].set(
-            (-lhs_diff[1 + grid_dir, :, interior]) * xapxbp[:, km1]
-            + (-lhs_diff[1, :, interior]) * xapxbp[:, interior]
-            + (-lhs_diff[1 - grid_dir, :, interior]) * xapxbp[:, kp1]
+        stats_tmp = jnp.zeros((nzm, ngrdcol))
+        stats_tmp = stats_tmp.at[interior, :].set(
+            (-lhs_diff[interior, :, 1 + grid_dir]) * xapxbp[km1, :]
+            + (-lhs_diff[interior, :, 1]) * xapxbp[interior, :]
+            + (-lhs_diff[interior, :, 1 - grid_dir]) * xapxbp[kp1, :]
         )
         stats = stats.update(name_dp2, stats_tmp)
 
-        stats_tmp = jnp.zeros((ngrdcol, nzm))
-        stats_tmp = stats_tmp.at[:, interior].set(
-            (-lhs_ma[1 + grid_dir, :, interior]) * xapxbp[:, km1]
-            + (-lhs_ma[1, :, interior]) * xapxbp[:, interior]
-            + (-lhs_ma[1 - grid_dir, :, interior]) * xapxbp[:, kp1]
+        stats_tmp = jnp.zeros((nzm, ngrdcol))
+        stats_tmp = stats_tmp.at[interior, :].set(
+            (-lhs_ma[interior, :, 1 + grid_dir]) * xapxbp[km1, :]
+            + (-lhs_ma[interior, :, 1]) * xapxbp[interior, :]
+            + (-lhs_ma[interior, :, 1 - grid_dir]) * xapxbp[kp1, :]
         )
         stats = stats.update(name_ma, stats_tmp)
 
@@ -2049,7 +2050,7 @@ def xp2_xpyp_uv_rhs(
     km1 = slice(1 - grid_dir, nzm - 1 - grid_dir)
     kp1 = slice(1 + grid_dir, nzm - 1 + grid_dir)
 
-    rhs = jnp.zeros((ngrdcol, nzm))
+    rhs = jnp.zeros((nzm, ngrdcol))
 
     rhs_pr1 = term_pr1(nzm, ngrdcol, C4, C14, xbp2, wp2, invrs_tau_C4_zm, invrs_tau_C14_zm)
     rhs_pr2 = term_pr2(
@@ -2058,23 +2059,23 @@ def xp2_xpyp_uv_rhs(
     )
     rhs_term_tp = term_tp_rhs(nzm, nzt, ngrdcol, xam, xam, wpxap, wpxap, gr.invrs_dzm)
 
-    rhs = rhs.at[:, interior].set(
-        rhs_ta[:, interior]
-        + one_half * lhs_splat_wp2[:, interior] * wp2[:, interior]
+    rhs = rhs.at[interior, :].set(
+        rhs_ta[interior, :]
+        + one_half * lhs_splat_wp2[interior, :] * wp2[interior, :]
         + (
             (one - gamma_over_implicit_ts)
             * (
-                -lhs_ta[1 - grid_dir, :, interior] * xap2[:, kp1]
-                - lhs_ta[1, :, interior] * xap2[:, interior]
-                - lhs_ta[1 + grid_dir, :, interior] * xap2[:, km1]
+                -lhs_ta[interior, :, 1 - grid_dir] * xap2[kp1, :]
+                - lhs_ta[interior, :, 1] * xap2[interior, :]
+                - lhs_ta[interior, :, 1 + grid_dir] * xap2[km1, :]
             )
-            + (one - C_uu_shr)[:, None] * rhs_term_tp[:, interior]
-            + rhs_pr1[:, interior]
+            + (one - C_uu_shr)[None, :] * rhs_term_tp[interior, :]
+            + rhs_pr1[interior, :]
             + (one - gamma_over_implicit_ts)
-            * (-lhs_dp1_C4[:, interior] - lhs_dp1_C14[:, interior])
-            * xap2[:, interior]
-            + rhs_pr2[:, interior]
-            + one / dt * xap2[:, interior]
+            * (-lhs_dp1_C4[interior, :] - lhs_dp1_C14[interior, :])
+            * xap2[interior, :]
+            + rhs_pr2[interior, :]
+            + one / dt * xap2[interior, :]
         )
     )
 
@@ -2091,55 +2092,55 @@ def xp2_xpyp_uv_rhs(
         )
 
         if bool(l_sample and stats.var_on_stats_list(name_ta)):
-            stats_zm_begin = jnp.zeros((ngrdcol, nzm))
-            stats_zm_mod = jnp.zeros((ngrdcol, nzm))
-            stats_zm_begin = stats_zm_begin.at[:, interior].set(-rhs_ta[:, interior])
-            stats_zm_mod = stats_zm_mod.at[:, interior].set(
+            stats_zm_begin = jnp.zeros((nzm, ngrdcol))
+            stats_zm_mod = jnp.zeros((nzm, ngrdcol))
+            stats_zm_begin = stats_zm_begin.at[interior, :].set(-rhs_ta[interior, :])
+            stats_zm_mod = stats_zm_mod.at[interior, :].set(
                 (one - gamma_over_implicit_ts)
                 * (
-                    -lhs_ta[1 - grid_dir, :, interior] * xap2[:, kp1]
-                    - lhs_ta[1, :, interior] * xap2[:, interior]
-                    - lhs_ta[1 + grid_dir, :, interior] * xap2[:, km1]
+                    -lhs_ta[interior, :, 1 - grid_dir] * xap2[kp1, :]
+                    - lhs_ta[interior, :, 1] * xap2[interior, :]
+                    - lhs_ta[interior, :, 1 + grid_dir] * xap2[km1, :]
                 )
             )
             stats = stats.begin_budget(name_ta, stats_zm_begin)
             stats = stats.update_budget(name_ta, stats_zm_mod)
 
         if bool(l_sample and stats.var_on_stats_list(name_pr1)):
-            stats_zm_begin = jnp.zeros((ngrdcol, nzm))
-            stats_zm_mod = jnp.zeros((ngrdcol, nzm))
-            stats_zm_begin = stats_zm_begin.at[:, interior].set(-stats_pr1[:, interior])
-            stats_zm_mod = stats_zm_mod.at[:, interior].set(
+            stats_zm_begin = jnp.zeros((nzm, ngrdcol))
+            stats_zm_mod = jnp.zeros((nzm, ngrdcol))
+            stats_zm_begin = stats_zm_begin.at[interior, :].set(-stats_pr1[interior, :])
+            stats_zm_mod = stats_zm_mod.at[interior, :].set(
                 (one - gamma_over_implicit_ts)
-                * (-lhs_dp1_C4[:, interior] * xap2[:, interior])
+                * (-lhs_dp1_C4[interior, :] * xap2[interior, :])
             )
             stats = stats.begin_budget(name_pr1, stats_zm_begin)
             stats = stats.update_budget(name_pr1, stats_zm_mod)
 
         if bool(l_sample and stats.var_on_stats_list(name_dp1)):
-            stats_zm_begin = jnp.zeros((ngrdcol, nzm))
-            stats_zm_mod = jnp.zeros((ngrdcol, nzm))
-            stats_zm_begin = stats_zm_begin.at[:, interior].set(-stats_pr2[:, interior])
-            stats_zm_mod = stats_zm_mod.at[:, interior].set(
+            stats_zm_begin = jnp.zeros((nzm, ngrdcol))
+            stats_zm_mod = jnp.zeros((nzm, ngrdcol))
+            stats_zm_begin = stats_zm_begin.at[interior, :].set(-stats_pr2[interior, :])
+            stats_zm_mod = stats_zm_mod.at[interior, :].set(
                 (one - gamma_over_implicit_ts)
-                * (-lhs_dp1_C14[:, interior] * xap2[:, interior])
+                * (-lhs_dp1_C14[interior, :] * xap2[interior, :])
             )
             stats = stats.begin_budget(name_dp1, stats_zm_begin)
             stats = stats.update_budget(name_dp1, stats_zm_mod)
 
-        stats_tmp = jnp.zeros((ngrdcol, nzm))
-        stats_tmp = stats_tmp.at[:, 1:nzm - 1].set(rhs_pr2[:, 1:nzm - 1])
+        stats_tmp = jnp.zeros((nzm, ngrdcol))
+        stats_tmp = stats_tmp.at[1:nzm - 1, :].set(rhs_pr2[1:nzm - 1, :])
         stats = stats.update(name_pr2, stats_tmp)
 
-        stats_tmp = jnp.zeros((ngrdcol, nzm))
-        stats_tmp = stats_tmp.at[:, 1:nzm - 1].set(
-            (one - C_uu_shr)[:, None] * rhs_term_tp[:, 1:nzm - 1]
+        stats_tmp = jnp.zeros((nzm, ngrdcol))
+        stats_tmp = stats_tmp.at[1:nzm - 1, :].set(
+            (one - C_uu_shr)[None, :] * rhs_term_tp[1:nzm - 1, :]
         )
         stats = stats.update(name_tp, stats_tmp)
 
-        stats_tmp = jnp.zeros((ngrdcol, nzm))
-        stats_tmp = stats_tmp.at[:, 1:nzm - 1].set(
-            one_half * lhs_splat_wp2[:, 1:nzm - 1] * wp2[:, 1:nzm - 1]
+        stats_tmp = jnp.zeros((nzm, ngrdcol))
+        stats_tmp = stats_tmp.at[1:nzm - 1, :].set(
+            one_half * lhs_splat_wp2[1:nzm - 1, :] * wp2[1:nzm - 1, :]
         )
         stats = stats.update(name_splat, stats_tmp)
 
@@ -2147,8 +2148,8 @@ def xp2_xpyp_uv_rhs(
 
     stats = stats.sampled(accumulate_stats)
 
-    rhs = rhs.at[:, gr.k_lb_zm].set(xap2[:, gr.k_lb_zm])
-    rhs = rhs.at[:, gr.k_ub_zm].set(w_tol_sqd)
+    rhs = rhs.at[gr.k_lb_zm, :].set(xap2[gr.k_lb_zm, :])
+    rhs = rhs.at[gr.k_ub_zm, :].set(w_tol_sqd)
     return rhs, stats
 
 
@@ -2254,29 +2255,29 @@ def xp2_xpyp_rhs(
     rhs_term_tp = term_tp_rhs(nzm, nzt, ngrdcol, xam, xbm, wpxbp, wpxap, gr.invrs_dzm)
     rhs_term_dp1 = term_dp1_rhs(nzm, ngrdcol, Cn, invrs_tau_zm, threshold)
     lhs_term_dp1 = term_dp1_lhs(nzm, ngrdcol, gr, Cn, invrs_tau_zm)
-    rhs = jnp.zeros((ngrdcol, nzm))
+    rhs = jnp.zeros((nzm, ngrdcol))
 
-    rhs = rhs.at[:, interior].set(
-        rhs_ta[:, interior]
+    rhs = rhs.at[interior, :].set(
+        rhs_ta[interior, :]
         + (one - gamma_over_implicit_ts)
         * (
-            -lhs_ta[1 - grid_dir, :, interior] * xapxbp[:, kp1]
-            - lhs_ta[1, :, interior] * xapxbp[:, interior]
-            - lhs_ta[1 + grid_dir, :, interior] * xapxbp[:, km1]
+            -lhs_ta[interior, :, 1 - grid_dir] * xapxbp[kp1, :]
+            - lhs_ta[interior, :, 1] * xapxbp[interior, :]
+            - lhs_ta[interior, :, 1 + grid_dir] * xapxbp[km1, :]
         )
-        + rhs_term_tp[:, interior]
-        + rhs_term_dp1[:, interior]
+        + rhs_term_tp[interior, :]
+        + rhs_term_dp1[interior, :]
         + (one - gamma_over_implicit_ts)
-        * (-lhs_term_dp1[:, interior] * xapxbp[:, interior])
-        + xpyp_forcing[:, interior]
-        + one / dt * xapxbp[:, interior]
+        * (-lhs_term_dp1[interior, :] * xapxbp[interior, :])
+        + xpyp_forcing[interior, :]
+        + one / dt * xapxbp[interior, :]
     )
 
     def accumulate_stats(stats):
         """Collect this diagnostic block only on sampled timesteps."""
         l_sample = stats.l_sample
-        xm_zeros = jnp.zeros((ngrdcol, nzt))
-        wpxp_zeros = jnp.zeros((ngrdcol, nzm))
+        xm_zeros = jnp.zeros((nzt, ngrdcol))
+        wpxp_zeros = jnp.zeros((nzm, ngrdcol))
         stats_tp1 = term_tp_rhs(nzm, nzt, ngrdcol, xm_zeros, xbm, wpxp_zeros, wpxap, gr.invrs_dzm)
         stats_tp2 = term_tp_rhs(nzm, nzt, ngrdcol, xam, xm_zeros, wpxbp, wpxp_zeros, gr.invrs_dzm)
 
@@ -2288,56 +2289,56 @@ def xp2_xpyp_rhs(
         l_f_stats = bool(l_sample and stats.var_on_stats_list(name_f))
 
         if l_ta_stats:
-            stats_ta_begin = jnp.zeros((ngrdcol, nzm))
-            stats_ta_mod = jnp.zeros((ngrdcol, nzm))
-            stats_ta_begin = stats_ta_begin.at[:, interior].set(-rhs_ta[:, interior])
-            stats_ta_mod = stats_ta_mod.at[:, interior].set(
+            stats_ta_begin = jnp.zeros((nzm, ngrdcol))
+            stats_ta_mod = jnp.zeros((nzm, ngrdcol))
+            stats_ta_begin = stats_ta_begin.at[interior, :].set(-rhs_ta[interior, :])
+            stats_ta_mod = stats_ta_mod.at[interior, :].set(
                 (one - gamma_over_implicit_ts)
                 * (
-                    -lhs_ta[1 - grid_dir, :, interior] * xapxbp[:, kp1]
-                    - lhs_ta[1, :, interior] * xapxbp[:, interior]
-                    - lhs_ta[1 + grid_dir, :, interior] * xapxbp[:, km1]
+                    -lhs_ta[interior, :, 1 - grid_dir] * xapxbp[kp1, :]
+                    - lhs_ta[interior, :, 1] * xapxbp[interior, :]
+                    - lhs_ta[interior, :, 1 + grid_dir] * xapxbp[km1, :]
                 )
             )
             stats = stats.begin_budget(name_ta, stats_ta_begin)
             stats = stats.update_budget(name_ta, stats_ta_mod)
 
         if l_dp1_stats:
-            stats_dp1_begin = jnp.zeros((ngrdcol, nzm))
-            stats_dp1_mod = jnp.zeros((ngrdcol, nzm))
-            stats_dp1_begin = stats_dp1_begin.at[:, interior].set(
-                -rhs_term_dp1[:, interior]
+            stats_dp1_begin = jnp.zeros((nzm, ngrdcol))
+            stats_dp1_mod = jnp.zeros((nzm, ngrdcol))
+            stats_dp1_begin = stats_dp1_begin.at[interior, :].set(
+                -rhs_term_dp1[interior, :]
             )
-            stats_dp1_mod = stats_dp1_mod.at[:, interior].set(
+            stats_dp1_mod = stats_dp1_mod.at[interior, :].set(
                 (one - gamma_over_implicit_ts)
-                * (-lhs_term_dp1[:, interior] * xapxbp[:, interior])
+                * (-lhs_term_dp1[interior, :] * xapxbp[interior, :])
             )
             stats = stats.begin_budget(name_dp1, stats_dp1_begin)
             stats = stats.update_budget(name_dp1, stats_dp1_mod)
 
         if l_tp_stats:
-            stats_tmp = jnp.zeros((ngrdcol, nzm))
-            stats_tmp = stats_tmp.at[:, 1:nzm - 1].set(rhs_term_tp[:, 1:nzm - 1])
+            stats_tmp = jnp.zeros((nzm, ngrdcol))
+            stats_tmp = stats_tmp.at[1:nzm - 1, :].set(rhs_term_tp[1:nzm - 1, :])
             stats = stats.update(name_tp, stats_tmp)
         if l_tp1_stats:
-            stats_tmp = jnp.zeros((ngrdcol, nzm))
-            stats_tmp = stats_tmp.at[:, 1:nzm - 1].set(stats_tp1[:, 1:nzm - 1])
+            stats_tmp = jnp.zeros((nzm, ngrdcol))
+            stats_tmp = stats_tmp.at[1:nzm - 1, :].set(stats_tp1[1:nzm - 1, :])
             stats = stats.update(name_tp1, stats_tmp)
         if l_tp2_stats:
-            stats_tmp = jnp.zeros((ngrdcol, nzm))
-            stats_tmp = stats_tmp.at[:, 1:nzm - 1].set(stats_tp2[:, 1:nzm - 1])
+            stats_tmp = jnp.zeros((nzm, ngrdcol))
+            stats_tmp = stats_tmp.at[1:nzm - 1, :].set(stats_tp2[1:nzm - 1, :])
             stats = stats.update(name_tp2, stats_tmp)
         if l_f_stats:
-            stats_tmp = jnp.zeros((ngrdcol, nzm))
-            stats_tmp = stats_tmp.at[:, 1:nzm - 1].set(xpyp_forcing[:, 1:nzm - 1])
+            stats_tmp = jnp.zeros((nzm, ngrdcol))
+            stats_tmp = stats_tmp.at[1:nzm - 1, :].set(xpyp_forcing[1:nzm - 1, :])
             stats = stats.update(name_f, stats_tmp)
 
         return stats
 
     stats = stats.sampled(accumulate_stats)
 
-    rhs = rhs.at[:, gr.k_lb_zm].set(xapxbp[:, gr.k_lb_zm])
-    rhs = rhs.at[:, gr.k_ub_zm].set(threshold)
+    rhs = rhs.at[gr.k_lb_zm, :].set(xapxbp[gr.k_lb_zm, :])
+    rhs = rhs.at[gr.k_ub_zm, :].set(threshold)
     return rhs, stats
 
 
@@ -2487,60 +2488,60 @@ def calc_xp2_xpyp_ta_terms(
           rhs_ta_wprtpsclrp,  & ! For <w'rt'sclr'>
           rhs_ta_wpthlpsclrp    ! For <w'thl'sclr'>
     """
-    lhs_ta_wprtp2 = jnp.zeros((ndiags3, ngrdcol, nzm))
-    lhs_ta_wpthlp2 = jnp.zeros((ndiags3, ngrdcol, nzm))
-    lhs_ta_wprtpthlp = jnp.zeros((ndiags3, ngrdcol, nzm))
-    lhs_ta_wpup2 = jnp.zeros((ndiags3, ngrdcol, nzm))
-    lhs_ta_wpvp2 = jnp.zeros((ndiags3, ngrdcol, nzm))
-    rhs_ta_wprtp2 = jnp.zeros((ngrdcol, nzm))
-    rhs_ta_wpthlp2 = jnp.zeros((ngrdcol, nzm))
-    rhs_ta_wprtpthlp = jnp.zeros((ngrdcol, nzm))
-    rhs_ta_wpup2 = jnp.zeros((ngrdcol, nzm))
-    rhs_ta_wpvp2 = jnp.zeros((ngrdcol, nzm))
+    lhs_ta_wprtp2 = jnp.zeros((nzm, ngrdcol, ndiags3))
+    lhs_ta_wpthlp2 = jnp.zeros((nzm, ngrdcol, ndiags3))
+    lhs_ta_wprtpthlp = jnp.zeros((nzm, ngrdcol, ndiags3))
+    lhs_ta_wpup2 = jnp.zeros((nzm, ngrdcol, ndiags3))
+    lhs_ta_wpvp2 = jnp.zeros((nzm, ngrdcol, ndiags3))
+    rhs_ta_wprtp2 = jnp.zeros((nzm, ngrdcol))
+    rhs_ta_wpthlp2 = jnp.zeros((nzm, ngrdcol))
+    rhs_ta_wprtpthlp = jnp.zeros((nzm, ngrdcol))
+    rhs_ta_wpup2 = jnp.zeros((nzm, ngrdcol))
+    rhs_ta_wpvp2 = jnp.zeros((nzm, ngrdcol))
 
-    lhs_ta_wpsclrp2 = jnp.zeros((ndiags3, ngrdcol, nzm, sclr_dim))
-    lhs_ta_wprtpsclrp = jnp.zeros((ndiags3, ngrdcol, nzm, sclr_dim))
-    lhs_ta_wpthlpsclrp = jnp.zeros((ndiags3, ngrdcol, nzm, sclr_dim))
-    rhs_ta_wpsclrp2 = jnp.zeros((ngrdcol, nzm, sclr_dim))
-    rhs_ta_wprtpsclrp = jnp.zeros((ngrdcol, nzm, sclr_dim))
-    rhs_ta_wpthlpsclrp = jnp.zeros((ngrdcol, nzm, sclr_dim))
+    lhs_ta_wpsclrp2 = jnp.zeros((sclr_dim, nzm, ngrdcol, ndiags3))
+    lhs_ta_wprtpsclrp = jnp.zeros((sclr_dim, nzm, ngrdcol, ndiags3))
+    lhs_ta_wpthlpsclrp = jnp.zeros((sclr_dim, nzm, ngrdcol, ndiags3))
+    rhs_ta_wpsclrp2 = jnp.zeros((sclr_dim, nzm, ngrdcol))
+    rhs_ta_wprtpsclrp = jnp.zeros((sclr_dim, nzm, ngrdcol))
+    rhs_ta_wpthlpsclrp = jnp.zeros((sclr_dim, nzm, ngrdcol))
 
-    coef_wprtp2_implicit = jnp.zeros((ngrdcol, nzt))
-    term_wprtp2_explicit = jnp.zeros((ngrdcol, nzt))
-    coef_wpthlp2_implicit = jnp.zeros((ngrdcol, nzt))
-    term_wpthlp2_explicit = jnp.zeros((ngrdcol, nzt))
-    coef_wprtpthlp_implicit = jnp.zeros((ngrdcol, nzt))
-    term_wprtpthlp_explicit = jnp.zeros((ngrdcol, nzt))
-    coef_wpup2_implicit = jnp.zeros((ngrdcol, nzt))
-    term_wpup2_explicit = jnp.zeros((ngrdcol, nzt))
-    coef_wpvp2_implicit = jnp.zeros((ngrdcol, nzt))
-    term_wpvp2_explicit = jnp.zeros((ngrdcol, nzt))
+    coef_wprtp2_implicit = jnp.zeros((nzt, ngrdcol))
+    term_wprtp2_explicit = jnp.zeros((nzt, ngrdcol))
+    coef_wpthlp2_implicit = jnp.zeros((nzt, ngrdcol))
+    term_wpthlp2_explicit = jnp.zeros((nzt, ngrdcol))
+    coef_wprtpthlp_implicit = jnp.zeros((nzt, ngrdcol))
+    term_wprtpthlp_explicit = jnp.zeros((nzt, ngrdcol))
+    coef_wpup2_implicit = jnp.zeros((nzt, ngrdcol))
+    term_wpup2_explicit = jnp.zeros((nzt, ngrdcol))
+    coef_wpvp2_implicit = jnp.zeros((nzt, ngrdcol))
+    term_wpvp2_explicit = jnp.zeros((nzt, ngrdcol))
 
-    coef_wprtp2_implicit_zm = jnp.zeros((ngrdcol, nzm))
-    term_wprtp2_explicit_zm = jnp.zeros((ngrdcol, nzm))
-    coef_wpthlp2_implicit_zm = jnp.zeros((ngrdcol, nzm))
-    term_wpthlp2_explicit_zm = jnp.zeros((ngrdcol, nzm))
-    coef_wprtpthlp_implicit_zm = jnp.zeros((ngrdcol, nzm))
-    term_wprtpthlp_explicit_zm = jnp.zeros((ngrdcol, nzm))
-    coef_wpup2_implicit_zm = jnp.zeros((ngrdcol, nzm))
-    term_wpup2_explicit_zm = jnp.zeros((ngrdcol, nzm))
-    coef_wpvp2_implicit_zm = jnp.zeros((ngrdcol, nzm))
-    term_wpvp2_explicit_zm = jnp.zeros((ngrdcol, nzm))
+    coef_wprtp2_implicit_zm = jnp.zeros((nzm, ngrdcol))
+    term_wprtp2_explicit_zm = jnp.zeros((nzm, ngrdcol))
+    coef_wpthlp2_implicit_zm = jnp.zeros((nzm, ngrdcol))
+    term_wpthlp2_explicit_zm = jnp.zeros((nzm, ngrdcol))
+    coef_wprtpthlp_implicit_zm = jnp.zeros((nzm, ngrdcol))
+    term_wprtpthlp_explicit_zm = jnp.zeros((nzm, ngrdcol))
+    coef_wpup2_implicit_zm = jnp.zeros((nzm, ngrdcol))
+    term_wpup2_explicit_zm = jnp.zeros((nzm, ngrdcol))
+    coef_wpvp2_implicit_zm = jnp.zeros((nzm, ngrdcol))
+    term_wpvp2_explicit_zm = jnp.zeros((nzm, ngrdcol))
 
-    sgn_t_vel_rtp2 = jnp.zeros((ngrdcol, nzm))
-    sgn_t_vel_thlp2 = jnp.zeros((ngrdcol, nzm))
-    sgn_t_vel_rtpthlp = jnp.zeros((ngrdcol, nzm))
-    sgn_t_vel_up2 = jnp.zeros((ngrdcol, nzm))
-    sgn_t_vel_vp2 = jnp.zeros((ngrdcol, nzm))
-    sgn_t_vel_rtp2_zt = jnp.zeros((ngrdcol, nzt))
-    sgn_t_vel_thlp2_zt = jnp.zeros((ngrdcol, nzt))
-    sgn_t_vel_rtpthlp_zt = jnp.zeros((ngrdcol, nzt))
+    sgn_t_vel_rtp2 = jnp.zeros((nzm, ngrdcol))
+    sgn_t_vel_thlp2 = jnp.zeros((nzm, ngrdcol))
+    sgn_t_vel_rtpthlp = jnp.zeros((nzm, ngrdcol))
+    sgn_t_vel_up2 = jnp.zeros((nzm, ngrdcol))
+    sgn_t_vel_vp2 = jnp.zeros((nzm, ngrdcol))
+    sgn_t_vel_rtp2_zt = jnp.zeros((nzt, ngrdcol))
+    sgn_t_vel_thlp2_zt = jnp.zeros((nzt, ngrdcol))
+    sgn_t_vel_rtpthlp_zt = jnp.zeros((nzt, ngrdcol))
 
     a1_coef = one / (one - sigma_sqd_w)
     a1_coef_zt = jnp.maximum(zm2zt(nzm, nzt, ngrdcol, gr, a1_coef), zero_threshold)
-    wp_coef = (one - one_third * beta[:, None]) * a1_coef ** 2 * wp3_on_wp2 / wp2
+    wp_coef = (one - one_third * beta[None, :]) * a1_coef ** 2 * wp3_on_wp2 / wp2
     wp_coef_zt = (
-        (one - one_third * beta[:, None])
+        (one - one_third * beta[None, :])
         * a1_coef_zt ** 2 * wp3_on_wp2_zt / wp2_zt
     )
 
@@ -2594,54 +2595,54 @@ def calc_xp2_xpyp_ta_terms(
 
         if l_scalar_calc:
             for sclr in range(sclr_dim):
-                term_s = jnp.zeros((ngrdcol, nzt))
-                term_s_zm = jnp.zeros((ngrdcol, nzm))
-                sgn = jnp.zeros((ngrdcol, nzm))
+                term_s = jnp.zeros((nzt, ngrdcol))
+                term_s_zm = jnp.zeros((nzm, ngrdcol))
+                sgn = jnp.zeros((nzm, ngrdcol))
                 if l_upwind_xpyp_ta:
-                    term_s_zm = zt2zm(nzm, nzt, ngrdcol, gr, wpsclrp2[:, :, sclr])
-                    sgn = jnp.where(term_s_zm * sclrp2[:, :, sclr] < zero, -one, one)
+                    term_s_zm = zt2zm(nzm, nzt, ngrdcol, gr, wpsclrp2[sclr, :, :])
+                    sgn = jnp.where(term_s_zm * sclrp2[sclr, :, :] < zero, -one, one)
                 else:
-                    term_s = wpsclrp2[:, :, sclr]
+                    term_s = wpsclrp2[sclr, :, :]
                 rhs_s = xpyp_term_ta_pdf_rhs(
                     nzm, nzt, ngrdcol, gr, term_s,
                     rho_ds_zt, rho_ds_zm, invrs_rho_ds_zm,
                     l_upwind_xpyp_ta, sgn, term_s_zm,
                 )
-                rhs_ta_wpsclrp2 = rhs_ta_wpsclrp2.at[:, :, sclr].set(rhs_s)
+                rhs_ta_wpsclrp2 = rhs_ta_wpsclrp2.at[sclr, :, :].set(rhs_s)
 
-                term_s = jnp.zeros((ngrdcol, nzt))
-                term_s_zm = jnp.zeros((ngrdcol, nzm))
+                term_s = jnp.zeros((nzt, ngrdcol))
+                term_s_zm = jnp.zeros((nzm, ngrdcol))
                 if l_upwind_xpyp_ta:
-                    term_s_zm = zt2zm(nzm, nzt, ngrdcol, gr, wpsclrprtp[:, :, sclr])
-                    sgn = jnp.where(term_s_zm * sclrprtp[:, :, sclr] < zero, -one, one)
+                    term_s_zm = zt2zm(nzm, nzt, ngrdcol, gr, wpsclrprtp[sclr, :, :])
+                    sgn = jnp.where(term_s_zm * sclrprtp[sclr, :, :] < zero, -one, one)
                 else:
-                    term_s = wpsclrprtp[:, :, sclr]
+                    term_s = wpsclrprtp[sclr, :, :]
                 rhs_s = xpyp_term_ta_pdf_rhs(
                     nzm, nzt, ngrdcol, gr, term_s,
                     rho_ds_zt, rho_ds_zm, invrs_rho_ds_zm,
                     l_upwind_xpyp_ta, sgn, term_s_zm,
                 )
-                rhs_ta_wprtpsclrp = rhs_ta_wprtpsclrp.at[:, :, sclr].set(rhs_s)
+                rhs_ta_wprtpsclrp = rhs_ta_wprtpsclrp.at[sclr, :, :].set(rhs_s)
 
-                term_s = jnp.zeros((ngrdcol, nzt))
-                term_s_zm = jnp.zeros((ngrdcol, nzm))
+                term_s = jnp.zeros((nzt, ngrdcol))
+                term_s_zm = jnp.zeros((nzm, ngrdcol))
                 if l_upwind_xpyp_ta:
-                    term_s_zm = zt2zm(nzm, nzt, ngrdcol, gr, wpsclrpthlp[:, :, sclr])
-                    sgn = jnp.where(term_s_zm * sclrpthlp[:, :, sclr] < zero, -one, one)
+                    term_s_zm = zt2zm(nzm, nzt, ngrdcol, gr, wpsclrpthlp[sclr, :, :])
+                    sgn = jnp.where(term_s_zm * sclrpthlp[sclr, :, :] < zero, -one, one)
                 else:
-                    term_s = wpsclrpthlp[:, :, sclr]
+                    term_s = wpsclrpthlp[sclr, :, :]
                 rhs_s = xpyp_term_ta_pdf_rhs(
                     nzm, nzt, ngrdcol, gr, term_s,
                     rho_ds_zt, rho_ds_zm, invrs_rho_ds_zm,
                     l_upwind_xpyp_ta, sgn, term_s_zm,
                 )
-                rhs_ta_wpthlpsclrp = rhs_ta_wpthlpsclrp.at[:, :, sclr].set(rhs_s)
+                rhs_ta_wpthlpsclrp = rhs_ta_wpthlpsclrp.at[sclr, :, :].set(rhs_s)
     else:
         if iiPDF_type == iiPDF_ADG1:
             def centered_diagnostics(previous):
                 """Compute centered coefficients used by physics or sampled diagnostics."""
                 (coef_wprtp2_implicit, coef_wprtpthlp_implicit, coef_wpthlp2_implicit) = previous
-                coef_wprtp2_implicit = one_third * beta[:, None] * a1_coef_zt * wp3_on_wp2_zt
+                coef_wprtp2_implicit = one_third * beta[None, :] * a1_coef_zt * wp3_on_wp2_zt
                 coef_wpthlp2_implicit = coef_wprtp2_implicit
                 coef_wprtpthlp_implicit = coef_wprtp2_implicit
 
@@ -2656,7 +2657,7 @@ def calc_xp2_xpyp_ta_terms(
                 l_required=not l_upwind_xpyp_ta,
             )
             if l_upwind_xpyp_ta:
-                coef_wprtp2_implicit_zm = one_third * beta[:, None] * a1_coef * wp3_on_wp2
+                coef_wprtp2_implicit_zm = one_third * beta[None, :] * a1_coef * wp3_on_wp2
                 sgn_t_vel_rtp2 = jnp.where(wp3_on_wp2 < zero, -one, one)
 
             if not l_godunov_upwind_xpyp_ta:
@@ -2666,7 +2667,7 @@ def calc_xp2_xpyp_ta_terms(
                     l_upwind_xpyp_ta, sgn_t_vel_rtp2, coef_wprtp2_implicit_zm,
                 )
             else:
-                coef_wprtp2_implicit = one_third * beta[:, None] * a1_coef_zt * wp3_on_wp2_zt
+                coef_wprtp2_implicit = one_third * beta[None, :] * a1_coef_zt * wp3_on_wp2_zt
                 coef_wpthlp2_implicit = coef_wprtp2_implicit
                 coef_wprtpthlp_implicit = coef_wprtp2_implicit
                 lhs_ta_wprtp2 = xpyp_term_ta_pdf_lhs_godunov(
@@ -2677,14 +2678,14 @@ def calc_xp2_xpyp_ta_terms(
             lhs_ta_wprtpthlp = lhs_ta_wprtp2
             if l_scalar_calc:
                 lhs_ta_wpsclrp2 = jnp.broadcast_to(
-                    lhs_ta_wprtp2[:, :, :, None],
-                    (ndiags3, ngrdcol, nzm, sclr_dim),
+                    lhs_ta_wprtp2[None, :, :, :],
+                    (sclr_dim, nzm, ngrdcol, ndiags3),
                 )
                 lhs_ta_wprtpsclrp = lhs_ta_wpsclrp2
                 lhs_ta_wpthlpsclrp = lhs_ta_wpsclrp2
 
-            wprtp_zt = jnp.zeros((ngrdcol, nzt))
-            wpthlp_zt = jnp.zeros((ngrdcol, nzt))
+            wprtp_zt = jnp.zeros((nzt, ngrdcol))
+            wpthlp_zt = jnp.zeros((nzt, ngrdcol))
             def centered_diagnostics(previous):
                 """Compute centered coefficients used by physics or sampled diagnostics."""
                 (
@@ -2772,87 +2773,87 @@ def calc_xp2_xpyp_ta_terms(
 
             if l_scalar_calc:
                 if not l_upwind_xpyp_ta:
-                    wpsclrp_zt = jnp.zeros((ngrdcol, nzt, sclr_dim))
+                    wpsclrp_zt = jnp.zeros((sclr_dim, nzt, ngrdcol))
                     for sclr in range(sclr_dim):
                         wpsclrp_s = zm2zt(
-                            nzm, nzt, ngrdcol, gr, wpsclrp[:, :, sclr],
+                            nzm, nzt, ngrdcol, gr, wpsclrp[sclr, :, :],
                         )
-                        wpsclrp_zt = wpsclrp_zt.at[:, :, sclr].set(wpsclrp_s)
+                        wpsclrp_zt = wpsclrp_zt.at[sclr, :, :].set(wpsclrp_s)
                 else:
-                    wpsclrp_zt = jnp.zeros((ngrdcol, nzt, sclr_dim))
+                    wpsclrp_zt = jnp.zeros((sclr_dim, nzt, ngrdcol))
 
                 for sclr in range(sclr_dim):
                     if l_upwind_xpyp_ta:
-                        term_s_zm = wp_coef * wpsclrp[:, :, sclr] ** 2
+                        term_s_zm = wp_coef * wpsclrp[sclr, :, :] ** 2
                         sgn = jnp.where(wp3_on_wp2 < zero, -one, one)
-                        term_s = jnp.zeros((ngrdcol, nzt))
+                        term_s = jnp.zeros((nzt, ngrdcol))
                     else:
-                        term_s = wp_coef_zt * wpsclrp_zt[:, :, sclr] ** 2
-                        term_s_zm = jnp.zeros((ngrdcol, nzm))
-                        sgn = jnp.zeros((ngrdcol, nzm))
+                        term_s = wp_coef_zt * wpsclrp_zt[sclr, :, :] ** 2
+                        term_s_zm = jnp.zeros((nzm, ngrdcol))
+                        sgn = jnp.zeros((nzm, ngrdcol))
                     if not l_godunov_upwind_xpyp_ta:
                         rhs_s = xpyp_term_ta_pdf_rhs(
                             nzm, nzt, ngrdcol, gr, term_s,
                             rho_ds_zt, rho_ds_zm, invrs_rho_ds_zm,
                             l_upwind_xpyp_ta, sgn, term_s_zm,
                         )
-                        rhs_ta_wpsclrp2 = rhs_ta_wpsclrp2.at[:, :, sclr].set(rhs_s)
+                        rhs_ta_wpsclrp2 = rhs_ta_wpsclrp2.at[sclr, :, :].set(rhs_s)
                     else:
-                        term_s_zm = wpsclrp[:, :, sclr] ** 2
+                        term_s_zm = wpsclrp[sclr, :, :] ** 2
                         sgn_zt = jnp.where(wp_coef_zt < zero, -one, one)
                         rhs_s = xpyp_term_ta_pdf_rhs_godunov(
                             nzm, nzt, ngrdcol, gr, term_s_zm,
                             invrs_rho_ds_zm, sgn_zt, rho_ds_zm,
                         )
-                        rhs_ta_wpsclrp2 = rhs_ta_wpsclrp2.at[:, :, sclr].set(rhs_s)
+                        rhs_ta_wpsclrp2 = rhs_ta_wpsclrp2.at[sclr, :, :].set(rhs_s)
 
                     if l_upwind_xpyp_ta:
-                        term_s_zm = wp_coef * wpsclrp[:, :, sclr] * wprtp
+                        term_s_zm = wp_coef * wpsclrp[sclr, :, :] * wprtp
                         sgn = jnp.where(wp3_on_wp2 < zero, -one, one)
-                        term_s = jnp.zeros((ngrdcol, nzt))
+                        term_s = jnp.zeros((nzt, ngrdcol))
                     else:
-                        term_s = wp_coef_zt * wpsclrp_zt[:, :, sclr] * wprtp_zt
-                        term_s_zm = jnp.zeros((ngrdcol, nzm))
-                        sgn = jnp.zeros((ngrdcol, nzm))
+                        term_s = wp_coef_zt * wpsclrp_zt[sclr, :, :] * wprtp_zt
+                        term_s_zm = jnp.zeros((nzm, ngrdcol))
+                        sgn = jnp.zeros((nzm, ngrdcol))
                     if not l_godunov_upwind_xpyp_ta:
                         rhs_s = xpyp_term_ta_pdf_rhs(
                             nzm, nzt, ngrdcol, gr, term_s,
                             rho_ds_zt, rho_ds_zm, invrs_rho_ds_zm,
                             l_upwind_xpyp_ta, sgn, term_s_zm,
                         )
-                        rhs_ta_wprtpsclrp = rhs_ta_wprtpsclrp.at[:, :, sclr].set(rhs_s)
+                        rhs_ta_wprtpsclrp = rhs_ta_wprtpsclrp.at[sclr, :, :].set(rhs_s)
                     else:
-                        term_s_zm = wpsclrp[:, :, sclr] * wprtp
+                        term_s_zm = wpsclrp[sclr, :, :] * wprtp
                         sgn_zt = jnp.where(wp_coef_zt < zero, -one, one)
                         rhs_s = xpyp_term_ta_pdf_rhs_godunov(
                             nzm, nzt, ngrdcol, gr, term_s_zm,
                             invrs_rho_ds_zm, sgn_zt, rho_ds_zm,
                         )
-                        rhs_ta_wprtpsclrp = rhs_ta_wprtpsclrp.at[:, :, sclr].set(rhs_s)
+                        rhs_ta_wprtpsclrp = rhs_ta_wprtpsclrp.at[sclr, :, :].set(rhs_s)
 
                     if l_upwind_xpyp_ta:
-                        term_s_zm = wp_coef * wpsclrp[:, :, sclr] * wpthlp
+                        term_s_zm = wp_coef * wpsclrp[sclr, :, :] * wpthlp
                         sgn = jnp.where(wp3_on_wp2 < zero, -one, one)
-                        term_s = jnp.zeros((ngrdcol, nzt))
+                        term_s = jnp.zeros((nzt, ngrdcol))
                     else:
-                        term_s = wp_coef_zt * wpsclrp_zt[:, :, sclr] * wpthlp_zt
-                        term_s_zm = jnp.zeros((ngrdcol, nzm))
-                        sgn = jnp.zeros((ngrdcol, nzm))
+                        term_s = wp_coef_zt * wpsclrp_zt[sclr, :, :] * wpthlp_zt
+                        term_s_zm = jnp.zeros((nzm, ngrdcol))
+                        sgn = jnp.zeros((nzm, ngrdcol))
                     if not l_godunov_upwind_xpyp_ta:
                         rhs_s = xpyp_term_ta_pdf_rhs(
                             nzm, nzt, ngrdcol, gr, term_s,
                             rho_ds_zt, rho_ds_zm, invrs_rho_ds_zm,
                             l_upwind_xpyp_ta, sgn, term_s_zm,
                         )
-                        rhs_ta_wpthlpsclrp = rhs_ta_wpthlpsclrp.at[:, :, sclr].set(rhs_s)
+                        rhs_ta_wpthlpsclrp = rhs_ta_wpthlpsclrp.at[sclr, :, :].set(rhs_s)
                     else:
-                        term_s_zm = wpsclrp[:, :, sclr] * wpthlp
+                        term_s_zm = wpsclrp[sclr, :, :] * wpthlp
                         sgn_zt = jnp.where(wp_coef_zt < zero, -one, one)
                         rhs_s = xpyp_term_ta_pdf_rhs_godunov(
                             nzm, nzt, ngrdcol, gr, term_s_zm,
                             invrs_rho_ds_zm, sgn_zt, rho_ds_zm,
                         )
-                        rhs_ta_wpthlpsclrp = rhs_ta_wpthlpsclrp.at[:, :, sclr].set(rhs_s)
+                        rhs_ta_wpthlpsclrp = rhs_ta_wpthlpsclrp.at[sclr, :, :].set(rhs_s)
         elif iiPDF_type == iiPDF_new:
             def centered_diagnostics(previous):
                 """Compute centered coefficients used by physics or sampled diagnostics."""
@@ -3123,16 +3124,16 @@ def calc_xp2_xpyp_ta_terms(
 
             if l_scalar_calc:
                 for sclr in range(sclr_dim):
-                    coef_s = jnp.zeros((ngrdcol, nzt))
-                    term_s = jnp.zeros((ngrdcol, nzt))
-                    coef_s_zm = jnp.zeros((ngrdcol, nzm))
-                    term_s_zm = jnp.zeros((ngrdcol, nzm))
-                    sgn = jnp.zeros((ngrdcol, nzm))
+                    coef_s = jnp.zeros((nzt, ngrdcol))
+                    term_s = jnp.zeros((nzt, ngrdcol))
+                    coef_s_zm = jnp.zeros((nzm, ngrdcol))
+                    term_s_zm = jnp.zeros((nzm, ngrdcol))
+                    sgn = jnp.zeros((nzm, ngrdcol))
                     def centered_diagnostics(previous):
                         """Compute centered coefficients used by physics or sampled diagnostics."""
                         (coef_s, term_s) = previous
-                        coef_s = pdf_implicit_coefs_terms.coef_wpsclrp2_implicit[:, :, sclr]
-                        term_s = pdf_implicit_coefs_terms.term_wpsclrp2_explicit[:, :, sclr]
+                        coef_s = pdf_implicit_coefs_terms.coef_wpsclrp2_implicit[sclr, :, :]
+                        term_s = pdf_implicit_coefs_terms.term_wpsclrp2_explicit[sclr, :, :]
 
                         return coef_s, term_s
 
@@ -3144,15 +3145,15 @@ def calc_xp2_xpyp_ta_terms(
                     if l_upwind_xpyp_ta:
                         coef_s_zm = zt2zm(
                             nzm, nzt, ngrdcol, gr,
-                            pdf_implicit_coefs_terms.coef_wpsclrp2_implicit[:, :, sclr],
+                            pdf_implicit_coefs_terms.coef_wpsclrp2_implicit[sclr, :, :],
                         )
                         term_s_zm = zt2zm(
                             nzm, nzt, ngrdcol, gr,
-                            pdf_implicit_coefs_terms.term_wpsclrp2_explicit[:, :, sclr],
+                            pdf_implicit_coefs_terms.term_wpsclrp2_explicit[sclr, :, :],
                         )
                         sgn = jnp.where(
-                            (coef_s_zm * sclrp2[:, :, sclr] + term_s_zm)
-                            * sclrp2[:, :, sclr] < zero,
+                            (coef_s_zm * sclrp2[sclr, :, :] + term_s_zm)
+                            * sclrp2[sclr, :, :] < zero,
                             -one,
                             one,
                         )
@@ -3166,19 +3167,19 @@ def calc_xp2_xpyp_ta_terms(
                         rho_ds_zt, rho_ds_zm, invrs_rho_ds_zm,
                         l_upwind_xpyp_ta, sgn, term_s_zm,
                     )
-                    lhs_ta_wpsclrp2 = lhs_ta_wpsclrp2.at[:, :, :, sclr].set(lhs_s)
-                    rhs_ta_wpsclrp2 = rhs_ta_wpsclrp2.at[:, :, sclr].set(rhs_s)
+                    lhs_ta_wpsclrp2 = lhs_ta_wpsclrp2.at[sclr, :, :, :].set(lhs_s)
+                    rhs_ta_wpsclrp2 = rhs_ta_wpsclrp2.at[sclr, :, :].set(rhs_s)
 
-                    coef_s = jnp.zeros((ngrdcol, nzt))
-                    term_s = jnp.zeros((ngrdcol, nzt))
-                    coef_s_zm = jnp.zeros((ngrdcol, nzm))
-                    term_s_zm = jnp.zeros((ngrdcol, nzm))
-                    sgn = jnp.zeros((ngrdcol, nzm))
+                    coef_s = jnp.zeros((nzt, ngrdcol))
+                    term_s = jnp.zeros((nzt, ngrdcol))
+                    coef_s_zm = jnp.zeros((nzm, ngrdcol))
+                    term_s_zm = jnp.zeros((nzm, ngrdcol))
+                    sgn = jnp.zeros((nzm, ngrdcol))
                     def centered_diagnostics(previous):
                         """Compute centered coefficients used by physics or sampled diagnostics."""
                         (coef_s, term_s) = previous
-                        coef_s = pdf_implicit_coefs_terms.coef_wprtpsclrp_implicit[:, :, sclr]
-                        term_s = pdf_implicit_coefs_terms.term_wprtpsclrp_explicit[:, :, sclr]
+                        coef_s = pdf_implicit_coefs_terms.coef_wprtpsclrp_implicit[sclr, :, :]
+                        term_s = pdf_implicit_coefs_terms.term_wprtpsclrp_explicit[sclr, :, :]
 
                         return coef_s, term_s
 
@@ -3190,15 +3191,15 @@ def calc_xp2_xpyp_ta_terms(
                     if l_upwind_xpyp_ta:
                         coef_s_zm = zt2zm(
                             nzm, nzt, ngrdcol, gr,
-                            pdf_implicit_coefs_terms.coef_wprtpsclrp_implicit[:, :, sclr],
+                            pdf_implicit_coefs_terms.coef_wprtpsclrp_implicit[sclr, :, :],
                         )
                         term_s_zm = zt2zm(
                             nzm, nzt, ngrdcol, gr,
-                            pdf_implicit_coefs_terms.term_wprtpsclrp_explicit[:, :, sclr],
+                            pdf_implicit_coefs_terms.term_wprtpsclrp_explicit[sclr, :, :],
                         )
                         sgn = jnp.where(
-                            (coef_s_zm * sclrprtp[:, :, sclr] + term_s_zm)
-                            * sclrprtp[:, :, sclr] < zero,
+                            (coef_s_zm * sclrprtp[sclr, :, :] + term_s_zm)
+                            * sclrprtp[sclr, :, :] < zero,
                             -one,
                             one,
                         )
@@ -3212,19 +3213,19 @@ def calc_xp2_xpyp_ta_terms(
                         rho_ds_zt, rho_ds_zm, invrs_rho_ds_zm,
                         l_upwind_xpyp_ta, sgn, term_s_zm,
                     )
-                    lhs_ta_wprtpsclrp = lhs_ta_wprtpsclrp.at[:, :, :, sclr].set(lhs_s)
-                    rhs_ta_wprtpsclrp = rhs_ta_wprtpsclrp.at[:, :, sclr].set(rhs_s)
+                    lhs_ta_wprtpsclrp = lhs_ta_wprtpsclrp.at[sclr, :, :, :].set(lhs_s)
+                    rhs_ta_wprtpsclrp = rhs_ta_wprtpsclrp.at[sclr, :, :].set(rhs_s)
 
-                    coef_s = jnp.zeros((ngrdcol, nzt))
-                    term_s = jnp.zeros((ngrdcol, nzt))
-                    coef_s_zm = jnp.zeros((ngrdcol, nzm))
-                    term_s_zm = jnp.zeros((ngrdcol, nzm))
-                    sgn = jnp.zeros((ngrdcol, nzm))
+                    coef_s = jnp.zeros((nzt, ngrdcol))
+                    term_s = jnp.zeros((nzt, ngrdcol))
+                    coef_s_zm = jnp.zeros((nzm, ngrdcol))
+                    term_s_zm = jnp.zeros((nzm, ngrdcol))
+                    sgn = jnp.zeros((nzm, ngrdcol))
                     def centered_diagnostics(previous):
                         """Compute centered coefficients used by physics or sampled diagnostics."""
                         (coef_s, term_s) = previous
-                        coef_s = pdf_implicit_coefs_terms.coef_wpthlpsclrp_implicit[:, :, sclr]
-                        term_s = pdf_implicit_coefs_terms.term_wpthlpsclrp_explicit[:, :, sclr]
+                        coef_s = pdf_implicit_coefs_terms.coef_wpthlpsclrp_implicit[sclr, :, :]
+                        term_s = pdf_implicit_coefs_terms.term_wpthlpsclrp_explicit[sclr, :, :]
 
                         return coef_s, term_s
 
@@ -3236,15 +3237,15 @@ def calc_xp2_xpyp_ta_terms(
                     if l_upwind_xpyp_ta:
                         coef_s_zm = zt2zm(
                             nzm, nzt, ngrdcol, gr,
-                            pdf_implicit_coefs_terms.coef_wpthlpsclrp_implicit[:, :, sclr],
+                            pdf_implicit_coefs_terms.coef_wpthlpsclrp_implicit[sclr, :, :],
                         )
                         term_s_zm = zt2zm(
                             nzm, nzt, ngrdcol, gr,
-                            pdf_implicit_coefs_terms.term_wpthlpsclrp_explicit[:, :, sclr],
+                            pdf_implicit_coefs_terms.term_wpthlpsclrp_explicit[sclr, :, :],
                         )
                         sgn = jnp.where(
-                            (coef_s_zm * sclrpthlp[:, :, sclr] + term_s_zm)
-                            * sclrpthlp[:, :, sclr] < zero,
+                            (coef_s_zm * sclrpthlp[sclr, :, :] + term_s_zm)
+                            * sclrpthlp[sclr, :, :] < zero,
                             -one,
                             one,
                         )
@@ -3258,12 +3259,12 @@ def calc_xp2_xpyp_ta_terms(
                         rho_ds_zt, rho_ds_zm, invrs_rho_ds_zm,
                         l_upwind_xpyp_ta, sgn, term_s_zm,
                     )
-                    lhs_ta_wpthlpsclrp = lhs_ta_wpthlpsclrp.at[:, :, :, sclr].set(lhs_s)
-                    rhs_ta_wpthlpsclrp = rhs_ta_wpthlpsclrp.at[:, :, sclr].set(rhs_s)
+                    lhs_ta_wpthlpsclrp = lhs_ta_wpthlpsclrp.at[sclr, :, :, :].set(lhs_s)
+                    rhs_ta_wpthlpsclrp = rhs_ta_wpthlpsclrp.at[sclr, :, :].set(rhs_s)
 
     if iiPDF_type != iiPDF_new_hybrid:
         if l_upwind_xpyp_ta:
-            coef_wpup2_implicit_zm = one_third * beta[:, None] * a1_coef * wp3_on_wp2
+            coef_wpup2_implicit_zm = one_third * beta[None, :] * a1_coef * wp3_on_wp2
             coef_wpvp2_implicit_zm = coef_wpup2_implicit_zm
             term_wpup2_explicit_zm = wp_coef * upwp ** 2
             term_wpvp2_explicit_zm = wp_coef * vpwp ** 2
@@ -3272,7 +3273,7 @@ def calc_xp2_xpyp_ta_terms(
         else:
             upwp_zt = zm2zt(nzm, nzt, ngrdcol, gr, upwp)
             vpwp_zt = zm2zt(nzm, nzt, ngrdcol, gr, vpwp)
-            coef_wpup2_implicit = one_third * beta[:, None] * a1_coef_zt * wp3_on_wp2_zt
+            coef_wpup2_implicit = one_third * beta[None, :] * a1_coef_zt * wp3_on_wp2_zt
             coef_wpvp2_implicit = coef_wpup2_implicit
             term_wpup2_explicit = wp_coef_zt * upwp_zt ** 2
             term_wpvp2_explicit = wp_coef_zt * vpwp_zt ** 2
@@ -3372,15 +3373,15 @@ def term_tp_rhs(nzm, nzt, ngrdcol, xam, xbm, wpxbp, wpxap, invrs_dzm):
           rhs
     """
     del nzt
-    rhs = jnp.zeros((ngrdcol, nzm))
+    rhs = jnp.zeros((nzm, ngrdcol))
     interior = slice(1, nzm - 1)
-    rhs = rhs.at[:, interior].set(
-        -wpxbp[:, interior]
-        * invrs_dzm[:, interior]
-        * (xam[:, 1:] - xam[:, :-1])
-        - wpxap[:, interior]
-        * invrs_dzm[:, interior]
-        * (xbm[:, 1:] - xbm[:, :-1])
+    rhs = rhs.at[interior, :].set(
+        -wpxbp[interior, :]
+        * invrs_dzm[interior, :]
+        * (xam[1:, :] - xam[:-1, :])
+        - wpxap[interior, :]
+        * invrs_dzm[interior, :]
+        * (xbm[1:, :] - xbm[:-1, :])
     )
     return rhs
 
@@ -3450,14 +3451,14 @@ def term_dp1_lhs(nzm, ngrdcol, gr, Cn, invrs_tau_zm):
         real( kind = core_rknd ), dimension(ngrdcol,nzm) :: &
           lhs
     """
-    lhs = jnp.zeros((ngrdcol, nzm))
+    lhs = jnp.zeros((nzm, ngrdcol))
     interior = slice(1, nzm - 1)
     # Momentum main diagonal: [ x xapxbp(k,<t+1>) ]
-    lhs = lhs.at[:, interior].set(Cn[:, interior] * invrs_tau_zm[:, interior])
+    lhs = lhs.at[interior, :].set(Cn[interior, :] * invrs_tau_zm[interior, :])
     # Set lower boundary to 0
-    lhs = lhs.at[:, gr.k_lb_zm].set(zero)
+    lhs = lhs.at[gr.k_lb_zm, :].set(zero)
     # Set upper boundary to 0
-    lhs = lhs.at[:, gr.k_ub_zm].set(zero)
+    lhs = lhs.at[gr.k_ub_zm, :].set(zero)
     return lhs
 
 
@@ -3519,7 +3520,7 @@ def term_dp1_rhs(nzm, ngrdcol, Cn, invrs_tau_zm, threshold):
           rhs
     """
     del ngrdcol
-    rhs = Cn[:, :nzm] * invrs_tau_zm[:, :nzm] * threshold
+    rhs = Cn[:nzm, :] * invrs_tau_zm[:nzm, :] * threshold
     return rhs
 
 
@@ -3624,18 +3625,18 @@ def term_pr1(nzm, ngrdcol, C4, C14, xbp2, wp2, invrs_tau_C4_zm, invrs_tau_C14_zm
         real( kind = core_rknd ), dimension(ngrdcol,nzm), intent(out) :: &
           rhs
     """
-    rhs = jnp.zeros((ngrdcol, nzm))
+    rhs = jnp.zeros((nzm, ngrdcol))
     interior = slice(1, nzm - 1)
-    rhs = rhs.at[:, interior].set(
+    rhs = rhs.at[interior, :].set(
         one_third
-        * C4[:, None]
-        * (xbp2[:, interior] + wp2[:, interior])
-        * invrs_tau_C4_zm[:, interior]
+        * C4[None, :]
+        * (xbp2[interior, :] + wp2[interior, :])
+        * invrs_tau_C4_zm[interior, :]
         - one_third
-        * C14[:, None]
-        * (xbp2[:, interior] + wp2[:, interior])
-        * invrs_tau_C14_zm[:, interior]
-        + C14[:, None] * invrs_tau_C14_zm[:, interior] * w_tol_sqd
+        * C14[None, :]
+        * (xbp2[interior, :] + wp2[interior, :])
+        * invrs_tau_C14_zm[interior, :]
+        + C14[None, :] * invrs_tau_C14_zm[interior, :] * w_tol_sqd
     )
     return rhs
 
@@ -3716,23 +3717,23 @@ def term_pr2(
           rhs_pr2
     """
     del nzt
-    rhs_pr2 = jnp.zeros((ngrdcol, nzm))
+    rhs_pr2 = jnp.zeros((nzm, ngrdcol))
     interior = slice(1, nzm - 1)
     rhs_pr2_interior = two_thirds * (
-        C_uu_buoy[:, None]
-        * (grav / thv_ds_zm[:, interior])
-        * wpthvp[:, interior]
-        + C_uu_shr[:, None]
+        C_uu_buoy[None, :]
+        * (grav / thv_ds_zm[interior, :])
+        * wpthvp[interior, :]
+        + C_uu_shr[None, :]
         * (
-            -upwp[:, interior]
-            * gr.invrs_dzm[:, interior]
-            * (um[:, 1:] - um[:, :-1])
-            - vpwp[:, interior]
-            * gr.invrs_dzm[:, interior]
-            * (vm[:, 1:] - vm[:, :-1])
+            -upwp[interior, :]
+            * gr.invrs_dzm[interior, :]
+            * (um[1:, :] - um[:-1, :])
+            - vpwp[interior, :]
+            * gr.invrs_dzm[interior, :]
+            * (vm[1:, :] - vm[:-1, :])
         )
     )
-    rhs_pr2 = rhs_pr2.at[:, interior].set(
+    rhs_pr2 = rhs_pr2.at[interior, :].set(
         jnp.maximum(rhs_pr2_interior, zero_threshold)
     )
     # Added by dschanen for ticket #36
@@ -3881,8 +3882,8 @@ def update_xp2_mc(
           rtpthlp_mc    !Tendency of <rt'thl'> due to evaporation [K*(kg/kg)/s]
     """
 
-    precip_frac_double_delta = jnp.zeros((ngrdcol, nzt))
-    precip_frac_double_delta = precip_frac_double_delta.at[:, gr.k_ub_zt].set(zero)
+    precip_frac_double_delta = jnp.zeros((nzt, ngrdcol))
+    precip_frac_double_delta = precip_frac_double_delta.at[gr.k_ub_zt, :].set(zero)
     step = -int(gr.grid_dir_indx)
     start = int(gr.k_ub_zt) - int(gr.grid_dir_indx)
     stop = int(gr.k_lb_zt)
@@ -3891,8 +3892,8 @@ def update_xp2_mc(
 
     def precip_frac_step(next_col, k):
         col = jnp.where(
-            cloud_frac[:, k] > cloud_frac_min,
-            cloud_frac[:, k],
+            cloud_frac[k, :] > cloud_frac_min,
+            cloud_frac[k, :],
             next_col,
         )
         return col, col
@@ -3901,10 +3902,9 @@ def update_xp2_mc(
         precip_frac_step,
         jnp.zeros((ngrdcol,)),
         ks,
+        unroll=VERTICAL_UNROLL,
     )
-    precip_frac_double_delta = precip_frac_double_delta.at[:, ks].set(
-        jnp.swapaxes(precip_cols, 0, 1)
-    )
+    precip_frac_double_delta = precip_frac_double_delta.at[ks, :].set(precip_cols)
 
     pf_const = jnp.where(
         precip_frac_double_delta > cloud_frac_min,

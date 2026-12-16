@@ -50,9 +50,9 @@ def test_inverse_normal_matches_source_literal_precision(tmp_path):
     reference = np.fromstring(
         subprocess.check_output([str(executable)], text=True), sep=" "
     )
-    uniform = jnp.asarray(probabilities, dtype=jnp.float64).reshape(1, 1, 1, 8)
+    uniform = jnp.asarray(probabilities, dtype=jnp.float64).reshape(8, 1, 1, 1, order='F')
     for run in (cdfnorminv, jax.jit(cdfnorminv, static_argnums=(0, 1, 2, 3))):
-        result = np.asarray(run(8, 1, 1, 1, uniform)).reshape(-1)
+        result = np.asarray(run(8, 1, 1, 1, uniform)).reshape(-1, order='F')
         # Direct double-precision literals differ by up to 8e-9. Near the
         # clipped endpoints XLA reassociation also changes log's argument;
         # check ordinary strata more tightly than those sensitive tail points.

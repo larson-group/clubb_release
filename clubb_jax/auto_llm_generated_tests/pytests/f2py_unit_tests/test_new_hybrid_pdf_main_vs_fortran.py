@@ -1,7 +1,8 @@
 """Check the new-hybrid PDF driver port (new_hybrid_pdf_main.F90)
 against Fortran."""
 
-from clubb_jax.auto_llm_generated_tests.pytests.array_inputs import call_jax
+from clubb_jax.auto_llm_generated_tests.pytests.f2py_unit_test_helpers import call_jax_from_fortran_arrays
+from clubb_jax.auto_llm_generated_tests.pytests.f2py_unit_test_helpers import call_jax_from_fortran_arrays as call_jax
 
 from input.scripts.create_case_namelist import create_case_namelist_file
 
@@ -58,7 +59,7 @@ def test_f2py_oracle():
     from clubb_jax.src.CLUBB_core.Skx_module import compute_gamma_Skw
     from clubb_jax.src.CLUBB_core.parameters_tunable import init_clubb_params
     rng = np.random.default_rng(17)
-    cp = np.asarray(init_clubb_params(NG, filename=_TUNABLE_PARAMS))
+    cp = np.asarray(call_jax_from_fortran_arrays(init_clubb_params, NG, filename=_TUNABLE_PARAMS))
     worst = {}
     for _ in range(3):
         a = _inputs(rng); s = _sclr(rng)
@@ -73,12 +74,12 @@ def test_f2py_oracle():
         g = call_jax(new_hybrid_pdf_driver,
             a['wm'], a['rtm'], a['thlm'], a['um'], a['vm'], a['wp2'], a['rtp2'], a['thlp2'],
             a['up2'], a['vp2'], a['Skw'], a['wprtp'], a['wpthlp'], a['upwp'], a['vpwp'],
-            compute_gamma_Skw(NZ, NG, a['Skw'], cp, True),
+            call_jax_from_fortran_arrays(compute_gamma_Skw, NZ, NG, a['Skw'], cp, True),
             a['slope_coef_spread_DG_means_w'], a['pdf_component_stdev_factor_w'],
-            a['Skrt'], a['Skthl'], a['Sku'], a['Skv'], init_pdf_implicit_coefs_terms_api(NZ, NG, SD),
+            a['Skrt'], a['Skthl'], a['Sku'], a['Skv'], call_jax_from_fortran_arrays(init_pdf_implicit_coefs_terms_api, NZ, NG, SD),
             s['sclrm'], s['sclrp2'], s['wpsclrp'], s['Sksclr'])
         pairs = list(zip(_ORDER, f, (g[k] for k in _ORDER)))
-        pairs += [(n, getattr(f_coefs, n), getattr(g["pdf_implicit_coefs_terms"], n))
+        pairs += [(n, getattr(f_coefs, n), getattr(g["pdf_implicit_coefs_terms"], n).T)
                   for n in f_coefs._fields if getattr(f_coefs, n) is not None and np.ndim(getattr(f_coefs, n)) >= 2]
         for name, fi, gi in pairs:
             worst[name] = max(worst.get(name, 0.0), max_abs_diff(name, gi, fi))

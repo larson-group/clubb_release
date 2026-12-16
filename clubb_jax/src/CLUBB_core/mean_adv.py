@@ -182,52 +182,52 @@ def term_ma_zt_lhs(
 
     if (not l_upwind_xm_ma):  # Use centered differencing
         # Most of the interior model; normal conditions.
-        fac = wm_zt[:, 1:-1] * invrs_dzt[:, 1:-1]
+        fac = wm_zt[1:-1, :] * invrs_dzt[1:-1, :]
 
         # Thermodynamic superdiagonal: [ x var_zt(k+1,<t+1>) ]
-        super_int = fac * weights_zt2zm[:, 2:-1, 0]
+        super_int = fac * weights_zt2zm[0, 2:-1, :]
 
         # Thermodynamic main diagonal: [ x var_zt(k,<t+1>) ]
         main_int = fac * (
-            weights_zt2zm[:, 2:-1, 1]
-            - weights_zt2zm[:, 1:-2, 0]
+            weights_zt2zm[1, 2:-1, :]
+            - weights_zt2zm[0, 1:-2, :]
         )
 
         # Thermodynamic subdiagonal: [ x var_zt(k-1,<t+1>) ]
-        sub_int = -fac * weights_zt2zm[:, 1:-2, 1]
+        sub_int = -fac * weights_zt2zm[1, 1:-2, :]
 
         # Upper Boundary for an Ascending Grid
         # or Lower Boundary for a Descending Grid.
 
         # Special discretization for zero derivative method, where the
         # derivative d(var_zt)/dz over the model boundary is set to 0.
-        fac_top = wm_zt[:, -1:] * invrs_dzt[:, -1:]
-        super_top = jnp.zeros((ngrdcol, 1))
-        main_top = fac_top * (1.0 - weights_zt2zm[:, nzm - 2:nzm - 1, 0])
-        sub_top = -fac_top * weights_zt2zm[:, nzm - 2:nzm - 1, 1]
+        fac_top = wm_zt[-1:, :] * invrs_dzt[-1:, :]
+        super_top = jnp.zeros((1, ngrdcol))
+        main_top = fac_top * (1.0 - weights_zt2zm[0, nzm - 2:nzm - 1, :])
+        sub_top = -fac_top * weights_zt2zm[1, nzm - 2:nzm - 1, :]
 
         # Lower Boundary for an Ascending Grid
         # or Upper Boundary for a Descending Grid.
 
         # Special discretization for zero derivative method, where the
         # derivative d(var_zt)/dz over the model boundary is set to 0.
-        fac_bot = wm_zt[:, :1] * invrs_dzt[:, :1]
-        super_bot = fac_bot * weights_zt2zm[:, 1:2, 0]
-        main_bot = -fac_bot * (1.0 - weights_zt2zm[:, 1:2, 1])
-        sub_bot = jnp.zeros((ngrdcol, 1))
+        fac_bot = wm_zt[:1, :] * invrs_dzt[:1, :]
+        super_bot = fac_bot * weights_zt2zm[0, 1:2, :]
+        main_bot = -fac_bot * (1.0 - weights_zt2zm[1, 1:2, :])
+        sub_bot = jnp.zeros((1, ngrdcol))
 
-        superdiag = jnp.concatenate([super_bot, super_int, super_top], axis=1)
-        maindiag = jnp.concatenate([main_bot, main_int, main_top], axis=1)
-        subdiag = jnp.concatenate([sub_bot, sub_int, sub_top], axis=1)
-        return jnp.stack([superdiag, maindiag, subdiag], axis=0)
+        superdiag = jnp.concatenate([super_bot, super_int, super_top], axis=-2)
+        maindiag = jnp.concatenate([main_bot, main_int, main_top], axis=-2)
+        subdiag = jnp.concatenate([sub_bot, sub_int, sub_top], axis=-2)
+        return jnp.stack([superdiag, maindiag, subdiag], axis=-1)
 
     # l_upwind_xm_ma == .true.; use "upwind" differencing
 
     # Most of the interior model; normal conditions.
-    wm_int = wm_zt[:, 1:-1]
+    wm_int = wm_zt[1:-1, :]
     grid_wm_int = grid_dir * wm_int
-    invrs_dzm_k = invrs_dzm[:, 1:-2]
-    invrs_dzm_kp1 = invrs_dzm[:, 2:-1]
+    invrs_dzm_k = invrs_dzm[1:-2, :]
+    invrs_dzm_kp1 = invrs_dzm[2:-1, :]
 
     # Mean wind is in an upward direction and an ascending grid is used
     # or mean wind is in a downward direction and a descending grid
@@ -246,26 +246,26 @@ def term_ma_zt_lhs(
 
     # Upper Boundary for an Ascending Grid
     # or Lower Boundary for a Descending Grid.
-    wm_top = wm_zt[:, -1:]
+    wm_top = wm_zt[-1:, :]
     grid_wm_top = grid_dir * wm_top
-    invrs_dzm_top = invrs_dzm[:, nzm - 2:nzm - 1]
-    super_top = jnp.zeros((ngrdcol, 1))
+    invrs_dzm_top = invrs_dzm[nzm - 2:nzm - 1, :]
+    super_top = jnp.zeros((1, ngrdcol))
     main_top = jnp.where(grid_wm_top >= 0.0, wm_top * invrs_dzm_top, 0.0)
     sub_top = jnp.where(grid_wm_top >= 0.0, -wm_top * invrs_dzm_top, 0.0)
 
     # Lower Boundary for an Ascending Grid
     # or Upper Boundary for a Descending Grid.
-    wm_bot = wm_zt[:, :1]
+    wm_bot = wm_zt[:1, :]
     grid_wm_bot = grid_dir * wm_bot
-    invrs_dzm_bot = invrs_dzm[:, 1:2]
+    invrs_dzm_bot = invrs_dzm[1:2, :]
     super_bot = jnp.where(grid_wm_bot >= 0.0, 0.0, wm_bot * invrs_dzm_bot)
     main_bot = jnp.where(grid_wm_bot >= 0.0, 0.0, -wm_bot * invrs_dzm_bot)
-    sub_bot = jnp.zeros((ngrdcol, 1))
+    sub_bot = jnp.zeros((1, ngrdcol))
 
-    superdiag = jnp.concatenate([super_bot, super_int, super_top], axis=1)
-    maindiag = jnp.concatenate([main_bot, main_int, main_top], axis=1)
-    subdiag = jnp.concatenate([sub_bot, sub_int, sub_top], axis=1)
-    return jnp.stack([superdiag, maindiag, subdiag], axis=0)
+    superdiag = jnp.concatenate([super_bot, super_int, super_top], axis=-2)
+    maindiag = jnp.concatenate([main_bot, main_int, main_top], axis=-2)
+    subdiag = jnp.concatenate([sub_bot, sub_int, sub_top], axis=-2)
+    return jnp.stack([superdiag, maindiag, subdiag], axis=-1)
 
 
 @partial(jax.jit, static_argnames=("nzm", "nzt", "ngrdcol"))
@@ -353,25 +353,25 @@ def term_ma_zm_lhs(
     # This is the Lower Boundary for an Ascending Grid
     # or the Upper Boundary for a Descending Grid.
     # Most of the interior model; normal conditions.
-    fac = wm_zm[:, 1:-1] * invrs_dzm[:, 1:-1]
+    fac = wm_zm[1:-1, :] * invrs_dzm[1:-1, :]
 
     # Momentum superdiagonal: [ x var_zm(k+1,<t+1>) ]
-    super_int = fac * weights_zm2zt[:, 1:, 0]
+    super_int = fac * weights_zm2zt[0, 1:, :]
 
     # Momentum main diagonal: [ x var_zm(k,<t+1>) ]
     main_int = fac * (
-        weights_zm2zt[:, 1:, 1]
-        - weights_zm2zt[:, :-1, 0]
+        weights_zm2zt[1, 1:, :]
+        - weights_zm2zt[0, :-1, :]
     )
 
     # Momentum subdiagonal: [ x var_zm(k-1,<t+1>) ]
-    sub_int = -fac * weights_zm2zt[:, :-1, 1]
+    sub_int = -fac * weights_zm2zt[1, :-1, :]
 
     # Set boundary array to 0
     # This is the Upper Boundary for an Ascending Grid
     # or the Lower Boundary for a Descending Grid.
-    zeros_bnd = jnp.zeros((ngrdcol, 1))
-    superdiag = jnp.concatenate([zeros_bnd, super_int, zeros_bnd], axis=1)
-    maindiag = jnp.concatenate([zeros_bnd, main_int, zeros_bnd], axis=1)
-    subdiag = jnp.concatenate([zeros_bnd, sub_int, zeros_bnd], axis=1)
-    return jnp.stack([superdiag, maindiag, subdiag], axis=0)
+    zeros_bnd = jnp.zeros((1, ngrdcol))
+    superdiag = jnp.concatenate([zeros_bnd, super_int, zeros_bnd], axis=-2)
+    maindiag = jnp.concatenate([zeros_bnd, main_int, zeros_bnd], axis=-2)
+    subdiag = jnp.concatenate([zeros_bnd, sub_int, zeros_bnd], axis=-2)
+    return jnp.stack([superdiag, maindiag, subdiag], axis=-1)

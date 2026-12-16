@@ -54,8 +54,8 @@ HEATING = Mutation(
     name="heating",
     description="Add 1e-6 K/s of spurious heating to every column.",
     target=Path(f"clubb_jax/src/Benchmark_cases/{CASE}.py"),
-    original="thlm_forcing = jnp.zeros((ngrdcol, gr.nzt), dtype=rtm.dtype)",
-    mutated="thlm_forcing = jnp.full((ngrdcol, gr.nzt), 1.0e-6, dtype=rtm.dtype)",
+    original="thlm_forcing = jnp.zeros((gr.nzt, ngrdcol), dtype=rtm.dtype)",
+    mutated="thlm_forcing = jnp.full((gr.nzt, ngrdcol), 1.0e-6, dtype=rtm.dtype)",
     field="thlm",
 )
 
@@ -66,10 +66,10 @@ PARAMETER_HANDLING = Mutation(
     name="parameter_handling",
     description="Load C8 as [0.2, 0.3, 0.4, 0.5] instead of [0.2, 0.4, 0.6, 0.8].",
     target=Path("clubb_jax/src/CLUBB_core/parameters_tunable.py"),
-    original="values[column, _NAME_TO_IDX[key]] = float(value)",
+    original="values[_NAME_TO_IDX[key], column] = float(value)",
     mutated=(
-        'values[column, _NAME_TO_IDX[key]] = '
-        'values[0, _NAME_TO_IDX[key]] + 0.5 * (float(value) - values[0, _NAME_TO_IDX[key]]) '
+        'values[_NAME_TO_IDX[key], column] = '
+        'values[_NAME_TO_IDX[key], 0] + 0.5 * (float(value) - values[_NAME_TO_IDX[key], 0]) '
         'if key == "c8" and column > 0 else float(value)'
     ),
     field="wp3",
@@ -84,8 +84,8 @@ FIRST_COLUMN = Mutation(
     name="first_column",
     description="Use column 1's previous wp3 in every column's timestep equation.",
     target=Path("clubb_jax/src/CLUBB_core/advance_wp2_wp3_module.py"),
-    original="rhs = rhs.at[:, 3:-2:2].add(invrs_dt * wp3[:, 1:-1])",
-    mutated="rhs = rhs.at[:, 3:-2:2].add(invrs_dt * wp3[0:1, 1:-1])",
+    original="rhs = rhs.at[3:-2:2, :].add(invrs_dt * wp3[1:-1, :])",
+    mutated="rhs = rhs.at[3:-2:2, :].add(invrs_dt * wp3[1:-1, 0:1])",
     field="wp3",
     later_columns_only=True,
 )
@@ -149,7 +149,7 @@ def make_snapshot(destination: Path) -> None:
 def run_comparison(snapshot: Path, timeout: float) -> int:
     command = [sys.executable, str(snapshot / HARNESS),
                "-cases", CASE, "-workers", "1", "-max_iters", str(TIMESTEPS_TO_RUN),
-               "-dt_main", "60", "-stats", "multi_col_stats"]
+               "-dt_main", "60", "-stats", "minimal_stats"]
     (snapshot / "command.json").write_text(json.dumps(command, indent=2) + "\n")
     env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
     # Use the copied package, even if the invoking shell has a repo PYTHONPATH.
@@ -352,7 +352,7 @@ def print_summary(report: dict, output: Path) -> None:
     rule = "=" * 78
     print(f"\n{rule}\nExpected failure test: {labels[report['status']]}\n{rule}")
     print(f"Case: {report['case']} | {report['timesteps']} timesteps x 60 s | 4 columns | CPU/double")
-    print("Statistics: multi_col_stats")
+    print("Statistics: minimal_stats")
     print("Tolerances: JAX-versus-Fortran harness defaults", end="")
     if "thresholds" in report:
         limits = report["thresholds"]
@@ -420,7 +420,7 @@ def main() -> int:
     print(f"Mutation test artifacts: {output}", flush=True)
     selected = [m for m in MUTATIONS if args.mutations is None or m.name in args.mutations]
     report = {"status": "failed", "case": CASE, "timesteps": TIMESTEPS_TO_RUN,
-              "stats": "multi_col_stats", "control_status": "not_run",
+              "stats": "minimal_stats", "control_status": "not_run",
               "mutations": [
                   {"name": m.name, "description": m.description, "kind": m.kind,
                    "field": m.field, "status": "not_run", "target": str(m.target),

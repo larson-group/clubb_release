@@ -417,10 +417,10 @@ def new_pdf_driver(wm, rtm, thlm, wp2, rtp2, thlp2, Skw,
     # The value of F_thl is not reduced by exp_factor_thl.
     exp_factor_thl = jnp.ones_like(Skw)
 
-    slope_w = clubb_params[:, islope_coef_spread_DG_means_w:islope_coef_spread_DG_means_w + 1]
-    stdev_w = clubb_params[:, ipdf_component_stdev_factor_w:ipdf_component_stdev_factor_w + 1]
-    coef_rt = clubb_params[:, icoef_spread_DG_means_rt:icoef_spread_DG_means_rt + 1]
-    coef_thl = clubb_params[:, icoef_spread_DG_means_thl:icoef_spread_DG_means_thl + 1]
+    slope_w = clubb_params[islope_coef_spread_DG_means_w:islope_coef_spread_DG_means_w + 1, :]
+    stdev_w = clubb_params[ipdf_component_stdev_factor_w:ipdf_component_stdev_factor_w + 1, :]
+    coef_rt = clubb_params[icoef_spread_DG_means_rt:icoef_spread_DG_means_rt + 1, :]
+    coef_thl = clubb_params[icoef_spread_DG_means_thl:icoef_spread_DG_means_thl + 1, :]
 
     # Vertical velocity, w, will always be the setter variable.
     F_w, zeta_w, min_F_w, max_F_w = calc_F_x_zeta_x_setter(Skw, slope_w, stdev_w, _LAMBDA_W)

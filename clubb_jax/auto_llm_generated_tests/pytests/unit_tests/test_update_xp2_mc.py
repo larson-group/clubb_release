@@ -20,7 +20,7 @@ def _pdf_from_dict(p, nzt, ngrdcol):
 
 
 def update_xp2_mc(gr, dt, cloud_frac, rcm, rvm, thlm, wm, exner, rrm_evap, p):
-    zeros = jnp.zeros((gr.ngrdcol, gr.nzm), dtype=jnp.float64)
+    zeros = jnp.zeros((gr.nzm, gr.ngrdcol), dtype=jnp.float64)
     return _update_xp2_mc(
         gr,
         gr.nzm,
@@ -50,25 +50,25 @@ def _pdf_params(nzt, seed):
     p = {}
     for k in keys:
         if k == 'mixt_frac':
-            p[k] = rng.uniform(0.3, 0.7, (_NG, nzt))
+            p[k] = rng.uniform(0.3, 0.7, (nzt, _NG))
         elif k.startswith('varnce'):
-            p[k] = rng.uniform(0.0, 1.0, (_NG, nzt))
+            p[k] = rng.uniform(0.0, 1.0, (nzt, _NG))
         elif k.startswith('rt'):
-            p[k] = rng.uniform(0.0, 0.02, (_NG, nzt))
+            p[k] = rng.uniform(0.0, 0.02, (nzt, _NG))
         elif k.startswith('thl'):
-            p[k] = rng.uniform(280.0, 310.0, (_NG, nzt))
+            p[k] = rng.uniform(280.0, 310.0, (nzt, _NG))
         else:
-            p[k] = rng.uniform(-1.0, 1.0, (_NG, nzt))
+            p[k] = rng.uniform(-1.0, 1.0, (nzt, _NG))
     return p
 
 
 def _ref_zt(dt, cloud_frac, rcm, rvm, thlm, wm, exner, rrm_evap, p):
     """Literal NumPy transcription of the zt-grid tendencies."""
-    ng, nzt = cloud_frac.shape
-    pf = np.zeros((ng, nzt))
-    pf[:, nzt - 1] = 0.0
+    nzt, ng = cloud_frac.shape
+    pf = np.zeros((nzt, ng))
+    pf[nzt - 1, :] = 0.0
     for k in range(nzt - 2, -1, -1):
-        pf[:, k] = np.where(cloud_frac[:, k] > cloud_frac_min, cloud_frac[:, k], pf[:, k + 1])
+        pf[k, :] = np.where(cloud_frac[k] > cloud_frac_min, cloud_frac[k], pf[k + 1, :])
     pf_const = np.where(pf > cloud_frac_min, (1.0 - pf) / np.where(pf > cloud_frac_min, pf, 1.0), 0.0)
     a = p['mixt_frac']
     rt_tot = rcm + rvm
@@ -86,26 +86,26 @@ def _ref_zt(dt, cloud_frac, rcm, rvm, thlm, wm, exner, rrm_evap, p):
 
 
 def _precip_frac_double_delta_reference(cloud_frac):
-    ng, nzt = cloud_frac.shape
-    pf = np.zeros((ng, nzt))
-    pf[:, nzt - 1] = 0.0
+    nzt, ng = cloud_frac.shape
+    pf = np.zeros((nzt, ng))
+    pf[nzt - 1, :] = 0.0
     for k in range(nzt - 2, -1, -1):
-        pf[:, k] = np.where(cloud_frac[:, k] > cloud_frac_min, cloud_frac[:, k], pf[:, k + 1])
+        pf[k, :] = np.where(cloud_frac[k] > cloud_frac_min, cloud_frac[k], pf[k + 1, :])
     return pf
 
 
 def _inputs(nzt, seed):
     rng = np.random.default_rng(seed)
-    cloud_frac = rng.choice([0.0, 0.5, 0.9], (_NG, nzt))
-    rcm = rng.uniform(0, 1e-3, (_NG, nzt)); rvm = rng.uniform(0, 0.02, (_NG, nzt))
-    thlm = rng.uniform(285, 305, (_NG, nzt)); wm = rng.uniform(-1, 1, (_NG, nzt))
-    exner = rng.uniform(0.8, 1.0, (_NG, nzt)); rrm_evap = -rng.uniform(0, 1e-5, (_NG, nzt))
+    cloud_frac = rng.choice([0.0, 0.5, 0.9], (nzt, _NG))
+    rcm = rng.uniform(0, 1e-3, (nzt, _NG)); rvm = rng.uniform(0, 0.02, (nzt, _NG))
+    thlm = rng.uniform(285, 305, (nzt, _NG)); wm = rng.uniform(-1, 1, (nzt, _NG))
+    exner = rng.uniform(0.8, 1.0, (nzt, _NG)); rrm_evap = -rng.uniform(0, 1e-5, (nzt, _NG))
     return cloud_frac, rcm, rvm, thlm, wm, exner, rrm_evap
 
 
 def test_transcription_and_interp():
     jgr = setup_grid(ngrdcol=_NG, deltaz=_DZ, zm_init=0.0, zm_top=_ZTOP, grid_type=1)
-    nzt = jgr.zm.shape[1] - 1
+    nzt = jgr.nzt
     cloud_frac, rcm, rvm, thlm, wm, exner, rrm_evap = _inputs(nzt, 1)
     p = _pdf_params(nzt, 2)
     dt = 60.0
@@ -125,13 +125,17 @@ def test_transcription_and_interp():
 
 def test_invariants():
     jgr = setup_grid(ngrdcol=_NG, deltaz=_DZ, zm_init=0.0, zm_top=_ZTOP, grid_type=1)
-    nzt = jgr.zm.shape[1] - 1
+    nzt = jgr.nzt
     cloud_frac, rcm, rvm, thlm, wm, exner, rrm_evap = _inputs(nzt, 5)
     p = _pdf_params(nzt, 6)
     rtp2, thlp2, wprtp, wpthlp, rtpthlp = (np.asarray(x) for x in
                                            update_xp2_mc(jgr, 60.0, cloud_frac, rcm, rvm, thlm, wm, exner, rrm_evap, p))
-    # On the zt grid the variance increments are >= 0; zt2zm is a positive-weight interp so zm values too.
-    assert np.all(rtp2 >= -1e-12), "rtp2_mc should be >= 0"
-    assert np.all(thlp2 >= -1e-12), "thlp2_mc should be >= 0"
-    assert np.all(wpthlp <= 1e-12), "wpthlp_mc should be <= 0"
-    print("  invariants: rtp2_mc>=0, thlp2_mc>=0, wpthlp_mc<=0  PASS")
+    # The upper momentum level extrapolates beyond the last thermodynamic level.
+    # Interior interpolation preserves the sign of these tendencies.
+    assert np.all(rtp2[:-1] >= -1e-12)
+    assert np.all(thlp2[:-1] >= -1e-12)
+    assert np.all(wpthlp[:-1] <= 1e-12)
+    tendencies = _ref_zt(60.0, cloud_frac, rcm, rvm, thlm, wm, exner, rrm_evap, p)
+    for actual, tendency in zip((rtp2, thlp2, wpthlp), (tendencies[0], tendencies[1], tendencies[3])):
+        expected = 1.5 * tendency[-1] - 0.5 * tendency[-2]
+        np.testing.assert_allclose(actual[-1], expected, atol=1e-12, rtol=0)

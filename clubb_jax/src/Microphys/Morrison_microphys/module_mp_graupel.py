@@ -2,7 +2,7 @@
 
 Public routine names and input/inout argument order follow Fortran. Output
 buffers become a returned mapping with the Fortran names; columns have an extra
-leading batch axis and run independently through lax.map. Bounds are static,
+trailing batch axis and run independently through lax.map. Bounds are static,
 one-based full-column bounds, as supplied by the CLUBB caller.
 
 GRAUPEL_INIT returns the source module constants as a pure parameter mapping,
@@ -16,6 +16,7 @@ The unused SAM microphysics.F90 wrapper is excluded from the Fortran build.
 WRF-only MP_GRAUPEL and radar diagnostics are outside this CLUBB port. Atmospheric
 validation currently covers warm-cloud/rain LBA, not active ice or graupel.
 """
+from clubb_jax.src import VERTICAL_UNROLL
 import jax
 import jax.numpy as jnp
 from jax import lax
@@ -855,21 +856,23 @@ def M2005MICRO_GRAUPEL(
     Output-only arguments (tendencies, fallout, radii and process diagnostics)
     are returned with updated inout fields, keyed by uppercase Fortran names.
     The source initializes its tendency buffers internally, so none are inputs.
-    The leading column axis replaces the caller's Fortran loop over columns.
+    The trailing column axis replaces the caller's Fortran loop over columns.
     """
     if (IMS, IME, JMS, JME, KMS, ITS, ITE, JTS, JTE, KTS) != (1,)*10:
         raise ValueError('Morrison requires CLUBB single-column horizontal bounds and KMS=KTS=1')
-    if QC3D.ndim != 2 or KME != QC3D.shape[-1] or KTE != KME:
+    if QC3D.ndim != 2 or KME != QC3D.shape[0] or KTE != KME:
         raise ValueError('Morrison requires batched full columns with KME=KTE=nzt')
     inputs = dict(qc3d=QC3D, qi3d=QI3D, qni3d=QNI3D, qr3d=QR3D,
                   nc3d=NC3D, ni3d=NI3D, ns3d=NS3D, nr3d=NR3D,
                   t3d=T3D, qv3d=QV3D, pres=PRES, rho=RHO,
                   dzq=DZQ, w3d=W3D, wvar=WVAR,
                   qg3d=QG3D, ng3d=NG3D, cf3d=CF3D)
-    inputs = {key: jnp.asarray(value, dtype=jnp.float32) for key, value in inputs.items()}
+    columns = jax.tree_util.tree_map(
+        lambda field: jnp.moveaxis(jnp.asarray(field, dtype=jnp.float32), -1, 0), inputs
+    )
     params = GRAUPEL_INIT()
-    output = lax.map(lambda col: _column({**col, 'dt': jnp.float32(DT)}, params), inputs)
-    return {name.upper(): value for name, value in output.items()}
+    output = lax.map(lambda col: _column({**col, 'dt': jnp.float32(DT)}, params), columns)
+    return {name.upper(): jnp.moveaxis(value, 0, -1) for name, value in output.items()}
 
 
 
@@ -6314,7 +6317,7 @@ def _column(inputs, params):
         s['nact'] = s['nact'].at[s['k'] - 1].set(F(_div(s['nact'][s['k'] - 1], s['dt'])))
         s['nact'] = jnp.where(s["_pc"] == 0, s['nact'], old_1398)
         return s
-    s = lax.fori_loop(0, I((s['kte'] - s['kts']) // (1) + 1), loop_76, s)
+    s = lax.fori_loop(0, nz, loop_76, s, unroll=VERTICAL_UNROLL)
     old_1399 = s['precrt']
     s['precrt'] = F(F(0.0))
     s['precrt'] = jnp.where(s["_pc"] == 0, s['precrt'], old_1399)
@@ -6794,7 +6797,7 @@ def _column(inputs, params):
         s['dumfng'] = s['dumfng'].at[s['k'] - 1].set(F(_arith(s['dumfng'][s['k'] - 1], s['rho'][s['k'] - 1], 'mul')))
         s['dumfng'] = jnp.where(s["_pc"] == 0, s['dumfng'], old_1525)
         return s
-    s = lax.fori_loop(0, I((s['kts'] - s['kte']) // ((-1)) + 1), loop_1403, s)
+    s = lax.fori_loop(0, nz, loop_1403, s, unroll=VERTICAL_UNROLL)
     def loop_1526(iteration, s):
         s = dict(s)
         s['n'] = I(1 + iteration * (1))

@@ -1,7 +1,7 @@
 """Check the JAX mass-conserving remapping port (remapping_module.F90)
 against Fortran."""
 
-from clubb_jax.auto_llm_generated_tests.pytests.array_inputs import call_jax
+from clubb_jax.auto_llm_generated_tests.pytests.f2py_unit_test_helpers import call_jax_from_fortran_arrays as call_jax
 
 import numpy as np
 
@@ -22,9 +22,9 @@ def _rho_spline(ng, ztop):
 
 def test_f2py_oracle():
     jgr, fgr = setup_matching_grids(_NG, _DZ, _ZTOP)
-    ng, nzm = jgr.zm.shape
+    nzm, ng = jgr.zm.shape
     nzt = nzm - 1
-    rho_vals, rho_levels = _rho_spline(ng, float(jgr.zm[0, -1]))
+    rho_vals, rho_levels = _rho_spline(ng, float(jgr.zm.T[0, -1]))
     p_sfc = np.full(ng, 1.0e5)
     rng = np.random.default_rng(7)
 

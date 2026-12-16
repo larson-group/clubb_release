@@ -98,30 +98,30 @@ def cobra_sfclyr(
     wpthlp_sfc = heat_flx2
     wprtp_sfc = moisture_flx2
 
-    wpsclrp_sfc = jnp.zeros((ngrdcol, sclr_dim), dtype=rho_sfc.dtype)
-    wpedsclrp_sfc = jnp.zeros((ngrdcol, edsclr_dim), dtype=rho_sfc.dtype)
+    wpsclrp_sfc = jnp.zeros((sclr_dim, ngrdcol), dtype=rho_sfc.dtype)
+    wpedsclrp_sfc = jnp.zeros((edsclr_dim, ngrdcol), dtype=rho_sfc.dtype)
     if sclr_dim > 0:
         if sclr_idx.iisclr_CO2 > 0:
-            wpsclrp_sfc = wpsclrp_sfc.at[:, sclr_idx.iisclr_CO2 - 1].set(CO2_flx2)
+            wpsclrp_sfc = wpsclrp_sfc.at[sclr_idx.iisclr_CO2 - 1, :].set(CO2_flx2)
         if sclr_idx.iisclr_thl > 0:
-            wpsclrp_sfc = wpsclrp_sfc.at[:, sclr_idx.iisclr_thl - 1].set(wpthlp_sfc)
+            wpsclrp_sfc = wpsclrp_sfc.at[sclr_idx.iisclr_thl - 1, :].set(wpthlp_sfc)
         if sclr_idx.iisclr_rt > 0:
-            wpsclrp_sfc = wpsclrp_sfc.at[:, sclr_idx.iisclr_rt - 1].set(wprtp_sfc)
+            wpsclrp_sfc = wpsclrp_sfc.at[sclr_idx.iisclr_rt - 1, :].set(wprtp_sfc)
     if edsclr_dim > 0:
         if sclr_idx.iiedsclr_CO2 > 0:
-            wpedsclrp_sfc = wpedsclrp_sfc.at[:, sclr_idx.iiedsclr_CO2 - 1].set(CO2_flx2)
+            wpedsclrp_sfc = wpedsclrp_sfc.at[sclr_idx.iiedsclr_CO2 - 1, :].set(CO2_flx2)
 
         # With l_do_expldiff_rtm_thlm, advance_windm_edsclrm puts copies of thlm
         # and rtm in these eddy scalars. thlm and rtm already get wpthlp_sfc and
         # wprtp_sfc in advance_xm_wpxp, so the copies must not get them again.
         if l_do_expldiff_rtm_thlm and edsclr_dim > 1:
             if sclr_idx.iiedsclr_thl > 0:
-                wpedsclrp_sfc = wpedsclrp_sfc.at[:, sclr_idx.iiedsclr_thl - 1].set(zero)
+                wpedsclrp_sfc = wpedsclrp_sfc.at[sclr_idx.iiedsclr_thl - 1, :].set(zero)
             if sclr_idx.iiedsclr_rt > 0:
-                wpedsclrp_sfc = wpedsclrp_sfc.at[:, sclr_idx.iiedsclr_rt - 1].set(zero)
+                wpedsclrp_sfc = wpedsclrp_sfc.at[sclr_idx.iiedsclr_rt - 1, :].set(zero)
         else:
             if sclr_idx.iiedsclr_thl > 0:
-                wpedsclrp_sfc = wpedsclrp_sfc.at[:, sclr_idx.iiedsclr_thl - 1].set(wpthlp_sfc)
+                wpedsclrp_sfc = wpedsclrp_sfc.at[sclr_idx.iiedsclr_thl - 1, :].set(wpthlp_sfc)
             if sclr_idx.iiedsclr_rt > 0:
-                wpedsclrp_sfc = wpedsclrp_sfc.at[:, sclr_idx.iiedsclr_rt - 1].set(wprtp_sfc)
+                wpedsclrp_sfc = wpedsclrp_sfc.at[sclr_idx.iiedsclr_rt - 1, :].set(wprtp_sfc)
     return wpthlp_sfc, wprtp_sfc, ustar, wpsclrp_sfc, wpedsclrp_sfc, T_sfc

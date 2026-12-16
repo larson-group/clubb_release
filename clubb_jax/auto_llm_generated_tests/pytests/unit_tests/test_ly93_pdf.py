@@ -14,8 +14,8 @@ def test_moment_reconstruction():
     # variances for large skewness — a known feature clipped downstream; the moment identities still hold
     # algebraically, which we verify directly with the signed component variances).
     rng = np.random.default_rng(5)
-    xm = rng.uniform(-2, 2, (NG, NZ)); xp2 = rng.uniform(0.05, 2.0, (NG, NZ))
-    Skx = rng.uniform(-1.0, 1.0, (NG, NZ)); mf = rng.uniform(0.3, 0.7, (NG, NZ))
+    xm = rng.uniform(-2, 2, (NZ, NG)); xp2 = rng.uniform(0.05, 2.0, (NZ, NG))
+    Skx = rng.uniform(-1.0, 1.0, (NZ, NG)); mf = rng.uniform(0.3, 0.7, (NZ, NG))
     mu1, mu2, s1sq, s2sq = (np.asarray(x) for x in calc_params_LY93(xm, xp2, Skx, mf))
     a = mf
     # Overall mean = a*mu1 + (1-a)*mu2 == xm.
@@ -33,11 +33,11 @@ def test_moment_reconstruction():
 
 def test_mixt_frac_root():
     # For Sk_max > 0.84 the bisection root satisfies mf^6 = Sk_max^2 (1-mf) to ~tolerance; for <=0.84, mf=0.75.
-    Sk = np.array([[0.5, 0.84, 1.0, 2.0, 5.0, 0.9]])
+    Sk = (np.array([[0.5, 0.84, 1.0, 2.0, 5.0, 0.9]])).T
     mf = np.asarray(calc_mixt_frac_LY93(Sk))
-    assert abs(mf[0, 0] - 0.75) < 1e-12 and abs(mf[0, 1] - 0.75) < 1e-12, "Sk_max<=0.84 -> 0.75"
+    assert abs(mf[..., 0, 0] - 0.75) < 1e-12 and abs(mf[..., 1, 0] - 0.75) < 1e-12, "Sk_max<=0.84 -> 0.75"
     for j in (2, 3, 4, 5):
-        expr = mf[0, j] ** 6 - Sk[0, j] ** 2 * (1.0 - mf[0, j])
+        expr = mf[..., j, 0] ** 6 - Sk[j, 0] ** 2 * (1.0 - mf[..., j, 0])
         assert abs(expr) < 1e-4, f"bisection residual at j={j}: {expr:.2e}"
-        assert 0.5 <= mf[0, j] <= 1.0, "mixt_frac out of [0.5,1]"
+        assert 0.5 <= mf[..., j, 0] <= 1.0, "mixt_frac out of [0.5,1]"
     print("  calc_mixt_frac_LY93: root mf^6=Sk_max^2(1-mf) within tol; 0.75 below threshold  PASS")

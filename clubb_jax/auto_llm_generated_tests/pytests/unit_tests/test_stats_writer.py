@@ -128,26 +128,26 @@ def test_complete_batches_update_every_column_and_level(tmp_path):
     assert writer.begin_timestep(0) == (True, False)
 
     stats = _jax_stats(writer)
-    stats = stats.update("profile", np.array([[1.0, 2.0, 3.0], [0.0, 0.0, 7.0]]))
+    stats = stats.update("profile", np.array([[1.0, 0.0], [2.0, 0.0], [3.0, 7.0]]))
     stats = stats.update("surface", np.array([4.0, 5.0]))
-    stats = stats.update("moment", np.full((2, 4), 6.0))
+    stats = stats.update("moment", np.full((4, 2), 6.0))
     buffers, nsamples, _, _ = stats.to_host_banks()
     profile_bank, profile_slot = stats.name_to_slot["profile"]
     surface_bank, surface_slot = stats.name_to_slot["surface"]
     moment_bank, moment_slot = stats.name_to_slot["moment"]
 
     np.testing.assert_array_equal(
-        buffers[profile_bank][profile_slot],
-        [[1.0, 2.0, 3.0], [0.0, 0.0, 7.0]],
+        buffers[profile_bank][..., profile_slot],
+        [[1.0, 0.0], [2.0, 0.0], [3.0, 7.0]],
     )
     np.testing.assert_array_equal(
-        nsamples[profile_bank][profile_slot],
-        [[1, 1, 1], [1, 1, 1]],
+        nsamples[profile_bank][..., profile_slot],
+        [[1, 1], [1, 1], [1, 1]],
     )
-    np.testing.assert_array_equal(buffers[surface_bank][surface_slot, :, 0], [4.0, 5.0])
-    np.testing.assert_array_equal(nsamples[surface_bank][surface_slot, :, 0], [1, 1])
-    np.testing.assert_array_equal(buffers[moment_bank][moment_slot], 6.0)
-    np.testing.assert_array_equal(nsamples[moment_bank][moment_slot], 1)
+    np.testing.assert_array_equal(buffers[surface_bank][..., 0, :, surface_slot], [4.0, 5.0])
+    np.testing.assert_array_equal(nsamples[surface_bank][..., 0, :, surface_slot], [1, 1])
+    np.testing.assert_array_equal(buffers[moment_bank][..., moment_slot], 6.0)
+    np.testing.assert_array_equal(nsamples[moment_bank][..., moment_slot], 1)
 
 
 def test_budget_sequence_and_l_count_sample(tmp_path):
@@ -155,19 +155,19 @@ def test_budget_sequence_and_l_count_sample(tmp_path):
     writer.begin_timestep(0)
 
     stats = _jax_stats(writer)
-    stats = stats.begin_budget("profile", np.array([[10.0, 20.0, 30.0], [20.0, 30.0, 40.0]]))
-    stats = stats.update_budget("profile", np.array([[1.0, 2.0, 3.0], [2.0, 3.0, 4.0]]))
+    stats = stats.begin_budget("profile", np.array([[10.0, 20.0], [20.0, 30.0], [30.0, 40.0]]))
+    stats = stats.update_budget("profile", np.array([[1.0, 2.0], [2.0, 3.0], [3.0, 4.0]]))
     stats = stats.finalize_budget(
         "profile",
-        np.array([[14.0, 25.0, 36.0], [25.0, 36.0, 47.0]]),
+        np.array([[14.0, 25.0], [25.0, 36.0], [36.0, 47.0]]),
         l_count_sample=False,
     )
 
     buffers, nsamples, _, l_in_budget = stats.to_host_banks()
     bank, slot = stats.name_to_slot["profile"]
     var_id = stats.name_to_id["profile"]
-    np.testing.assert_array_equal(buffers[bank][slot, 0], [5.0, 7.0, 9.0])
-    np.testing.assert_array_equal(nsamples[bank][slot, 0], 0)
+    np.testing.assert_array_equal(buffers[bank][..., 0, slot], [5.0, 7.0, 9.0])
+    np.testing.assert_array_equal(nsamples[bank][..., 0, slot], 0)
     assert not l_in_budget[var_id]
     assert bool(np.asarray(stats.l_budget)[var_id])
 
@@ -180,7 +180,7 @@ def test_jitted_banks_preserve_complete_batches(tmp_path):
 
     @jax.jit
     def record(current):
-        current = current.update("profile", jnp.asarray([[1.0, 2.0, 3.0], [7.0, 8.0, 9.0]]))
+        current = current.update("profile", jnp.asarray([[1.0, 7.0], [2.0, 8.0], [3.0, 9.0]]))
         current = current.update("surface", jnp.asarray([3.0, 4.0]))
         return current
 
@@ -189,9 +189,9 @@ def test_jitted_banks_preserve_complete_batches(tmp_path):
     profile_bank, profile_slot = result.name_to_slot["profile"]
     surface_bank, surface_slot = result.name_to_slot["surface"]
 
-    assert buffers[profile_bank][profile_slot, 1, 2] == 9.0
-    assert nsamples[profile_bank][profile_slot, 1, 2] == 1
-    np.testing.assert_array_equal(buffers[surface_bank][surface_slot, :, 0], [3.0, 4.0])
+    assert buffers[profile_bank][..., 2, 1, profile_slot] == 9.0
+    assert nsamples[profile_bank][..., 2, 1, profile_slot] == 1
+    np.testing.assert_array_equal(buffers[surface_bank][..., 0, :, surface_slot], [3.0, 4.0])
 
 
 @pytest.mark.parametrize("l_sample", (True, False))
@@ -208,11 +208,11 @@ def test_stats_reject_partial_batches_and_scalars(tmp_path):
     writer = _writer(tmp_path)
     writer.begin_timestep(0)
     stats = _jax_stats(writer)
-    for values in (jnp.ones(3), jnp.ones((1, 3)), jnp.ones((2, 2)), jnp.asarray(1.0)):
+    for values in (jnp.ones(3), jnp.ones((3, 1)), jnp.ones((2, 2)), jnp.asarray(1.0)):
         with pytest.raises(ValueError):
             stats.update("profile", values)
     with pytest.raises(ValueError, match="profile grid"):
-        stats.update("surface", jnp.ones((2, 1)))
+        stats.update("surface", jnp.ones((1, 2)))
 
 
 def test_direct_banks_accumulate_across_sampled_and_unsampled_steps(tmp_path):
@@ -235,7 +235,7 @@ def test_direct_banks_accumulate_across_sampled_and_unsampled_steps(tmp_path):
         )
         if l_sample:
             value = 2.0 if itime == 1 else 4.0
-            stats = stats.update("profile", jnp.full((2, 3), value))
+            stats = stats.update("profile", jnp.full((3, 2), value))
         if l_last_sample:
             stats = writer.end_timestep((itime + 1) * 60.0, jax_stats=stats)
     writer.finalize()
@@ -248,14 +248,14 @@ def test_netcdf_record_uses_end_step_time(tmp_path):
     output = tmp_path / "stats.nc"
     writer = _writer(tmp_path, output_path=str(output), stats_tout=60.0)
     assert writer.begin_timestep(0) == (True, True)
-    stats = _jax_stats(writer).update("profile", np.full((2, 3), 12.0))
+    stats = _jax_stats(writer).update("profile", np.full((3, 2), 12.0))
     writer.end_timestep(60.0, stats)
     writer.finalize()
 
     with Dataset(output) as dataset:
         np.testing.assert_array_equal(dataset.variables["time"][:], [60.0])
         np.testing.assert_array_equal(dataset.variables["time_bnds"][:], [[0.0, 60.0]])
-        np.testing.assert_array_equal(dataset.variables["profile"][0, :, :], 12.0)
+        np.testing.assert_array_equal(dataset.variables["profile"][:, :, 0], 12.0)
         assert dataset.variables["profile"].units == "K"
         assert dataset.variables["time"].bounds == "time_bnds"
         assert dataset.variables["time"].units == "seconds since 2000-01-01 00:00:00.0"
@@ -268,8 +268,8 @@ def test_oversampling_is_reported_at_the_host_output_boundary(tmp_path):
     writer = _writer(tmp_path, stats_tout=60.0)
     writer.begin_timestep(0)
     stats = _jax_stats(writer)
-    stats = stats.update("profile", np.ones((2, 3)))
-    stats = stats.update("profile", np.ones((2, 3)))
+    stats = stats.update("profile", np.ones((3, 2)))
+    stats = stats.update("profile", np.ones((3, 2)))
 
     with pytest.warns(RuntimeWarning, match="stats oversampling warning for profile"):
         writer.end_timestep(60.0, stats)
@@ -288,9 +288,9 @@ def test_config_metadata_data_and_source_grid_contract(tmp_path):
         3,
     )
     zt, zm = writer.get_source_grid()
-    assert zt.shape == (2, 3)
-    assert zm.shape == (2, 4)
-    np.testing.assert_array_equal(zt[0], [10.0, 20.0, 30.0])
+    assert zt.shape == (3, 2)
+    assert zm.shape == (4, 2)
+    np.testing.assert_array_equal(zt[:, 0], [10.0, 20.0, 30.0])
 
     writer.finalize()
     assert writer.get_stats_config()[0] == 0
@@ -352,14 +352,14 @@ def test_multiple_runtime_batches_fill_one_output_file(tmp_path):
     )
 
     writer.begin_timestep(0)
-    stats = _jax_stats(writer).update("profile", np.array([[1.0] * 3, [2.0] * 3]))
+    stats = _jax_stats(writer).update("profile", np.array([[1.0, 2.0]] * 3))
     stats = writer.end_timestep(60.0, stats)
     writer.reset()
     stats = stats.reset()
     writer.start_next_batch()
     writer.begin_timestep(0)
     stats = stats.begin_timestep(l_sample=writer.l_sample, l_reset_accumulators=writer.l_reset)
-    stats = stats.update("profile", np.array([[3.0] * 3, [4.0] * 3]))
+    stats = stats.update("profile", np.array([[3.0, 4.0]] * 3))
     writer.end_timestep(60.0, stats)
     writer.finalize()
 
@@ -384,12 +384,12 @@ def test_output_remapping_preserves_values_on_identical_grids(tmp_path):
         grid_remap_method=1,
         stats_tout=60.0,
     )
-    rho_levels = np.tile(np.linspace(0.0, 40.0, 9), (2, 1))
+    rho_levels = np.tile((np.linspace(0.0, 40.0, 9))[..., None], (1, 2))
     rho_vals = 1.2 * np.exp(-rho_levels / 8000.0)
     writer.update_grid(zt, zm, rho_vals, rho_levels, np.full(2, 1.0e5))
 
-    profile = np.array([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]])
-    moment = np.array([[7.0, 8.0, 9.0, 10.0], [11.0, 12.0, 13.0, 14.0]])
+    profile = np.array([[1.0, 4.0], [2.0, 5.0], [3.0, 6.0]])
+    moment = np.array([[7.0, 11.0], [8.0, 12.0], [9.0, 13.0], [10.0, 14.0]])
     writer.begin_timestep(0)
     stats = _jax_stats(writer)
     stats = stats.update("profile", profile)
@@ -398,8 +398,8 @@ def test_output_remapping_preserves_values_on_identical_grids(tmp_path):
     writer.finalize()
 
     with Dataset(output) as dataset:
-        np.testing.assert_allclose(dataset.variables["profile"][0], profile.T, atol=1.0e-12)
-        np.testing.assert_allclose(dataset.variables["moment"][0], moment.T, atol=1.0e-12)
+        np.testing.assert_allclose(dataset.variables["profile"][0], profile, atol=1.0e-12)
+        np.testing.assert_allclose(dataset.variables["moment"][0], moment, atol=1.0e-12)
 
 
 def test_silhs_sample_fields_share_the_stats_record(tmp_path):
@@ -413,10 +413,10 @@ def test_silhs_sample_fields_share_the_stats_record(tmp_path):
         zt_vals=np.array([10.0, 20.0, 30.0]),
     )
     writer.begin_timestep(0)
-    lognormal = np.arange(12.0).reshape(2, 2, 3, 1)
-    uniform = np.arange(12.0, 24.0).reshape(2, 2, 3, 1)
-    mixture = np.arange(12).reshape(2, 2, 3)
-    weights = np.full((2, 2, 3), 0.25)
+    lognormal = np.arange(12.0).reshape(1, 3, 2, 2, order='F')
+    uniform = np.arange(12.0, 24.0).reshape(1, 3, 2, 2, order='F')
+    mixture = np.arange(12).reshape(3, 2, 2, order='F')
+    weights = np.full((3, 2, 2), 0.25)
     writer.stats_lh_samples_write_lognormal(lognormal)
     writer.stats_lh_samples_write_uniform(uniform, mixture, weights)
     writer.end_timestep(60.0, _jax_stats(writer))
@@ -431,10 +431,10 @@ def test_silhs_sample_fields_share_the_stats_record(tmp_path):
         )
         np.testing.assert_array_equal(
             dataset.variables["lh_nl_chi"][0],
-            lognormal[:, :, :, 0].transpose(2, 1, 0),
+            lognormal[0],
         )
         np.testing.assert_array_equal(
             dataset.variables["lh_u_mixture"][0],
-            mixture.transpose(2, 1, 0),
+            mixture,
         )
         np.testing.assert_array_equal(dataset.variables["lh_u_weight"][0], 0.25)

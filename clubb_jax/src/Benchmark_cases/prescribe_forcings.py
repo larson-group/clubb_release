@@ -152,8 +152,8 @@ def prescribe_forcings(
         # so much sponge damping, which is associated with sawtooth noise
         # in the cloud_feedback cases. I don't know how it will affect
         # the other cases.
-        rtm_forcing = rtm_forcing.at[:, nzt - 1].set(0.0)
-        thlm_forcing = thlm_forcing.at[:, nzt - 1].set(0.0)
+        rtm_forcing = rtm_forcing.at[nzt - 1, :].set(0.0)
+        thlm_forcing = thlm_forcing.at[nzt - 1, :].set(0.0)
     else:
         # Legacy method of setting the forcings.
         if runtype == "atex":
@@ -530,15 +530,15 @@ def prescribe_forcings(
         wpthlp_sfc = jnp.full(ngrdcol, sens_ht)
         wprtp_sfc = jnp.full(ngrdcol, latent_ht)
         if sclr_idx.iisclr_thl > 0:
-            wpsclrp = wpsclrp.at[:, :, sclr_idx.iisclr_thl - 1].set(sens_ht)
+            wpsclrp = wpsclrp.at[sclr_idx.iisclr_thl - 1, :, :].set(sens_ht)
         if sclr_idx.iisclr_rt > 0:
-            wpsclrp = wpsclrp.at[:, :, sclr_idx.iisclr_rt - 1].set(latent_ht)
+            wpsclrp = wpsclrp.at[sclr_idx.iisclr_rt - 1, :, :].set(latent_ht)
 
 
     # Store values of surface fluxes for statistics
     def accumulate_stats(stats):
         """Collect this diagnostic block only on sampled timesteps."""
-        rho_zm_sfc = rho_zm[:, 0]
+        rho_zm_sfc = rho_zm[0, :]
         stats = stats.update("sh", wpthlp_sfc * rho_zm_sfc * Cp)
         stats = stats.update("lh", wprtp_sfc * rho_zm_sfc * Lv)
         stats = stats.update("wpthlp_sfc", wpthlp_sfc)
@@ -594,30 +594,30 @@ def read_surface_var_for_bc(
 
     if not l_modify_bc_for_cnvg_test:
         # Default model setup in CLUBB-SCM
-        z_bot = gr.zt[:, 0]
-        um_bot = um[:, 0]
-        vm_bot = vm[:, 0]
-        rtm_bot = rtm[:, 0]
-        thlm_bot = thlm[:, 0]
-        rho_bot = rho_zm[:, 0]
+        z_bot = gr.zt[0, :]
+        um_bot = um[0, :]
+        vm_bot = vm[0, :]
+        rtm_bot = rtm[0, :]
+        thlm_bot = thlm[0, :]
+        rho_bot = rho_zm[0, :]
         exner_bot = (p_sfc / p0) ** kappa
         return z_bot, um_bot, vm_bot, rtm_bot, thlm_bot, rho_bot, exner_bot
 
     # Modified option which find the values of physical quantities
     # at a fixed model height (25m)
     z_bot = jnp.full(ngrdcol, 25.0)
-    k_min = jnp.argmin(jnp.abs(gr.zt - 25.0), axis=1)
+    k_min = jnp.argmin(jnp.abs(gr.zt - 25.0), axis=-2)
 
     if constant_height_option == 1:
         column = jnp.arange(ngrdcol)
         return (
             z_bot,
-            um[column, k_min],
-            vm[column, k_min],
-            rtm[column, k_min],
-            thlm[column, k_min],
-            rho_zm[column, k_min],
-            exner[column, k_min],
+            um[k_min, column],
+            vm[k_min, column],
+            rtm[k_min, column],
+            thlm[k_min, column],
+            rho_zm[k_min, column],
+            exner[k_min, column],
         )
 
     # option 2 (interpolation)
@@ -626,7 +626,7 @@ def read_surface_var_for_bc(
     thlm_zm = zt2zm(gr.nzm, gr.nzt, ngrdcol, gr, thlm)
     rtm_zm = zt2zm(gr.nzm, gr.nzt, ngrdcol, gr, rtm)
     exner_zm = zt2zm(gr.nzm, gr.nzt, ngrdcol, gr, exner)
-    exner_zm = exner_zm.at[:, 0].set((p_sfc / p0) ** kappa)
+    exner_zm = exner_zm.at[0, :].set((p_sfc / p0) ** kappa)
 
     def interpolate_column(
         z_target,
@@ -672,7 +672,7 @@ def read_surface_var_for_bc(
 
     um_bot, vm_bot, rtm_bot, thlm_bot, rho_bot, exner_bot = jax.vmap(
         interpolate_column
-    )(z_bot, k_min, gr.zm, rho_zm, um_zm, vm_zm, rtm_zm, thlm_zm, exner_zm)
+    , in_axes=-1, out_axes=-1)(z_bot, k_min, gr.zm, rho_zm, um_zm, vm_zm, rtm_zm, thlm_zm, exner_zm)
 
     return (
         z_bot,

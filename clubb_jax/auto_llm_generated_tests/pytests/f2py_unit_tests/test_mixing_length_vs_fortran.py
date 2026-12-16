@@ -50,7 +50,7 @@ def test_calc_Lscale_directly_f2py():
 
     The parcel iteration accumulates ~1e-13 relative rounding differences, so a relative bound is used."""
     jgr, fgr = setup_matching_grids(_NG, _DZ, _ZTOP)
-    ng, nzm = jgr.zm.shape
+    ng, nzm = jgr.ngrdcol, jgr.nzm
     nzt = nzm - 1
     worst_rel = 0.0
     for seed in range(6):
@@ -60,17 +60,21 @@ def test_calc_Lscale_directly_f2py():
         em = rng.uniform(1e-2, 1.0, (ng, nzm)); p = np.sort(rng.uniform(6e4, 1e5, (ng, nzt)), axis=1)[:, ::-1].copy()
         thv_ds = thvm.copy(); Lmax = np.full(ng, 1e5); lmin = 20.0
         cp = np.array(init_clubb_params(ng, filename=_TUNABLE_PARAMS))
-        cp[:, iLscale_mu_entrain] = rng.uniform(0.4, 1.0, ng)
+        cp[iLscale_mu_entrain] = rng.uniform(0.4, 1.0, ng)
         z = np.zeros((ng, nzt))
         common = (False, p, exner, rtm, thlm, thvm, z, z, z)
-        tail = (em, thv_ds, Lmax, lmin, cp, SATURATION_FLATAU, False, Lscale_direct)
+        tail = (em, thv_ds, Lmax, lmin, cp.T, SATURATION_FLATAU, False, Lscale_direct)
         fr = fortran.calc_lscale_directly(ng, nzm, nzt, fgr, *common, fortran_init_pdf_params(nzt, ng), *tail,
                                           FortranErrInfo(ngrdcol=ng))
-        jr = call_jax(calc_Lscale_directly, ng, nzm, nzt, jgr, *common, init_pdf_params(nzt, ng), *tail,
-                                  no_stats(ng), ErrInfo(ngrdcol=ng))
+        jr = call_jax(
+            calc_Lscale_directly, ng, nzm, nzt, jgr, False, p.T, exner.T, rtm.T,
+            thlm.T, thvm.T, z.T, z.T, z.T, init_pdf_params(nzt, ng), em.T, thv_ds.T,
+            Lmax, lmin, cp, SATURATION_FLATAU, False, Lscale_direct, no_stats(ng), ErrInfo(ngrdcol=ng),
+        )
         assert not fr[0].is_fatal() and not jr[0].is_fatal()
         for name, a, b in zip(("Lscale", "Lscale_up", "Lscale_down"), jr[1:4], fr[1:4]):
-            worst_rel = max(worst_rel, max_rel_diff(name, a, b, 1.0))
+            assert a.shape == b.T.shape
+            worst_rel = max(worst_rel, max_rel_diff(name, a, b.T, 1.0))
     assert worst_rel < 1e-9, f"calc_Lscale_directly Fortran rel mismatch {worst_rel:.2e}"
 
 
@@ -79,7 +83,7 @@ def test_diagnose_Lscale_from_tau_f2py():
 
     No validated case enables l_diag_Lscale_from_tau, so this is the routine's only Fortran comparison."""
     jgr, fgr = setup_matching_grids(_NG, _DZ, _ZTOP)
-    ng, nzm = jgr.zm.shape
+    ng, nzm = jgr.ngrdcol, jgr.nzm
     nzt = nzm - 1
     cp = np.asarray(init_clubb_params(ng, filename=_TUNABLE_PARAMS))   # realistic defaults (well-conditioned tau)
     worst = 0.0
@@ -90,14 +94,17 @@ def test_diagnose_Lscale_from_tau_f2py():
         em = rng.uniform(1e-2, 1.0, (ng, nzm))
         sfce = np.zeros(ng); Lmax = np.full(ng, 1e5)
         Ri = rng.uniform(-1.0, 5.0, (ng, nzm)); bvs = rng.uniform(-1e-3, 1e-2, (ng, nzm))
-        head = (upwp, vpwp, ddzt, isf, em, 0.01, 900.0, sfce, Lmax, cp)
+        head = (upwp, vpwp, ddzt, isf, em, 0.01, 900.0, sfce, Lmax, cp.T)
         for l_smth in (False, True):
             fr = fortran.diagnose_lscale_from_tau(nzm, nzt, ng, fgr, *head, False, l_smth, bvs, Ri,
                                                   FortranErrInfo(ngrdcol=ng))
-            jr = diagnose_Lscale_from_tau(nzm, nzt, ng, jgr, *head, no_stats(ng), False, l_smth, bvs, Ri,
-                                          ErrInfo(ngrdcol=ng))
+            jr = diagnose_Lscale_from_tau(
+                nzm, nzt, ng, jgr, upwp, vpwp, ddzt.T, isf.T, em.T, .01, 900., sfce,
+                Lmax, cp, no_stats(ng), False, l_smth, bvs.T, Ri.T, ErrInfo(ngrdcol=ng),
+            )
             n_out = len(fr) - 1
             assert n_out == 19, f"unexpected Fortran output count {n_out}"
             for k in range(1, n_out + 1):
-                worst = max(worst, max_rel_diff(f"diagnose_Lscale_from_tau output {k}", jr[k], fr[k], 1e-3))
+                assert jr[k].shape == fr[k].T.shape
+                worst = max(worst, max_rel_diff(f"diagnose_Lscale_from_tau output {k}", jr[k], fr[k].T, 1e-3))
     assert worst < 1e-9, f"diagnose_Lscale_from_tau Fortran rel mismatch {worst:.2e}"

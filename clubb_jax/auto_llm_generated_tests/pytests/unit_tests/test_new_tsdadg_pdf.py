@@ -12,8 +12,8 @@ NG, NZ = 2, 6
 
 
 def test_closed_form_and_swap():
-    Skx = np.array([[1.0, -1.0, 2.0]]); sgn = np.array([[1.0, 1.0, 1.0]])
-    l1 = np.array([[0.8, 0.8, 0.8]]); l2 = np.array([[0.3, 0.3, 0.3]])
+    Skx = (np.array([[1.0, -1.0, 2.0]])).T; sgn = (np.array([[1.0, 1.0, 1.0]])).T
+    l1 = (np.array([[0.8, 0.8, 0.8]])).T; l2 = (np.array([[0.3, 0.3, 0.3]])).T
     g1, g2 = (np.asarray(x) for x in calc_L_x_Skx_fnc(Skx, sgn, l1, l2))
     factor = np.abs(Skx) / np.sqrt(4 + Skx ** 2)
     # Skx*sgn: [+, -, +] -> col1 swaps.
@@ -21,9 +21,9 @@ def test_closed_form_and_swap():
     exp2 = np.where(Skx * sgn >= 0, l2, l1) * factor
     assert np.max(np.abs(g1 - exp1)) < 1e-14 and np.max(np.abs(g2 - exp2)) < 1e-14, "closed-form/swap"
     # Skx=0 -> 0.
-    z1, z2 = (np.asarray(x) for x in calc_L_x_Skx_fnc(np.array([[0.0]]), np.array([[1.0]]),
-                                                      np.array([[0.8]]), np.array([[0.3]])))
-    assert z1[0, 0] == 0.0 and z2[0, 0] == 0.0, "Skx=0 should give 0"
+    z1, z2 = (np.asarray(x) for x in calc_L_x_Skx_fnc((np.array([[0.0]])).T, (np.array([[1.0]])).T,
+                                                      (np.array([[0.8]])).T, (np.array([[0.3]])).T))
+    assert z1[..., 0, 0] == 0.0 and z2[..., 0, 0] == 0.0, "Skx=0 should give 0"
     print("  closed-form + swap on Skx*sgn<0 + Skx=0 limit  PASS")
 
 

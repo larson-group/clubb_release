@@ -18,6 +18,7 @@ Wallace, J. M., and P. V. Hobbs, 1977: Atmospheric Science: An
       Introductory Survey.  Academic Press, 467 pp.
 """
 
+from clubb_jax.src import VERTICAL_UNROLL
 from functools import partial
 
 import jax
@@ -83,7 +84,7 @@ def sunray_sw(
     see subroutine rad_lwsw.
 
     Returns the Fortran ``Frad_SW`` output on momentum levels, with shape
-    ``(ngrdcol, nzt + 1)``.
+    ``(nzt + 1, ngrdcol)``.
     """
     # Input variables
 
@@ -124,7 +125,7 @@ def sunray_sw(
     # Compute per-layer optical depth and column total.
     # tauc accumulates over k per column, so parallelize over i only.
     tau = three_halves * rcm * rho * dzt / radius / rho_lw  # Optical depth of an incremental layer.        [-]
-    tauc = jnp.sum(tau, axis=1)  # Column total optical depth                    [-]
+    tauc = jnp.sum(tau, axis=0)  # Column total optical depth                    [-]
     taude = (1.0 - omega * ff) * tau  # Delta-Eddington transformation of tau.        [-]
 
     # -----------------------------------------------------------------------
@@ -294,53 +295,31 @@ def sunray_sw(
     # TODO(port-mirror): ``shortwave_column`` and its scan body are the local
     # JAX adaptation required to express the source's i-parallel, descending-k
     # ``taupath`` recurrence without Python scalar mutation.
-    # taupath has a sequential dependency over k per column,
-    # so parallelize over columns with the k sweep sequential inside.
-    def shortwave_column(taude_i, zm_i, zt_i, c1_i, c2_i):
-        # Top momentum level (k = nzt+1)
-        taupath = jnp.where(
-            l_center, 0.5 * taude_i[nzt - 1], 0.0
-        )  # Running cumulative D-E optical depth          [-]
-        F_diff_k = (-4.0 / 3.0) * Fs0 * (
-            rp * (c1_i * jnp.exp(-rk * taupath) - c2_i * jnp.exp(rk * taupath))
-            - beta * jnp.exp(-taupath / xi_abs)
+    # At interior momentum level k, the neighboring thermodynamic levels
+    # are k above and k-1 below. Accumulate optical depth from top to surface.
+    if l_center:
+        top = 0.5 * taude[nzt - 1]
+        increments = lin_interpolate_two_points(
+            zm[1:nzt], zt[1:nzt], zt[:nzt - 1], taude[1:nzt], taude[:nzt - 1],
         )
-        F_dir_k = -Fs0 * xi_abs * jnp.exp(-taupath / xi_abs)
-        Frad_SW_top = F_diff_k + F_dir_k
+    else:
+        top = jnp.zeros_like(taude[nzt - 1])
+        increments = taude[:nzt - 1]
 
-        # Interior momentum levels (k = nzt down to 2).
-        # Going from momentum k+1 down to k, we cross thermo level k.
-        # At momentum k, the thermo level above is k and below is k-1.
-        def interior(taupath, k):
-            interpolated = lin_interpolate_two_points(
-                zm_i[k], zt_i[k], zt_i[k - 1], taude_i[k], taude_i[k - 1]
-            )
-            taupath = taupath + jnp.where(l_center, interpolated, taude_i[k - 1])
-            F_diff_k = (-4.0 / 3.0) * Fs0 * (
-                rp * (c1_i * jnp.exp(-rk * taupath) - c2_i * jnp.exp(rk * taupath))
-                - beta * jnp.exp(-taupath / xi_abs)
-            )
-            F_dir_k = -Fs0 * xi_abs * jnp.exp(-taupath / xi_abs)
-            return taupath, F_diff_k + F_dir_k
+    def accumulate(depth_above, increment):
+        depth = depth_above + increment
+        return depth, depth
 
-        taupath, Frad_SW_interior = jax.lax.scan(
-            interior, taupath, jnp.arange(nzt - 1, 0, -1)
-        )
-
-        # Bottom momentum level (k = 1).  The ghost thermo level below the
-        # surface has taude_ghost = taude(:,1), so both centered and
-        # non-centered cases simply add taude(:,1).
-        taupath = taupath + taude_i[0]
-        F_diff_k = (-4.0 / 3.0) * Fs0 * (
-            rp * (c1_i * jnp.exp(-rk * taupath) - c2_i * jnp.exp(rk * taupath))
-            - beta * jnp.exp(-taupath / xi_abs)
-        )
-        F_dir_k = -Fs0 * xi_abs * jnp.exp(-taupath / xi_abs)
-        Frad_SW_bottom = F_diff_k + F_dir_k
-
-        Frad_SW = jnp.zeros((nzt + 1,), dtype=rcm.dtype)
-        Frad_SW = Frad_SW.at[nzt].set(Frad_SW_top)
-        Frad_SW = Frad_SW.at[jnp.arange(nzt - 1, 0, -1)].set(Frad_SW_interior)
-        return Frad_SW.at[0].set(Frad_SW_bottom)
-
-    return jax.vmap(shortwave_column)(taude, zm, zt, c1, c2)
+    depth_above, interior = jax.lax.scan(
+        accumulate, top, increments, reverse=True, unroll=VERTICAL_UNROLL,
+    )
+    # The ghost thermodynamic level below the surface has the surface optical depth.
+    bottom = depth_above + taude[0]
+    taupath = jnp.concatenate((bottom[None, :], interior, top[None, :]), axis=0)
+    direct_transmission = jnp.exp(-taupath / xi_abs)
+    F_diff = (-4.0 / 3.0) * Fs0 * (
+        rp * (c1 * jnp.exp(-rk * taupath) - c2 * jnp.exp(rk * taupath))
+        - beta * direct_transmission
+    )
+    F_dir = -Fs0 * xi_abs * direct_transmission
+    return (F_diff + F_dir).astype(rcm.dtype)

@@ -88,16 +88,16 @@ def read_two_dim_file(iunit, nCol, filename):
             if len(row) != nCol:
                 raise ValueError(f"{filename}: expected {nCol} columns, found {len(row)}")
             rows.append([float(value) for value in row])
-        blocks.append(np.asarray(rows))
+        blocks.append(np.asarray(rows).T)
 
     if not blocks:
         raise ValueError(f"{filename}: no two-dimensional data blocks found")
-    nRowI = blocks[0].shape[0]
-    if any(block.shape[0] != nRowI for block in blocks):
+    nRowI = blocks[0].shape[1]
+    if any(block.shape[1] != nRowI for block in blocks):
         raise ValueError(f"{filename}: all time blocks must have the same row count")
 
     # Store the names into the structure and allocate accordingly.
-    values = np.stack(blocks, axis=2)
+    values = np.stack(blocks, axis=0)
     read_vars = [
         two_dim_read_var(
             name=names[k],
@@ -153,9 +153,9 @@ def read_one_dim_file(iunit, nCol, filename):
     if not rows:
         raise ValueError(f"{filename}: no one-dimensional data rows found")
 
-    values = np.asarray(rows)
+    values = np.asarray(rows).T
     return [
-        one_dim_read_var(name=names[k], dim_name=names[0], values=values[:, k])
+        one_dim_read_var(name=names[k], dim_name=names[0], values=values[k, :])
         for k in range(nCol)
     ]
 
@@ -193,25 +193,25 @@ def fill_blanks_two_dim_vars(num_vars, other_dim, two_dim_vars):
     References:
         None.
     """
-    dim_size = two_dim_vars[0].values.shape[0]
+    dim_size = two_dim_vars[0].values.shape[-1]
     other_dim_size = other_dim.values.size
 
     for i in range(1, num_vars):
         # Interpolate along main dim.
         for j in range(other_dim_size):
-            two_dim_vars[i].values[:, j] = linear_fill_blanks(
+            two_dim_vars[i].values[j, :] = linear_fill_blanks(
                 dim_size,
-                two_dim_vars[0].values[:, j],
-                two_dim_vars[i].values[:, j],
+                two_dim_vars[0].values[j, :],
+                two_dim_vars[i].values[j, :],
                 blank_value,
             )
 
         # Interpolate along other dim.
         for j in range(dim_size):
-            two_dim_vars[i].values[j, :] = linear_fill_blanks(
+            two_dim_vars[i].values[:, j] = linear_fill_blanks(
                 other_dim_size,
                 other_dim.values,
-                two_dim_vars[i].values[j, :],
+                two_dim_vars[i].values[:, j],
                 blank_value,
             )
     return two_dim_vars
@@ -248,13 +248,13 @@ def linear_fill_blanks(dim_grid, grid, var, default_value):
     temp_var = var[valid]
     if reversed_grid:
         return np.asarray(zlinterp(
-            1, dim_grid, amt, -jnp.asarray(grid)[None, :],
-            -jnp.asarray(temp_grid)[None, :], jnp.asarray(temp_var)[None, :],
-        ))[0]
+            1, dim_grid, amt, -jnp.asarray(grid)[:, None],
+            -jnp.asarray(temp_grid)[:, None], jnp.asarray(temp_var)[:, None],
+        ))[..., 0]
     return np.asarray(zlinterp(
-        1, dim_grid, amt, jnp.asarray(grid)[None, :],
-        jnp.asarray(temp_grid)[None, :], jnp.asarray(temp_var)[None, :],
-    ))[0]
+        1, dim_grid, amt, jnp.asarray(grid)[:, None],
+        jnp.asarray(temp_grid)[:, None], jnp.asarray(temp_var)[:, None],
+    ))[..., 0]
 
 
 # ----------------------------------------------------------------------------
@@ -292,9 +292,9 @@ def read_x_table(nvar, xdim, ydim, target_name, retVars):
     for i in range(nvar):
         if retVars[i].name == target_name:
             values = retVars[i].values
-            if values.shape != (xdim, ydim):
+            if values.shape != (ydim, xdim):
                 raise ValueError(
-                    f"{target_name}: expected shape {(xdim, ydim)}, found {values.shape}"
+                    f"{target_name}: expected shape {(ydim, xdim)}, found {values.shape}"
                 )
             return values
     raise ValueError(f"{target_name} could not be found")

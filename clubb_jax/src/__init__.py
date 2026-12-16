@@ -14,9 +14,23 @@ import os
 
 from clubb_jax.backends import cpu
 
-if os.environ.get("CLUBB_JAX_ACCELERATOR", "cpu").strip().lower() == "cpu":
+_accelerator = os.environ.get("CLUBB_JAX_ACCELERATOR", "cpu").strip().lower()
+if _accelerator == "cpu":
     cpu.configure_environment(os.environ)
 
 from clubb_jax.src.CLUBB_core.clubb_precision import configure_jax_precision
 
 configure_jax_precision()
+
+
+def _vertical_unroll(value: str) -> int | bool:
+    """Return the number of successive vertical iterations to compile together."""
+    value = value.strip().lower()
+    if value == "full":
+        return True
+    if value.isdecimal() and int(value) > 0:
+        return int(value)
+    raise ValueError("CLUBB_JAX_VERTICAL_UNROLL must be a positive integer or 'full'")
+
+
+VERTICAL_UNROLL = _vertical_unroll(os.environ.get("CLUBB_JAX_VERTICAL_UNROLL", "1"))

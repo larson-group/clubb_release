@@ -139,7 +139,7 @@ def clip_covar(nzm: int, ngrdcol: int, solve_type: int, xp2, yp2, xpyp):
     # and the value at the upper boundary is also set. Do not clip either
     # boundary. If clipping were applied at the lower boundary, momentum would
     # not be conserved, so it should never be added.
-    interior_mask = (jnp.arange(nzm)[None, :] > 0) & (jnp.arange(nzm)[None, :] < nzm - 1)
+    interior_mask = (jnp.arange(nzm)[:, None] > 0) & (jnp.arange(nzm)[:, None] < nzm - 1)
     xpyp_out = jnp.where(interior_mask, xpyp_clipped, xpyp)
     xpyp_chnge = jnp.where(interior_mask, xpyp_out - xpyp, 0.0)
     return xpyp_out, xpyp_chnge
@@ -228,17 +228,17 @@ def clip_variance(
     # elsewhere. charlass changed this on 09/11/2013 so the surface level is
     # also clipped after slightly negative thlp2(1) and rtp2(1) values appeared
     # in WRF-CLUBB quarter_ss.
-    active_mask = jnp.arange(nzm)[None, :] < nzm - 1
+    active_mask = jnp.arange(nzm)[:, None] < nzm - 1
     xp2_out = jnp.where(active_mask, jnp.maximum(threshold_lo, xp2), xp2)
 
     if clubb_at_least_debug_level(3):
         def print_clipping(values, low, high):
             import numpy as np
-            for k, i in np.argwhere((values[:, :-1] < low[:, :-1]).T):
-                print("Warning: (solve_type==", solve_type, ") xp2 =", values[i,k],
-                      "<", low[i,k], " @ k =", k+1, ". Small values are clipped.", file=sys.stderr)
+            for k, i in np.argwhere(values[:-1, :] < low[:-1, :]):
+                print("Warning: (solve_type==", solve_type, ") xp2 =", values[..., k, i],
+                      "<", low[..., k, i], " @ k =", k+1, ". Small values are clipped.", file=sys.stderr)
             if threshold_hi is not None:
-                for k, i in np.argwhere((np.maximum(values[:, :-1], low[:, :-1]) > high).T):
+                for k, i in np.argwhere(np.maximum(values[:-1, :], low[:-1, :]) > high):
                     print("Warning: (solve_type==", solve_type, ") xp2 =", high,
                           ">", high, " @ k =", k+1, ". Large values are clipped.", file=sys.stderr)
         clipping = jnp.any(active_mask & (xp2 < threshold_lo))
@@ -411,10 +411,10 @@ def clip_covars_denom(
             ngrdcol,
             clip_wpsclrp,
             wp2,
-            sclrp2[:, :, sclr],
-            wpsclrp[:, :, sclr],
+            sclrp2[sclr, :, :],
+            wpsclrp[sclr, :, :],
         )
-        wpsclrp = wpsclrp.at[:, :, sclr].set(wpsclrp_s)
+        wpsclrp = wpsclrp.at[sclr, :, :].set(wpsclrp_s)
 
     # Clip u'w'. This handles the first and second instances of u'w' clipping:
     # after u'^2 is updated in advance_xp2_xpyp and after w'^2 is updated in
@@ -662,20 +662,20 @@ def clip_skewness_core(
 
     if l_use_wp3_lim_with_smth_Heaviside:
         #implement a smoothed Heaviside function to avoid discontinuities
-        zagl_thresh = (gr.zt - sfc_elevation[:, None]) / 100.0
+        zagl_thresh = (gr.zt - sfc_elevation[None, :]) / 100.0
         zagl_thresh = zagl_thresh - 1.0
         H_zagl = smooth_heaviside_peskin(nzt, ngrdcol, zagl_thresh, 0.6)
         wp3_lim_sqd = wp2_zt_cubed * (
-            H_zagl * Skw_max_mag[:, None] ** 2
-            + (1.0 - H_zagl) * 0.0021 * Skw_max_mag[:, None] ** 2
+            H_zagl * Skw_max_mag[..., None, :] ** 2
+            + (1.0 - H_zagl) * 0.0021 * Skw_max_mag[..., None, :] ** 2
         )
     else:
         # Clip for 100 m. AGL.
         # Clip skewness consistently with a.
         wp3_lim_sqd = jnp.where(
-            gr.zt - sfc_elevation[:, None] <= 100.0,
-            0.0021 * Skw_max_mag[:, None] ** 2 * wp2_zt_cubed,
-            Skw_max_mag[:, None] ** 2 * wp2_zt_cubed,
+            gr.zt - sfc_elevation[None, :] <= 100.0,
+            0.0021 * Skw_max_mag[None, :] ** 2 * wp2_zt_cubed,
+            Skw_max_mag[None, :] ** 2 * wp2_zt_cubed,
         )
 
     # Clipping for w'^3 at an upper and lower limit corresponding with
@@ -719,9 +719,9 @@ def clip_rcm(nzt: int, ngrdcol: int, rtm, message: str, rcm):
     if clubb_at_least_debug_level(3):
         def print_rcm(total, cloud):
             import numpy as np
-            for k, i in np.argwhere((total < cloud).T):
-                print(message, ' at k=', k+1, ' at i=', i+1, 'rcm(k) = ', cloud[i,k],
-                      'rtm(k) = ', total[i,k], '.', ' Clipping rcm.', file=sys.stderr)
+            for k, i in np.argwhere(total < cloud):
+                print(message, ' at k=', k+1, ' at i=', i+1, 'rcm(k) = ', cloud[..., k, i],
+                      'rtm(k) = ', total[..., k, i], '.', ' Clipping rcm.', file=sys.stderr)
         jax.lax.cond(
             jnp.any(rtm < rcm),
             lambda _: jax.debug.callback(print_rcm, rtm, rcm, ordered=True),

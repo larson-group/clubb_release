@@ -22,7 +22,7 @@ def test_corr_NL2NN_vs_montecarlo():
         mu_yn = 2.0
         lny = mu_yn + sigma_y_n * (rho_n * x + np.sqrt(1 - rho_n**2) * z)
         y = np.exp(lny)
-        corr_xy = np.corrcoef(x, y)[0, 1]            # linear correlation (the input)
+        corr_xy = np.corrcoef(x, y)[1, 0]            # linear correlation (the input)
         mu_y, sig_y = y.mean(), y.std()
         y_s2m2 = (sig_y / mu_y) ** 2
         got = float(corr_NL2NN(corr_xy, sigma_y_n, y_s2m2))
@@ -42,7 +42,7 @@ def test_corr_LL2NN_vs_montecarlo():
         lnx = 1.0 + sx_n * a
         lny = 2.0 + sy_n * (rho_target * a + np.sqrt(1 - rho_target**2) * b)
         x, y = np.exp(lnx), np.exp(lny)
-        corr_xy = np.corrcoef(x, y)[0, 1]
+        corr_xy = np.corrcoef(x, y)[..., 1, 0]
         x_s2m2 = (x.std() / x.mean()) ** 2
         y_s2m2 = (y.std() / y.mean()) ** 2
         got = float(corr_LL2NN(corr_xy, sx_n, sy_n, x_s2m2, y_s2m2))

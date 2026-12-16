@@ -115,7 +115,7 @@ def precip_fraction_from_fields(
     hydromet_tol,
     upsilon,
 ):
-    ngrdcol, nzt, hydromet_dim = np.asarray(hydromet).shape
+    hydromet_dim, nzt, ngrdcol = np.asarray(hydromet).shape
     gr = setup_grid(
         ngrdcol=ngrdcol,
         deltaz=1.0,
@@ -123,8 +123,8 @@ def precip_fraction_from_fields(
         zm_top=float(nzt),
         grid_type=1,
     )
-    clubb_params = jnp.zeros((ngrdcol, nparams), dtype=jnp.float64)
-    clubb_params = clubb_params.at[:, iupsilon_precip_frac_rat].set(upsilon)
+    clubb_params = jnp.zeros((nparams, ngrdcol), dtype=jnp.float64)
+    clubb_params = clubb_params.at[iupsilon_precip_frac_rat, :].set(upsilon)
     stats = JaxStats.empty(
         l_sample=False,
         names=(),

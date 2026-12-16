@@ -94,7 +94,7 @@ def pos_definite_adj(
     #   after this calculation fout is on the scalar level, and
     #   fout is the total outward flux for the scalar level k.
     fout = jnp.maximum(
-        jnp.take(flux_plus, kphalf, axis=1) + jnp.take(flux_minus, kmhalf, axis=1),
+        jnp.take(flux_plus, kphalf, axis=-2) + jnp.take(flux_minus, kmhalf, axis=-2),
         eps,
     )
 
@@ -113,28 +113,28 @@ def pos_definite_adj(
 
     # Eqn 10 from Smolarkowicz (1989)
     upper = (
-        (jnp.take(flux_plus, interior_idx, axis=1) / jnp.take(fout, k_zt, axis=1))
-        * jnp.take(field_n, k_zt, axis=1)
-        * jnp.take(dz_over_dt, k_zt, axis=1)
+        (jnp.take(flux_plus, interior_idx, axis=-2) / jnp.take(fout, k_zt, axis=-2))
+        * jnp.take(field_n, k_zt, axis=-2)
+        * jnp.take(dz_over_dt, k_zt, axis=-2)
     )
     lower = -(
-        (jnp.take(flux_minus, interior_idx, axis=1) / jnp.take(fout, kp1, axis=1))
-        * jnp.take(field_n, kp1, axis=1)
-        * jnp.take(dz_over_dt, k_zt, axis=1)
+        (jnp.take(flux_minus, interior_idx, axis=-2) / jnp.take(fout, kp1, axis=-2))
+        * jnp.take(field_n, kp1, axis=-2)
+        * jnp.take(dz_over_dt, k_zt, axis=-2)
     )
     flux_lim_int = jnp.maximum(
-        jnp.minimum(jnp.take(flux_np1, interior_idx, axis=1), upper),
+        jnp.minimum(jnp.take(flux_np1, interior_idx, axis=-2), upper),
         lower,
     )
 
     # Boundary conditions
     flux_lim = jnp.concatenate(
-        [flux_np1[:, :1], flux_lim_int, flux_np1[:, nzm - 1:nzm]],
-        axis=1,
+        [flux_np1[:1, :], flux_lim_int, flux_np1[nzm - 1:nzm, :]],
+        axis=-2,
     )
 
     # Only set flux_pd for a column if there is a below zero value in that column
-    l_negative_before = jnp.any(field_np1 < zero, axis=1, keepdims=True)
+    l_negative_before = jnp.any(field_np1 < zero, axis=-2, keepdims=True)
     flux_pd = jnp.where(l_negative_before, (flux_lim - flux_np1) / dt, zero)
 
     field_nonlim = field_np1
@@ -144,7 +144,7 @@ def pos_definite_adj(
 
     # Determine the total time tendency in field due to this calculation
     # (for diagnostic purposes)
-    l_negative_after = jnp.any(field_np1 < zero, axis=1, keepdims=True)
+    l_negative_after = jnp.any(field_np1 < zero, axis=-2, keepdims=True)
     # Only set flux_pd for a column if there is a below zero value in that column
     field_pd = jnp.where(l_negative_after, (field_np1 - field_nonlim) / dt, zero)
 

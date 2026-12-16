@@ -59,7 +59,8 @@ def _parse_values(s):
 
 def load_tables():
     """Return a dict {name: ndarray} of the correlated-k tables (1D hk*/fk1o3, plus the c* arrays:
-    3D c*h2o/c*o3 of shape (3, NUMP, KG_band), 2D c*ch4/c*n2o of shape (NUMTIR, NUMPIR))."""
+    3D tables indexed by (k interval, pressure, temperature coefficient) and 2D tables
+    indexed by (pressure, temperature coefficient))."""
     tabs = {}
     for stmt in _logical_lines(os.path.normpath(_DATA_H)):
         m = re.match(r'data\s*(.*)$', stmt)
@@ -82,11 +83,10 @@ def load_tables():
             ids = [t.strip() for t in idxspec.split(',')]
             if ids[0].startswith('T_'):                       # 3D: var(T_k, j, i), i inner, j outer
                 t = _SYM[ids[0]] - 1
-                arr = tabs.setdefault(var, np.zeros((NUMTS if outer_n == NUMPS else NUMTIR,
-                                                     outer_n, inner_n)))
-                arr[t] = values.reshape(outer_n, inner_n)     # [j (outer), i (inner)]
+                arr = tabs.setdefault(var, np.zeros((inner_n, outer_n, NUMTS if outer_n == NUMPS else NUMTIR)))
+                arr[:, :, t] = values.reshape(outer_n, inner_n).T
             else:                                             # 2D: var(k, j), j inner, k outer
-                tabs[var] = values.reshape(outer_n, inner_n)  # [k (outer), j (inner)]
+                tabs[var] = values.reshape(outer_n, inner_n).T
         else:
             tabs[header.strip()] = values                     # 1D
     return tabs

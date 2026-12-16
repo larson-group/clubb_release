@@ -40,15 +40,15 @@ def test_cobra_assigns_co2_heat_and_moisture_scalar_fluxes(l_do_expldiff_rtm_thl
     expected_co2 = -11.0 * 0.02897 / rho
     np.testing.assert_allclose(heat, expected_heat, rtol=0.0, atol=0.0)
     np.testing.assert_allclose(moisture, expected_moisture, rtol=0.0, atol=0.0)
-    np.testing.assert_allclose(passive[:, 0], expected_co2, rtol=0.0, atol=0.0)
-    np.testing.assert_allclose(passive[:, 1], expected_moisture, rtol=0.0, atol=0.0)
-    np.testing.assert_allclose(passive[:, 2], expected_heat, rtol=0.0, atol=0.0)
-    np.testing.assert_allclose(eddy[:, 0], expected_co2, rtol=0.0, atol=0.0)
+    np.testing.assert_allclose(passive[..., 0, :], expected_co2, rtol=0.0, atol=0.0)
+    np.testing.assert_allclose(passive[..., 1, :], expected_moisture, rtol=0.0, atol=0.0)
+    np.testing.assert_allclose(passive[..., 2, :], expected_heat, rtol=0.0, atol=0.0)
+    np.testing.assert_allclose(eddy[..., 0, :], expected_co2, rtol=0.0, atol=0.0)
     if l_do_expldiff_rtm_thlm:
         # The thlm/rtm copies already get their surface fluxes in advance_xm_wpxp.
-        np.testing.assert_array_equal(eddy[:, 1], 0.0)
-        np.testing.assert_array_equal(eddy[:, 2], 0.0)
+        np.testing.assert_array_equal(eddy[..., 1, :], 0.0)
+        np.testing.assert_array_equal(eddy[..., 2, :], 0.0)
     else:
-        np.testing.assert_allclose(eddy[:, 1], expected_heat, rtol=0.0, atol=0.0)
-        np.testing.assert_allclose(eddy[:, 2], expected_moisture, rtol=0.0, atol=0.0)
+        np.testing.assert_allclose(eddy[..., 1, :], expected_heat, rtol=0.0, atol=0.0)
+        np.testing.assert_allclose(eddy[..., 2, :], expected_moisture, rtol=0.0, atol=0.0)
     np.testing.assert_array_equal(temperature, np.array([285.0, 285.0]))

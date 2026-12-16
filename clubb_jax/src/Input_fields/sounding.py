@@ -220,8 +220,8 @@ def read_sounding(ngrdcol, sclr_dim, edsclr_dim, sclr_idx,
     if sclr_dim > 0 or edsclr_dim > 0:
 
         # Allocate large arrays, using only the columns that hold scalars. Initialize to zero
-        sclr_snd = np.zeros((nmaxsnd, sclr_dim))
-        edsclr_snd = np.zeros((nmaxsnd, edsclr_dim))
+        sclr_snd = np.zeros((sclr_dim, nmaxsnd))
+        edsclr_snd = np.zeros((edsclr_dim, nmaxsnd))
 
         # Read the configured passive and eddy-diffusivity scalar soundings.
         if sclr_dim > 0:
@@ -267,24 +267,24 @@ def read_sounding(ngrdcol, sclr_dim, edsclr_dim, sclr_idx,
     # dschanen 1 May 2007
     # We have changed this for Nov. 11 and June 25, both of which
     # begin above the ground.
-    nzt = zt.shape[1]
-    um = np.full((ngrdcol, nzt), u[0])
-    vm = np.full((ngrdcol, nzt), v[0])
-    ugm = np.full((ngrdcol, nzt), ug[0])
-    vgm = np.full((ngrdcol, nzt), vg[0])
-    thlm = np.full((ngrdcol, nzt), theta[0])
-    rtm = np.full((ngrdcol, nzt), rt[0])
-    press = np.full((ngrdcol, nzt), p_in_Pa[0])
-    wm = np.full((ngrdcol, nzt), subs[0])
+    nzt = zt.shape[-2]
+    um = np.full((nzt, ngrdcol), u[0])
+    vm = np.full((nzt, ngrdcol), v[0])
+    ugm = np.full((nzt, ngrdcol), ug[0])
+    vgm = np.full((nzt, ngrdcol), vg[0])
+    thlm = np.full((nzt, ngrdcol), theta[0])
+    rtm = np.full((nzt, ngrdcol), rt[0])
+    press = np.full((nzt, ngrdcol), p_in_Pa[0])
+    wm = np.full((nzt, ngrdcol), subs[0])
 
-    sclrm = np.zeros((ngrdcol, nzt, sclr_dim))
-    edsclrm = np.zeros((ngrdcol, nzt, edsclr_dim))
+    sclrm = np.zeros((sclr_dim, nzt, ngrdcol))
+    edsclrm = np.zeros((edsclr_dim, nzt, ngrdcol))
 
     if sclr_dim > 0:
-        sclrm[:, 0, :] = sclr_snd[0, :]
+        sclrm[:, 0, :] = sclr_snd[:, 0, None]
 
     if edsclr_dim > 0:
-        edsclrm[:, 0, :] = edsclr_snd[0, :]
+        edsclrm[:, 0, :] = edsclr_snd[:, 0, None]
 
     if clubb_at_least_debug_level(1):
 
@@ -301,10 +301,10 @@ def read_sounding(ngrdcol, sclr_dim, edsclr_dim, sclr_idx,
         print("subs = ", subs)
 
         for sclr in range(sclr_dim):
-            print(f"sclr_snd({sclr + 1}) = ", sclr_snd[:nlevels, sclr])
+            print(f"sclr_snd({sclr + 1}) = ", sclr_snd[sclr, :nlevels])
 
         for edsclr in range(edsclr_dim):
-            print(f"edsclr_snd({edsclr + 1}) = ", edsclr_snd[:nlevels, edsclr])
+            print(f"edsclr_snd({edsclr + 1}) = ", edsclr_snd[edsclr, :nlevels])
 
     # ----------------------------------------------------------------------
     # Use linear interpolation from two nearest prescribed grid points
@@ -314,16 +314,16 @@ def read_sounding(ngrdcol, sclr_dim, edsclr_dim, sclr_idx,
     # Fortran walks k_above up from the bottom and interpolates at every step, so
     # only the first level with z(k_above) >= gr%zt(i,k) sets the result. Here
     # k_above is that level, found once for all columns and heights.
-    l_z_above = z[None, None, :] >= zt[:, :, None]
+    l_z_above = z[:, None, None] >= zt[None, :, :]
 
-    if not np.all(np.any(l_z_above, axis=2)):
+    if not np.all(np.any(l_z_above, axis=-3)):
         raise ValueError(
             "STOP Not enough sounding data to initialize grid:"
             f" highest sounding level {z[nlevels - 1]}"
             f" should be higher than highest thermodynamic point {zt.max()}"
         )
 
-    k_above = np.argmax(l_z_above, axis=2)
+    k_above = np.argmax(l_z_above, axis=-3)
 
     # A level at or below z(1) never enters the Fortran loop, so it keeps the
     # values set above.
@@ -375,23 +375,23 @@ def read_sounding(ngrdcol, sclr_dim, edsclr_dim, sclr_idx,
             # initial condition for tracers
             if sclr_dim > 0:
                 for sclr in range(sclr_dim):
-                    sclrm[:, :, sclr] = np.where(
+                    sclrm[sclr, :, :] = np.where(
                         l_interp,
                         mono_cubic_interp_vec(zt, km1, k00, kp1, kp2,
                                               z[km1], z[k00], z[kp1], z[kp2],
-                                              sclr_snd[km1, sclr], sclr_snd[k00, sclr],
-                                              sclr_snd[kp1, sclr], sclr_snd[kp2, sclr]),
-                        sclrm[:, :, sclr],
+                                              sclr_snd[sclr, km1], sclr_snd[sclr, k00],
+                                              sclr_snd[sclr, kp1], sclr_snd[sclr, kp2]),
+                        sclrm[sclr, :, :],
                     )
             if edsclr_dim > 0:
                 for edsclr in range(edsclr_dim):
-                    edsclrm[:, :, edsclr] = np.where(
+                    edsclrm[edsclr, :, :] = np.where(
                         l_interp,
                         mono_cubic_interp_vec(zt, km1, k00, kp1, kp2,
                                               z[km1], z[k00], z[kp1], z[kp2],
-                                              edsclr_snd[km1, edsclr], edsclr_snd[k00, edsclr],
-                                              edsclr_snd[kp1, edsclr], edsclr_snd[kp2, edsclr]),
-                        edsclrm[:, :, edsclr],
+                                              edsclr_snd[edsclr, km1], edsclr_snd[edsclr, k00],
+                                              edsclr_snd[edsclr, kp1], edsclr_snd[edsclr, kp2]),
+                        edsclrm[edsclr, :, :],
                     )
         else:
             # DYCOMS2_RF02 case (use the same treatment as in regular situation w/ linear int.)
@@ -400,11 +400,11 @@ def read_sounding(ngrdcol, sclr_dim, edsclr_dim, sclr_idx,
             # Passive Scalars
             # Change this if they are not equal to theta_l and rt in RF02
             if sclr_idx.iisclr_thl > 0:
-                sclrm[:, :, sclr_idx.iisclr_thl - 1] = np.where(l_interp, thlm, sclrm[:, :, sclr_idx.iisclr_thl - 1])
-                edsclrm[:, :, sclr_idx.iisclr_thl - 1] = np.where(l_interp, thlm, edsclrm[:, :, sclr_idx.iisclr_thl - 1])
+                sclrm[sclr_idx.iisclr_thl - 1, :, :] = np.where(l_interp, thlm, sclrm[sclr_idx.iisclr_thl - 1, :, :])
+                edsclrm[sclr_idx.iisclr_thl - 1, :, :] = np.where(l_interp, thlm, edsclrm[sclr_idx.iisclr_thl - 1, :, :])
             if sclr_idx.iisclr_rt > 0:
-                sclrm[:, :, sclr_idx.iisclr_rt - 1] = np.where(l_interp, rtm, sclrm[:, :, sclr_idx.iisclr_rt - 1])
-                edsclrm[:, :, sclr_idx.iisclr_rt - 1] = np.where(l_interp, rtm, edsclrm[:, :, sclr_idx.iisclr_rt - 1])
+                sclrm[sclr_idx.iisclr_rt - 1, :, :] = np.where(l_interp, rtm, sclrm[sclr_idx.iisclr_rt - 1, :, :])
+                edsclrm[sclr_idx.iisclr_rt - 1, :, :] = np.where(l_interp, rtm, edsclrm[sclr_idx.iisclr_rt - 1, :, :])
 
     else:  # default model setup
 
@@ -423,19 +423,19 @@ def read_sounding(ngrdcol, sclr_dim, edsclr_dim, sclr_idx,
 
             if sclr_dim > 0:
                 for sclr in range(sclr_dim):
-                    sclrm[:, :, sclr] = np.where(
+                    sclrm[sclr, :, :] = np.where(
                         l_interp,
                         lin_interpolate_two_points(zt, z[k_above], z[k_above - 1],
-                                                   sclr_snd[k_above, sclr], sclr_snd[k_above - 1, sclr]),
-                        sclrm[:, :, sclr],
+                                                   sclr_snd[sclr, k_above], sclr_snd[sclr, k_above - 1]),
+                        sclrm[sclr, :, :],
                     )
             if edsclr_dim > 0:
                 for edsclr in range(edsclr_dim):
-                    edsclrm[:, :, edsclr] = np.where(
+                    edsclrm[edsclr, :, :] = np.where(
                         l_interp,
                         lin_interpolate_two_points(zt, z[k_above], z[k_above - 1],
-                                                   edsclr_snd[k_above, edsclr], edsclr_snd[k_above - 1, edsclr]),
-                        edsclrm[:, :, edsclr],
+                                                   edsclr_snd[edsclr, k_above], edsclr_snd[edsclr, k_above - 1]),
+                        edsclrm[edsclr, :, :],
                     )
 
         else:  # DYCOMS II RF02 case
@@ -465,11 +465,11 @@ def read_sounding(ngrdcol, sclr_dim, edsclr_dim, sclr_idx,
             # Passive Scalars
             # Change this if they are not equal to theta_l and rt in RF02
             if sclr_idx.iisclr_thl > 0:
-                sclrm[:, :, sclr_idx.iisclr_thl - 1] = np.where(l_interp, thlm, sclrm[:, :, sclr_idx.iisclr_thl - 1])
-                edsclrm[:, :, sclr_idx.iisclr_thl - 1] = np.where(l_interp, thlm, edsclrm[:, :, sclr_idx.iisclr_thl - 1])
+                sclrm[sclr_idx.iisclr_thl - 1, :, :] = np.where(l_interp, thlm, sclrm[sclr_idx.iisclr_thl - 1, :, :])
+                edsclrm[sclr_idx.iisclr_thl - 1, :, :] = np.where(l_interp, thlm, edsclrm[sclr_idx.iisclr_thl - 1, :, :])
             if sclr_idx.iisclr_rt > 0:
-                sclrm[:, :, sclr_idx.iisclr_rt - 1] = np.where(l_interp, rtm, sclrm[:, :, sclr_idx.iisclr_rt - 1])
-                edsclrm[:, :, sclr_idx.iisclr_rt - 1] = np.where(l_interp, rtm, edsclrm[:, :, sclr_idx.iisclr_rt - 1])
+                sclrm[sclr_idx.iisclr_rt - 1, :, :] = np.where(l_interp, rtm, sclrm[sclr_idx.iisclr_rt - 1, :, :])
+                edsclrm[sclr_idx.iisclr_rt - 1, :, :] = np.where(l_interp, rtm, edsclrm[sclr_idx.iisclr_rt - 1, :, :])
             press = np.where(l_interp, lin_interpolate_two_points(zt, z[k_above], z[k_above - 1],
                                                                   p_in_Pa[k_above], p_in_Pa[k_above - 1]), press)
             wm = np.where(l_interp, lin_interpolate_two_points(zt, z[k_above], z[k_above - 1], subs[k_above], subs[k_above - 1]), wm)
@@ -479,12 +479,12 @@ def read_sounding(ngrdcol, sclr_dim, edsclr_dim, sclr_idx,
     # the lowest sounding level (z(1)).  However, it is advantageous to know the
     # initial surface values of a few variables, as long as the sounding extends
     # to the surface, which is found at momentum level 1 (at altitude gr%zm(1,1)).
-    zm_sfc = zm[:, 0]
+    zm_sfc = zm[0, :]
 
     # Find the two sounding levels that the surface (gr%zm(1,1)) is found
     # between.  idx is the index of the closest value greater than or equal to
     # gr%zm(1,1), and at least the second level, as in Fortran's binary_search.
-    idx = np.maximum(np.argmax(z[None, :] >= zm_sfc[:, None], axis=1), 1)
+    idx = np.maximum(np.argmax(z[:, None] >= zm_sfc[None, :], axis=-2), 1)
 
     # The surface (or model lower boundary) can be below the lowest sounding
     # level.  Initialize the values of rtm_sfc and thlm_sfc to negative
@@ -648,7 +648,7 @@ def read_sclr_sounding_file(sclr_dim, sclr_idx, iunit, sclr_sounding_file, nmaxs
         elif name in (theta_name, thetal_name, temperature_name):
             if sclr + 1 != sclr_idx.iisclr_thl and sclr_idx.iisclr_thl > 0:
                 raise ValueError("iisclr_thl index does not match column.")
-        sclr_snd[:retVars[sclr].values.size, sclr] = retVars[sclr].values
+        sclr_snd[sclr, :retVars[sclr].values.size] = retVars[sclr].values
 
     return sclr_snd, retVars
 
@@ -702,7 +702,7 @@ def read_edsclr_sounding_file(edsclr_dim, sclr_idx, iunit, edsclr_sounding_file,
         elif name in (theta_name, thetal_name, temperature_name):
             if edsclr + 1 != sclr_idx.iiedsclr_thl and sclr_idx.iiedsclr_thl > 0:
                 raise ValueError("iisclr_thl index does not match column.")
-        edsclr_snd[:retVars[edsclr].values.size, edsclr] = retVars[edsclr].values
+        edsclr_snd[edsclr, :retVars[edsclr].values.size] = retVars[edsclr].values
 
     deallocate_one_dim_vars(edsclr_dim, retVars)
 

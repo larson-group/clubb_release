@@ -62,31 +62,31 @@ def hydrometeor_mixed_moments(
     rtphmp_zt = jnp.zeros_like(hydromet)
     thlphmp_zt = jnp.zeros_like(hydromet)
     wp2hmp = jnp.zeros_like(hydromet)
-    hmxphmyp_zt = jnp.zeros(hydromet.shape + (hydromet_dim,))
+    hmxphmyp_zt = jnp.zeros((hydromet_dim, *hydromet.shape))
     # Loop over all thermodynamic levels between the model lower and upper
     # boundaries (thermodynamic levels 1 to gr%nzt).
 
     # Unpack the means of w, rt, and thl in each PDF component.
-    mu_w_1 = mu_x_1_n[..., hm_metadata.iiPDF_w]
-    mu_w_2 = mu_x_2_n[..., hm_metadata.iiPDF_w]
+    mu_w_1 = mu_x_1_n[hm_metadata.iiPDF_w, ...]
+    mu_w_2 = mu_x_2_n[hm_metadata.iiPDF_w, ...]
     mu_rt_1 = pdf_params.rt_1
     mu_rt_2 = pdf_params.rt_2
     mu_thl_1 = pdf_params.thl_1
     mu_thl_2 = pdf_params.thl_2
 
     # Unpack the standard deviations of w, rt, and thl in each PDF component.
-    sigma_w_1 = sigma_x_1_n[..., hm_metadata.iiPDF_w]
-    sigma_w_2 = sigma_x_2_n[..., hm_metadata.iiPDF_w]
+    sigma_w_1 = sigma_x_1_n[hm_metadata.iiPDF_w, ...]
+    sigma_w_2 = sigma_x_2_n[hm_metadata.iiPDF_w, ...]
     sigma_rt_1 = jnp.sqrt(pdf_params.varnce_rt_1)
     sigma_rt_2 = jnp.sqrt(pdf_params.varnce_rt_2)
     sigma_thl_1 = jnp.sqrt(pdf_params.varnce_thl_1)
     sigma_thl_2 = jnp.sqrt(pdf_params.varnce_thl_2)
 
     # Unpack the standard deviations of chi and eta in each PDF component.
-    sigma_chi_1 = sigma_x_1_n[..., hm_metadata.iiPDF_chi]
-    sigma_chi_2 = sigma_x_2_n[..., hm_metadata.iiPDF_chi]
-    sigma_eta_1 = sigma_x_1_n[..., hm_metadata.iiPDF_eta]
-    sigma_eta_2 = sigma_x_2_n[..., hm_metadata.iiPDF_eta]
+    sigma_chi_1 = sigma_x_1_n[hm_metadata.iiPDF_chi, ...]
+    sigma_chi_2 = sigma_x_2_n[hm_metadata.iiPDF_chi, ...]
+    sigma_eta_1 = sigma_x_1_n[hm_metadata.iiPDF_eta, ...]
+    sigma_eta_2 = sigma_x_2_n[hm_metadata.iiPDF_eta, ...]
 
     # Unpack the mixture fraction.
     mixt_frac = pdf_params.mixt_frac
@@ -118,13 +118,13 @@ def hydrometeor_mixed_moments(
     for hm_idx in range(hydromet_dim):
 
         # Unpack the mean (in-precip) of hm in each PDF component.
-        mu_hm_1 = hydromet_pdf_params.mu_hm_1[..., hm_idx]
-        mu_hm_2 = hydromet_pdf_params.mu_hm_2[..., hm_idx]
+        mu_hm_1 = hydromet_pdf_params.mu_hm_1[hm_idx, ...]
+        mu_hm_2 = hydromet_pdf_params.mu_hm_2[hm_idx, ...]
 
         # Unpack the standard deviation (in-precip) of hm in each PDF
         # component.
-        sigma_hm_1 = hydromet_pdf_params.sigma_hm_1[..., hm_idx]
-        sigma_hm_2 = hydromet_pdf_params.sigma_hm_2[..., hm_idx]
+        sigma_hm_1 = hydromet_pdf_params.sigma_hm_1[hm_idx, ...]
+        sigma_hm_2 = hydromet_pdf_params.sigma_hm_2[hm_idx, ...]
 
         # Calculate the correlation (in-precip) of rt/thl and hm for each PDF
         # component.  Since CLUBB uses a PDF transformation from rt and
@@ -132,10 +132,10 @@ def hydrometeor_mixed_moments(
         # component, the correlation arrays are written in terms of chi and
         # eta correlations.  This makes a calculation necessary for these
         # correlations.
-        corr_chi_hm_1 = hydromet_pdf_params.corr_chi_hm_1[..., hm_idx]
-        corr_chi_hm_2 = hydromet_pdf_params.corr_chi_hm_2[..., hm_idx]
-        corr_eta_hm_1 = hydromet_pdf_params.corr_eta_hm_1[..., hm_idx]
-        corr_eta_hm_2 = hydromet_pdf_params.corr_eta_hm_2[..., hm_idx]
+        corr_chi_hm_1 = hydromet_pdf_params.corr_chi_hm_1[hm_idx, ...]
+        corr_chi_hm_2 = hydromet_pdf_params.corr_chi_hm_2[hm_idx, ...]
+        corr_eta_hm_1 = hydromet_pdf_params.corr_eta_hm_1[hm_idx, ...]
+        corr_eta_hm_2 = hydromet_pdf_params.corr_eta_hm_2[hm_idx, ...]
 
         corr_rt_hm_1 = calc_corr_rt_x(
             crt_1, sigma_rt_1, sigma_chi_1,             # In
@@ -163,7 +163,7 @@ def hydrometeor_mixed_moments(
         hm_tol = hm_metadata.hydromet_tol[hm_idx]
 
         # Calculate <rt'hm'>.
-        rtphmp_zt = rtphmp_zt.at[..., hm_idx].set(
+        rtphmp_zt = rtphmp_zt.at[hm_idx, ...].set(
             xphmp_integral_covar(
                 mu_rt_1, mu_rt_2, mu_hm_1, mu_hm_2,      # In
                 sigma_rt_1, sigma_rt_2, sigma_hm_1,      # In
@@ -174,7 +174,7 @@ def hydrometeor_mixed_moments(
         )
 
         # Calculate <thl'hm'>.
-        thlphmp_zt = thlphmp_zt.at[..., hm_idx].set(
+        thlphmp_zt = thlphmp_zt.at[hm_idx, ...].set(
             xphmp_integral_covar(
                 mu_thl_1, mu_thl_2, mu_hm_1, mu_hm_2,      # In
                 sigma_thl_1, sigma_thl_2, sigma_hm_1,      # In
@@ -188,21 +188,21 @@ def hydrometeor_mixed_moments(
         pdf_idx = hydromet2pdf_idx(hm_idx, hm_metadata)
 
         # Unpack the mean (in-precip) of ln hm in each PDF component.
-        mu_hm_1_n = mu_x_1_n[..., pdf_idx]
-        mu_hm_2_n = mu_x_2_n[..., pdf_idx]
+        mu_hm_1_n = mu_x_1_n[pdf_idx, ...]
+        mu_hm_2_n = mu_x_2_n[pdf_idx, ...]
 
         # Unpack the standard deviation (in-precip) of ln hm in each PDF
         # component.
-        sigma_hm_1_n = sigma_x_1_n[..., pdf_idx]
-        sigma_hm_2_n = sigma_x_2_n[..., pdf_idx]
+        sigma_hm_1_n = sigma_x_1_n[pdf_idx, ...]
+        sigma_hm_2_n = sigma_x_2_n[pdf_idx, ...]
 
         # Unpack the correlation (in-precip) of w and ln hm in each PDF
         # component.
-        corr_w_hm_1_n = corr_array_1_n[..., pdf_idx, hm_metadata.iiPDF_w]
-        corr_w_hm_2_n = corr_array_2_n[..., pdf_idx, hm_metadata.iiPDF_w]
+        corr_w_hm_1_n = corr_array_1_n[hm_metadata.iiPDF_w, pdf_idx, ...]
+        corr_w_hm_2_n = corr_array_2_n[hm_metadata.iiPDF_w, pdf_idx, ...]
 
         # Unpack the mean (overall) value of the hydrometeor.
-        hm_mean = hydromet[..., hm_idx]
+        hm_mean = hydromet[hm_idx, ...]
 
         # The general form of the mixed moment equation is <w'^a hm'^b>.
         # For <w'^2 hm'>, a = 2 and b = 1.
@@ -210,7 +210,7 @@ def hydrometeor_mixed_moments(
         b_exp = 1
 
         # Calculate <w'^2 hm'>.
-        wp2hmp = wp2hmp.at[..., hm_idx].set(
+        wp2hmp = wp2hmp.at[hm_idx, ...].set(
             xp_a_hmpb_integrals_all_MM(
                 mu_w_1, mu_w_2, mu_hm_1, mu_hm_2,   # In
                 mu_hm_1_n, mu_hm_2_n, sigma_w_1,    # In
@@ -229,27 +229,27 @@ def hydrometeor_mixed_moments(
 
             # Unpack the mean (in-precip) of the second hydrometeor, hmy, in
             # each PDF component.
-            mu_hmy_1 = hydromet_pdf_params.mu_hm_1[..., hmy_idx]
-            mu_hmy_2 = hydromet_pdf_params.mu_hm_2[..., hmy_idx]
+            mu_hmy_1 = hydromet_pdf_params.mu_hm_1[hmy_idx, ...]
+            mu_hmy_2 = hydromet_pdf_params.mu_hm_2[hmy_idx, ...]
 
             # Unpack the standard deviation (in-precip) of hmy in each PDF
             # component.
-            sigma_hmy_1 = hydromet_pdf_params.sigma_hm_1[..., hmy_idx]
-            sigma_hmy_2 = hydromet_pdf_params.sigma_hm_2[..., hmy_idx]
+            sigma_hmy_1 = hydromet_pdf_params.sigma_hm_1[hmy_idx, ...]
+            sigma_hmy_2 = hydromet_pdf_params.sigma_hm_2[hmy_idx, ...]
 
             # Unpack the correlation (in-precip) of hm and hmy in each PDF
             # component.
-            corr_hm_hmy_1 = hydromet_pdf_params.corr_hmx_hmy_1[..., hm_idx, hmy_idx]
-            corr_hm_hmy_2 = hydromet_pdf_params.corr_hmx_hmy_2[..., hm_idx, hmy_idx]
+            corr_hm_hmy_1 = hydromet_pdf_params.corr_hmx_hmy_1[hmy_idx, hm_idx, ...]
+            corr_hm_hmy_2 = hydromet_pdf_params.corr_hmx_hmy_2[hmy_idx, hm_idx, ...]
 
             # Unpack the mean (overall) value of hmy.
-            hmy_mean = hydromet[..., hmy_idx]
+            hmy_mean = hydromet[hmy_idx, ...]
 
             # Unpack the tolerance value for the second hydrometeor, hmy.
             hmy_tol = hm_metadata.hydromet_tol[hmy_idx]
 
             # Calculate the covariance <hmx'hmy'>.
-            hmxphmyp_zt = hmxphmyp_zt.at[..., hmy_idx, hm_idx].set(
+            hmxphmyp_zt = hmxphmyp_zt.at[hm_idx, hmy_idx, ...].set(
                 hmxphmyp_integral_covar(
                     mu_hm_1, mu_hm_2, mu_hmy_1, mu_hmy_2,   # In
                     sigma_hm_1, sigma_hm_2, sigma_hmy_1,    # In
@@ -263,13 +263,13 @@ def hydrometeor_mixed_moments(
     # Statistics
     for hm_idx in range(hydromet_dim):
         hm_type = hm_metadata.hydromet_list[hm_idx]
-        stats = stats.update("wp2" + hm_type[:2] + "p", wp2hmp[..., hm_idx])
+        stats = stats.update("wp2" + hm_type[:2] + "p", wp2hmp[hm_idx, ...])
         stats = stats.update(
-            "rtp" + hm_type[:2] + "p", zt2zm(gr.nzm, gr.nzt, gr.ngrdcol, gr, rtphmp_zt[..., hm_idx])
+            "rtp" + hm_type[:2] + "p", zt2zm(gr.nzm, gr.nzt, gr.ngrdcol, gr, rtphmp_zt[hm_idx, ...])
         )
         stats = stats.update(
             "thlp" + hm_type[:2] + "p",
-            zt2zm(gr.nzm, gr.nzt, gr.ngrdcol, gr, thlphmp_zt[..., hm_idx]),
+            zt2zm(gr.nzm, gr.nzt, gr.ngrdcol, gr, thlphmp_zt[hm_idx, ...]),
         )
     for hm_idx in range(hydromet_dim):
         for hmy_idx in range(hm_idx + 1, hydromet_dim):
@@ -280,7 +280,7 @@ def hydrometeor_mixed_moments(
                 + "p"
             )
             stats = stats.update(
-                var_name, zt2zm(gr.nzm, gr.nzt, gr.ngrdcol, gr, hmxphmyp_zt[..., hmy_idx, hm_idx])
+                var_name, zt2zm(gr.nzm, gr.nzt, gr.ngrdcol, gr, hmxphmyp_zt[hm_idx, hmy_idx, ...])
             )
     return rtphmp_zt, thlphmp_zt, wp2hmp, stats
 

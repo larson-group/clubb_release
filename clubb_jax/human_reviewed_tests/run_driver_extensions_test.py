@@ -19,10 +19,10 @@ Two independent checks run on that case:
    following src/clubb_loss_driver.F90) advances the model window by window
    this way, so a split must not change the result.
 2. Batch selection (check_batch_selection). Resetting with batch_num=2 must
-   load parameter rows 3-4 into the active parameters, and the run must then
+   load parameter columns 3-4 into the active parameters, and the run must then
    finish and give different results from batch 1. Both runs compared by the
    clubb_driver bindiff use the same batch selection code, so they would
-   agree even if it picked the wrong rows; this check compares against the
+   agree even if it picked the wrong parameter sets; this check compares against the
    stored parameter table directly.
 
 Both checks compare the final thlm, rtm, wp2, rtp2 and thlp2. Exact equality
@@ -84,15 +84,15 @@ def check_split_window_equivalence(state):
 
 
 def check_batch_selection(state, batch1_fields):
-    """Check that batch 2 loads parameter rows 3-4 and changes the results.
+    """Check that batch 2 loads parameter columns 3-4 and changes the results.
 
     batch1_fields holds the final fields of the uninterrupted batch 1 run.
     """
     # Reset to the initial conditions and select batch 2 (C8 = 0.6, 0.8). The
-    # active parameters must be rows 3-4 (clubb_params_all[2:4]) of the stored
+    # active parameters must be columns 3-4 (clubb_params_all[:, 2:4]) of the stored
     # table of all four sets.
     set_case_initial_conditions(state, batch_num=2)
-    np.testing.assert_array_equal(state['clubb_params'], state['clubb_params_all'][2:4])
+    np.testing.assert_array_equal(state['clubb_params'], state['clubb_params_all'][:, 2:4])
 
     # Run batch 2 through all eight timesteps. Different C8 values must change
     # at least one field; identical results would mean batch 2 had no effect.

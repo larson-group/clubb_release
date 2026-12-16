@@ -37,10 +37,11 @@ def setup_matching_grids(ngrdcol, deltaz, zm_top, zm_init=0.0, grid_type=1,
     `Grid` returned by `setup_grid`.
     """
     jgr = jax_setup_grid(ngrdcol=ngrdcol, deltaz=deltaz, zm_init=zm_init, zm_top=zm_top,
-                         grid_type=grid_type, momentum_heights=momentum_heights,
-                         thermodynamic_heights=thermodynamic_heights)
-    zm = np.asfortranarray(np.asarray(jgr.zm))
-    zt = np.asfortranarray(np.asarray(jgr.zt))
+                         grid_type=grid_type,
+                         momentum_heights=None if momentum_heights is None else np.asarray(momentum_heights).T,
+                         thermodynamic_heights=None if thermodynamic_heights is None else np.asarray(thermodynamic_heights).T)
+    zm = np.asfortranarray(np.asarray(jgr.zm).T)
+    zt = np.asfortranarray(np.asarray(jgr.zt).T)
     nzm = zm.shape[1]
     init_fortran_state(ngrdcol)
     fgr, err = fortran_setup_grid(
@@ -93,3 +94,22 @@ def max_rel_diff(name, jax_out, fortran_out, floor):
     if j.size == 0:
         return 0.0
     return float(np.max(np.abs(j - f) / np.maximum(np.abs(f), floor)))
+
+
+def call_jax_from_fortran_arrays(routine, *args, **kwargs):
+    """Evaluate a JAX routine on the same physical fields provided to F2PY."""
+    import jax
+    from clubb_jax.auto_llm_generated_tests.pytests.array_inputs import call_jax
+
+    def exchange(value):
+        if isinstance(value, (np.ndarray, jax.Array, jax.core.Tracer)):
+            return value.T
+        if type(value) is tuple:
+            return tuple(exchange(item) for item in value)
+        if type(value) is list:
+            return [exchange(item) for item in value]
+        if type(value) is dict:
+            return {key: exchange(item) for key, item in value.items()}
+        return value
+
+    return exchange(call_jax(routine, *exchange(args), **exchange(kwargs)))

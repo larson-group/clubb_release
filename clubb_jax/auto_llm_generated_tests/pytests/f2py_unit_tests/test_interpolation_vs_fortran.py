@@ -1,6 +1,7 @@
 """Check the JAX interpolation.py ports (lin_interpolate_two_points, mono_cubic_interp,
 zlinterp) against Fortran."""
 
+from clubb_jax.auto_llm_generated_tests.pytests.f2py_unit_test_helpers import call_jax_from_fortran_arrays
 import numpy as np
 import jax.numpy as jnp
 
@@ -21,7 +22,7 @@ def test_f2py_oracle():
     from clubb_python import clubb_api
     # lin_interpolate_two_points
     r = float(clubb_api.lin_interpolate_two_points(150.0, 200.0, 100.0, 5.0, 1.0))
-    j = float(lin_interpolate_two_points(150.0, 200.0, 100.0, 5.0, 1.0))
+    j = float(call_jax_from_fortran_arrays(lin_interpolate_two_points, 150.0, 200.0, 100.0, 5.0, 1.0))
     assert abs(j - r) < 1e-13, f"lin_interp f2py mismatch {abs(j-r):.2e}"
     # mono_cubic_interp over all branch configs + a few interpolation altitudes.
     worst = 0.0
@@ -31,7 +32,7 @@ def test_f2py_oracle():
         for z_in in (120.0, 175.0, 240.0):
             ref = float(clubb_api.mono_cubic_interp(
                 z_in, km1, k00, kp1, kp2, zm1, z00, zp1, zp2, fm1, f00, fp1, fp2))
-            got = float(mono_cubic_interp(
+            got = float(call_jax_from_fortran_arrays(mono_cubic_interp,
                 z_in, km1, k00, kp1, kp2, zm1, z00, zp1, zp2, fm1, f00, fp1, fp2))
             worst = max(worst, max_abs_diff("mono_cubic_interp", got, ref))
     assert worst < 1e-11, f"mono_cubic_interp f2py mismatch {worst:.2e}"
@@ -44,7 +45,7 @@ def test_f2py_oracle():
         grid_src = np.sort(rng.uniform(0.0, 3000.0, ns))
         var_src = rng.uniform(-5.0, 5.0, ns)
         grid_out = np.sort(rng.uniform(-200.0, 3200.0, no))   # spans beyond src range → out-of-range zero-extrap
-        gj = np.asarray(zlinterp(1, no, ns, jnp.asarray(grid_out)[None, :], jnp.asarray(grid_src)[None, :], jnp.asarray(var_src)[None, :]))[0]
+        gj = np.asarray(call_jax_from_fortran_arrays(zlinterp, 1, no, ns, jnp.asarray(grid_out)[None, :], jnp.asarray(grid_src)[None, :], jnp.asarray(var_src)[None, :]))[0]
         gf = np.asarray(clubb_api.zlinterp(1, no, ns, grid_out[None, :], grid_src[None, :], var_src[None, :]))
         assert gf.shape == (1, no)
         gf = gf[0]
@@ -63,7 +64,7 @@ def test_pressure_zlinterp_f2py():
         var_src = rng.standard_normal(n_src)
         # Decreasing target pressures spanning in-range, below and above the source grid.
         grid_out = np.sort(rng.uniform(1.5e4, 1.05e5, rng.integers(4, 25)))[::-1].copy()
-        got = np.asarray(zlinterp(1, grid_out.size, grid_src.size, -jnp.asarray(grid_out)[None, :], -jnp.asarray(grid_src)[None, :], jnp.asarray(var_src)[None, :]))[0]
+        got = np.asarray(call_jax_from_fortran_arrays(zlinterp, 1, grid_out.size, grid_src.size, -jnp.asarray(grid_out)[None, :], -jnp.asarray(grid_src)[None, :], jnp.asarray(var_src)[None, :]))[0]
         ref = np.asarray(clubb_api.zlinterp(1, grid_out.size, grid_src.size, -grid_out[None, :], -grid_src[None, :], var_src[None, :]))
         assert ref.shape == (1, grid_out.size)
         ref = ref[0]

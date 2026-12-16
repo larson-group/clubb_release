@@ -1,5 +1,6 @@
 """Check the JAX rcm_sat_adj port (saturation.F90:rcm_sat_adj) against Fortran."""
 
+from clubb_jax.auto_llm_generated_tests.pytests.f2py_unit_test_helpers import call_jax_from_fortran_arrays
 import numpy as np
 
 from clubb_jax.auto_llm_generated_tests.pytests.f2py_unit_test_helpers import max_abs_diff
@@ -25,7 +26,7 @@ def test_f2py_oracle():
     for formula in (SATURATION_FLATAU, SATURATION_BOLTON):
         for thlm, rtm, p, exner in _cases():
             ref = float(clubb_f2py.f2py_rcm_sat_adj(thlm, rtm, p, exner, formula))
-            got = float(rcm_sat_adj(thlm, rtm, p, exner, formula))
+            got = float(call_jax_from_fortran_arrays(rcm_sat_adj, thlm, rtm, p, exner, formula))
             worst = max(worst, max_abs_diff("rcm_sat_adj", got, ref))
             if ref > 1e-8:
                 n_sat += 1

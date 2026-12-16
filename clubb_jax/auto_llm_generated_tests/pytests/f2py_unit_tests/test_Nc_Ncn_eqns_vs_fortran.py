@@ -1,5 +1,6 @@
 """Check the JAX Nc_in_cloud_to_Ncnm port (Nc_Ncn_eqns.F90) against Fortran."""
 
+from clubb_jax.auto_llm_generated_tests.pytests.f2py_unit_test_helpers import call_jax_from_fortran_arrays
 import numpy as np
 
 from clubb_jax.auto_llm_generated_tests.pytests.f2py_unit_test_helpers import max_rel_diff
@@ -20,7 +21,7 @@ def test_Ncnm_bit_to_bit_vs_f2py():
         cnp2 = rng.choice([0.0, rng.uniform(0, 2.0)])     # exercise const-Ncn vs varying
         ccc = rng.choice([0.0, rng.uniform(-0.9, 0.9)])
         fo = float(f.f2py_nc_in_cloud_to_ncnm(mu1, mu2, s1, s2, mf, ncl, cf1, cf2, cnp2, ccc))
-        jo = float(Nc_in_cloud_to_Ncnm(mu1, mu2, s1, s2, mf, ncl, cf1, cf2, cnp2, ccc))
+        jo = float(call_jax_from_fortran_arrays(Nc_in_cloud_to_Ncnm, mu1, mu2, s1, s2, mf, ncl, cf1, cf2, cnp2, ccc))
         worst = max(worst, max_rel_diff("Nc_in_cloud_to_Ncnm", jo, fo, 1e-300))
     # Machine-level (residual is the JAX-vs-Fortran erfc implementation difference).
     assert worst < 1e-12, f"Ncnm vs f2py worst rel {worst:.2e}"

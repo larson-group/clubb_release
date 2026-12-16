@@ -36,8 +36,8 @@ def check_silhs_output_coordinates_initialized_without_sample_fields(mode, stats
     )
     state = init_clubb_case(str(path))
     output_path = state["stats_output_path"]
-    zt = np.asarray(state["gr"].zt[0, :]).copy()
-    num_samples = state["X_nl_all_levs"].shape[1]
+    zt = np.asarray(state["gr"].zt[:, 0]).copy()
+    num_samples = state["X_nl_all_levs"].shape[2]
     try:
         assert not state["err_info"].is_fatal()
         if stats == "none":
@@ -46,7 +46,8 @@ def check_silhs_output_coordinates_initialized_without_sample_fields(mode, stats
         clean_up_clubb(state)
 
     if stats == "none":
-        assert not Path(output_path).exists()
+        assert output_path == ""
+        assert not (tmp_path / "rico_silhs_stats.nc").exists()
         return
     with Dataset(output_path) as ds:
         assert ("lh_sample_number" in ds.dimensions) == (mode == "interactive")
@@ -54,7 +55,7 @@ def check_silhs_output_coordinates_initialized_without_sample_fields(mode, stats
             assert len(ds.dimensions["lh_sample_number"]) == num_samples
             np.testing.assert_array_equal(ds.variables["lh_zt"][:], zt)
             assert ds.variables["lh_zt"].units == "m"
-        elif stats == "multi_col_stats":
+        elif stats == "minimal_stats":
             assert "lh_zt" not in ds.variables
         assert not any(name.startswith(("lh_nl_", "lh_u_")) for name in ds.variables)
 
@@ -75,7 +76,7 @@ def check_real_silhs_driver_modes(case, mode, tmp_path):
     try:
         advance_clubb_to_end(state, l_stdout=False, max_steps=3)
         assert not state["err_info"].is_fatal()
-        ns = state["X_nl_all_levs"].shape[1]
+        ns = state["X_nl_all_levs"].shape[2]
         assert ns > 0
         for name in (
             "hydromet",
@@ -150,7 +151,7 @@ def check_multicol_sequence_and_all_stats(tmp_path):
     try:
         advance_clubb_to_end(state, l_stdout=False, max_steps=3)
         assert not state["err_info"].is_fatal()
-        assert state["X_nl_all_levs"].shape[0] == 2
+        assert state["X_nl_all_levs"].shape[-1] == 2
         np.testing.assert_array_equal(state["lh_sample_point_weights"], 1.0)
         assert int(state["sampling_state"].prior_iter) == 3
     finally:
@@ -159,7 +160,7 @@ def check_multicol_sequence_and_all_stats(tmp_path):
 
 def main():
     checks = []
-    for stats in ('multi_col_stats', 'standard', 'none'):
+    for stats in ('minimal_stats', 'standard', 'none'):
         for mode in ('disabled', 'interactive'):
             checks.append((f'coordinates: {mode}, {stats}',
                            check_silhs_output_coordinates_initialized_without_sample_fields, (mode, stats)))

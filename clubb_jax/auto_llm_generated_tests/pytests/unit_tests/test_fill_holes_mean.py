@@ -30,11 +30,11 @@ def test_mean_fill_raises_dry_top_and_conserves_mass():
     the deficit from the topmost above-tol (donor) level."""
     nzt = 24
     # Stretched-ish density (decreasing with height) and non-uniform dz.
-    rho = np.linspace(1.1, 0.35, nzt)[None, :]
-    dz = np.linspace(30.0, 120.0, nzt)[None, :]
+    rho = np.linspace(1.1, 0.35, nzt)[:, None]
+    dz = np.linspace(30.0, 120.0, nzt)[:, None]
     # Moist below, then a hard cliff to 0 over the top 5 levels (the dry top).
-    rtm = np.full((1, nzt), 5.0e-3)
-    rtm[0, -8:] = np.array([3.0e-3, 1.2e-3, 4.0e-4, 9.0e-5, 0.0, 0.0, 0.0, 0.0])
+    rtm = np.full((nzt, 1), 5.0e-3)
+    rtm[-8:, 0] = np.array([3.0e-3, 1.2e-3, 4.0e-4, 9.0e-5, 0.0, 0.0, 0.0, 0.0])
     rtm_j = jnp.asarray(rtm)
 
     m_before = _col_mass(rtm, rho, dz)
@@ -52,19 +52,19 @@ def test_mean_fill_raises_dry_top_and_conserves_mass():
     rel_mass = abs(m_after - m_before) / abs(m_before)
     assert rel_mass < 1e-12, f"column mass not conserved to machine precision: rel {rel_mass:.2e}"
     # The donor (topmost moist level, index where rtm was 9e-5) must have given up mass.
-    donor = int(np.where(rtm[0] >= RT_TOL)[0][-1])
-    assert out[0, donor] < rtm[0, donor], "donor level did not give up mass to fill the dry top"
+    donor = int(np.where(rtm[..., 0] >= RT_TOL)[0][-1])
+    assert out[donor, 0] < rtm[donor, 0], "donor level did not give up mass to fill the dry top"
     print(f"  mean-field fill: dry top raised, mass conserved (rel {rel_mass:.1e}), "
-          f"donor k{donor} {rtm[0,donor]:.2e}->{out[0,donor]:.2e}  PASS")
+          f"donor k{donor} {rtm[donor, 0]:.2e}->{out[donor, 0]:.2e}  PASS")
 
 
 def test_mean_fill_noop_when_all_above_threshold():
     """When every level is >= threshold (all 15 uniform-grid cases), the fill is a BITWISE no-op —
     this is why adding the rtm/thlm fill did not perturb any faithful case."""
     nzt = 20
-    rho = np.linspace(1.1, 0.5, nzt)[None, :]
-    dz = np.full((1, nzt), 40.0)
-    rtm = jnp.asarray(np.linspace(8.0e-3, 1.0e-6, nzt)[None, :])  # all >> rt_tol
+    rho = np.linspace(1.1, 0.5, nzt)[:, None]
+    dz = np.full((nzt, 1), 40.0)
+    rtm = jnp.asarray(np.linspace(8.0e-3, 1.0e-6, nzt)[:, None])  # all >> rt_tol
     out = fill_holes_vertical(
         nz=nzt, ngrdcol=1, grid_dir_indx=1,
         field=rtm, rho_ds=jnp.asarray(rho), dz=jnp.asarray(dz),

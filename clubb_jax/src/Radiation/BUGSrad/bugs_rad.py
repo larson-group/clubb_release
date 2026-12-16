@@ -25,10 +25,10 @@ _SOLAR_NORM = 1339.945   # the Σ of the BUGSrad SW band solar energies (bugs_ra
 
 
 def _heating(fup, fdn, fupcl, fdncl, dpl, heat_fac):
-    fnet = fup - fdn                                   # net upward (ncol, nlm+1)
+    fnet = fup - fdn                                   # net upward (nlm+1, ncol)
     fnetcl = fupcl - fdncl
-    rate = -heat_fac * (fnet[:, :-1] - fnet[:, 1:]) / dpl       # (ncol, nlm)
-    ratecl = -heat_fac * (fnetcl[:, :-1] - fnetcl[:, 1:]) / dpl
+    rate = -heat_fac * (fnet[:-1] - fnet[1:]) / dpl       # (nlm, ncol)
+    ratecl = -heat_fac * (fnetcl[:-1] - fnetcl[1:]) / dpl
     return rate, ratecl
 
 
@@ -36,7 +36,7 @@ def bugs_rad(pl2, ppl, dpl, tl, ql, qcwl, qcil, o3l, ts, amu0, slr,
              alvdf, alndf, alvdr, alndr, acld, s0=1367.0, grav=_GRAV, cp=_CP,
              umco2=330.0, umch4=1.6, umn2o=0.28):
     """Compute the LW + SW radiative heating rates and fluxes (faithful bugs_rad.F argument order).
-    `pl2`=(ncol,nlm+1) level pressure [mb]; `ppl`/`dpl`/`tl`/`ql`/`qcwl`/`qcil`/`o3l`/`acld`=(ncol,nlm)
+    `pl2`=(nlm+1,ncol) level pressure [mb]; `ppl`/`dpl`/`tl`/`ql`/`qcwl`/`qcil`/`o3l`/`acld`=(nlm,ncol)
     layer pressure [mb]/thickness [mb]/temp [K]/specific humidity/cloud-water mixing ratio/cloud-ice
     mixing ratio/ozone/cloud fraction; `ts`/`amu0`/`slr`/`alvdf`/`alndf`/`alvdr`/`alndr`=(ncol,) surface
     temp/cos zenith/daylight frac/diffuse-vis/diffuse-nIR/direct-vis/direct-nIR albedo; `s0`=solar
@@ -45,7 +45,7 @@ def bugs_rad(pl2, ppl, dpl, tl, ql, qcwl, qcil, o3l, ts, amu0, slr,
     pl2, ppl, dpl, tl = a(pl2), a(ppl), a(dpl), a(tl)
     ql, qcwl, qcil, o3l, acld = a(ql), a(qcwl), a(qcil), a(o3l), a(acld)
     ts, amu0, slr = a(ts), a(amu0), a(slr)
-    ncol, nlm = tl.shape
+    nlm, ncol = tl.shape
     heat_fac = grav * 0.01 / cp
 
     # cloud/gas preprocessing (bugs_rad.F:546-556, radoffline ⇒ nnp=nlm, nooverlap ⇒ ×acld)
@@ -65,7 +65,7 @@ def bugs_rad(pl2, ppl, dpl, tl, ql, qcwl, qcil, o3l, ts, amu0, slr,
     sw = bugs_swr(ts, amu0, slr_loc, alvdf, alndf, alvdr, alndr, ppl, dpl, tl, rmix,
                   cwrho, cirho, o3mix, pl2, umco2, umch4, umn2o)
     fdsw, fusw, fdswcl, fuswcl = sw[:4]
-    day = (amu0 >= 0.01)[:, None]                       # zero SW at night
+    day = (amu0 >= 0.01)[None, :]                       # zero SW at night
     fdsw = jnp.where(day, fdsw, 0.0); fusw = jnp.where(day, fusw, 0.0)
     fdswcl = jnp.where(day, fdswcl, 0.0); fuswcl = jnp.where(day, fuswcl, 0.0)
     asl, aslcl = _heating(fusw, fdsw, fuswcl, fdswcl, dpl, heat_fac)

@@ -1,6 +1,7 @@
 """Check the JAX compute_gamma_Skw port (Skx_module.F90:compute_gamma_Skw)
 against Fortran."""
 
+from clubb_jax.auto_llm_generated_tests.pytests.f2py_unit_test_helpers import call_jax_from_fortran_arrays
 import numpy as np
 
 import clubb_python.CLUBB_core.skx_module as fortran
@@ -33,6 +34,6 @@ def test_f2py_oracle():
     for params in (_params(0.32, 0.08, 1.2), _params(0.25, 0.25, 1.0)):   # varying; degenerate coefs
         for nz in (NZM, NZT):
             skw = rng.uniform(-3, 3, (NG, nz))
-            worst = max(worst, max_abs_diff("compute_gamma_Skw", compute_gamma_Skw(nz, NG, skw, params, True),
+            worst = max(worst, max_abs_diff("compute_gamma_Skw", call_jax_from_fortran_arrays(compute_gamma_Skw, nz, NG, skw, params, True),
                                             fortran.compute_gamma_skw(nz, NG, skw, params)))
     assert worst < 1e-12, f"compute_gamma_Skw Fortran mismatch {worst:.2e}"

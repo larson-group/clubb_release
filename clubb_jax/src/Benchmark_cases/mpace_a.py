@@ -52,60 +52,60 @@ def mpace_a_tndcy(ngrdcol, sclr_dim, edsclr_dim, sclr_idx, gr, time, p_in_Pa):
 
     dTdt_column = linear_interp_factor(
         ratio,
-        dTdt_forcing[:, after_time],
-        dTdt_forcing[:, before_time],
+        dTdt_forcing[..., after_time, :],
+        dTdt_forcing[..., before_time, :],
     )
     dqdt_column = linear_interp_factor(
         ratio,
-        dqdt_forcing[:, after_time],
-        dqdt_forcing[:, before_time],
+        dqdt_forcing[..., after_time, :],
+        dqdt_forcing[..., before_time, :],
     )
     vertT_column = linear_interp_factor(
         ratio,
-        vertT_forcing[:, after_time],
-        vertT_forcing[:, before_time],
+        vertT_forcing[..., after_time, :],
+        vertT_forcing[..., before_time, :],
     )
     vertq_column = linear_interp_factor(
         ratio,
-        vertq_forcing[:, after_time],
-        vertq_forcing[:, before_time],
+        vertq_forcing[..., after_time, :],
+        vertq_forcing[..., before_time, :],
     )
     um_column = linear_interp_factor(
         ratio,
-        um_obs[:, after_time],
-        um_obs[:, before_time],
+        um_obs[..., after_time, :],
+        um_obs[..., before_time, :],
     )
     vm_column = linear_interp_factor(
         ratio,
-        vm_obs[:, after_time],
-        vm_obs[:, before_time],
+        vm_obs[..., after_time, :],
+        vm_obs[..., before_time, :],
     )
 
     # Interpolate each forcing field over the complete model column batch.
-    source_heights = jnp.broadcast_to(file_heights, (ngrdcol, file_nlevels))
+    source_heights = jnp.broadcast_to(file_heights[:, None], (file_nlevels, ngrdcol))
     dTdt_hoc_grid = zlinterp(
         ngrdcol, gr.nzt, file_nlevels, gr.zt, source_heights,
-        jnp.broadcast_to(dTdt_column, source_heights.shape),
+        jnp.broadcast_to(dTdt_column[:, None], source_heights.shape),
     )
     dqdt_hoc_grid = zlinterp(
         ngrdcol, gr.nzt, file_nlevels, gr.zt, source_heights,
-        jnp.broadcast_to(dqdt_column, source_heights.shape),
+        jnp.broadcast_to(dqdt_column[:, None], source_heights.shape),
     )
     vertT_hoc_grid = zlinterp(
         ngrdcol, gr.nzt, file_nlevels, gr.zt, source_heights,
-        jnp.broadcast_to(vertT_column, source_heights.shape),
+        jnp.broadcast_to(vertT_column[:, None], source_heights.shape),
     )
     vertq_hoc_grid = zlinterp(
         ngrdcol, gr.nzt, file_nlevels, gr.zt, source_heights,
-        jnp.broadcast_to(vertq_column, source_heights.shape),
+        jnp.broadcast_to(vertq_column[:, None], source_heights.shape),
     )
     um_hoc_grid = zlinterp(
         ngrdcol, gr.nzt, file_nlevels, gr.zt, source_heights,
-        jnp.broadcast_to(um_column, source_heights.shape),
+        jnp.broadcast_to(um_column[:, None], source_heights.shape),
     )
     vm_hoc_grid = zlinterp(
         ngrdcol, gr.nzt, file_nlevels, gr.zt, source_heights,
-        jnp.broadcast_to(vm_column, source_heights.shape),
+        jnp.broadcast_to(vm_column[:, None], source_heights.shape),
     )
 
     # Compute vertical motion
@@ -115,8 +115,8 @@ def mpace_a_tndcy(ngrdcol, sclr_dim, edsclr_dim, sclr_idx, gr, time, p_in_Pa):
     # no need to interpolate since wm_zt is set to 0 above
 
     # Boundary condition
-    wm_zm = jnp.zeros((ngrdcol, gr.nzm), dtype=p_in_Pa.dtype)
-    wm_zt = jnp.zeros((ngrdcol, gr.nzt), dtype=p_in_Pa.dtype)
+    wm_zm = jnp.zeros((gr.nzm, ngrdcol), dtype=p_in_Pa.dtype)
+    wm_zt = jnp.zeros((gr.nzt, ngrdcol), dtype=p_in_Pa.dtype)
 
     # Compute large-scale tendencies
     thlm_forcing = (
@@ -126,22 +126,22 @@ def mpace_a_tndcy(ngrdcol, sclr_dim, edsclr_dim, sclr_idx, gr, time, p_in_Pa):
     )
     rtm_forcing = (dqdt_hoc_grid + vertq_hoc_grid) / g_per_kg / sec_per_hr
 
-    sclrm_forcing = jnp.zeros((ngrdcol, gr.nzt, sclr_dim), dtype=p_in_Pa.dtype)
-    edsclrm_forcing = jnp.zeros((ngrdcol, gr.nzt, edsclr_dim), dtype=p_in_Pa.dtype)
+    sclrm_forcing = jnp.zeros((sclr_dim, gr.nzt, ngrdcol), dtype=p_in_Pa.dtype)
+    edsclrm_forcing = jnp.zeros((edsclr_dim, gr.nzt, ngrdcol), dtype=p_in_Pa.dtype)
 
     # Test scalars with thetal and rt if desired
     if sclr_dim > 0:
         if sclr_idx.iisclr_thl > 0:
-            sclrm_forcing = sclrm_forcing.at[:, :, sclr_idx.iisclr_thl - 1].set(thlm_forcing)
+            sclrm_forcing = sclrm_forcing.at[sclr_idx.iisclr_thl - 1, :, :].set(thlm_forcing)
         if sclr_idx.iisclr_rt > 0:
-            sclrm_forcing = sclrm_forcing.at[:, :, sclr_idx.iisclr_rt - 1].set(rtm_forcing)
+            sclrm_forcing = sclrm_forcing.at[sclr_idx.iisclr_rt - 1, :, :].set(rtm_forcing)
     if edsclr_dim > 0:
         if sclr_idx.iiedsclr_thl > 0:
-            edsclrm_forcing = edsclrm_forcing.at[:, :, sclr_idx.iiedsclr_thl - 1].set(
+            edsclrm_forcing = edsclrm_forcing.at[sclr_idx.iiedsclr_thl - 1, :, :].set(
                 thlm_forcing
             )
         if sclr_idx.iiedsclr_rt > 0:
-            edsclrm_forcing = edsclrm_forcing.at[:, :, sclr_idx.iiedsclr_rt - 1].set(
+            edsclrm_forcing = edsclrm_forcing.at[sclr_idx.iiedsclr_rt - 1, :, :].set(
                 rtm_forcing
             )
     return (

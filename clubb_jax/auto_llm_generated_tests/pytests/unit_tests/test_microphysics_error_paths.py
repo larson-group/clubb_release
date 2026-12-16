@@ -35,18 +35,18 @@ def test_failed_solve_preserves_statistics(monkeypatch, ncol, compiled):
     gr = SimpleNamespace(ngrdcol=ncol, nzt=4)
     stats = JaxStats.empty(l_sample=True, names=('rrm_ma', 'rrm_sd', 'rrm_ta'),
                            ncol=ncol, max_nlev=4)
-    stats = stats.begin_budget('rrm_ta', jnp.ones((ncol, 4)))
+    stats = stats.begin_budget('rrm_ta', jnp.ones((4, ncol)))
     def failed_solver(solve_type, method, ncol, nzt, lhs, rhs, err):
         return err.set_fatal(jnp.arange(ncol) == ncol-1), -jnp.ones_like(rhs), None
     monkeypatch.setattr(matrix_solver_wrapper, 'tridiag_solve', failed_solver)
-    bands = jnp.ones((3, ncol, 4))
+    bands = jnp.ones((4, ncol, 3))
     def run(rhs):
         return transport.microphys_solve(gr, ncol, 'rrm', True, bands, bands,
             bands, bands, jnp.ones_like(rhs), 2, stats, bands, rhs,
             jnp.ones_like(rhs), ErrInfo.initialized(ncol))
-    result = (jax.jit(run) if compiled else run)(jnp.ones((ncol, 4)))
+    result = (jax.jit(run) if compiled else run)(jnp.ones((4, ncol)))
     assert result[-1].is_fatal()
-    np.testing.assert_array_equal(result[3], -np.ones((ncol, 4)))
+    np.testing.assert_array_equal(result[3], -np.ones((4, ncol)))
     for before, after in zip(jax.tree_util.tree_leaves(stats),
                              jax.tree_util.tree_leaves(result[0])):
         np.testing.assert_array_equal(before, after)
@@ -58,7 +58,7 @@ def test_failed_cloud_number_solve_skips_clipping_and_final_stats(monkeypatch, c
     initialize(microphys_scheme='morrison', l_predict_Nc=True,
                specify_aerosol='morrison_no_aerosol', l_in_cloud_Nc_diff=False)
     gr = setup_grid(2, 100., 0., 600.)
-    one = jnp.ones((2, gr.nzt)); zero = jnp.zeros_like(one)
+    one = jnp.ones((gr.nzt, 2)); zero = jnp.zeros_like(one)
     stats = JaxStats.empty(l_sample=True, names=('Ncm_cl', 'wpNcp'),
         grids=('zt', 'zm'), ncol=2, max_nlev=gr.nzm,
         grid_nlev=(gr.nzt, gr.nzm, 1, gr.nzt, 1, gr.nzt, gr.nzm))
@@ -69,7 +69,7 @@ def test_failed_cloud_number_solve_skips_clipping_and_final_stats(monkeypatch, c
     monkeypatch.setattr(transport, 'microphys_solve', failed_solve)
     def run(source):
         return transport.advance_Ncm(gr, 2, 10., zero, .5*one,
-            jnp.zeros((2, gr.nzm)), zero, jnp.ones((2, gr.nzm)), one, one,
+            jnp.zeros((gr.nzm, 2)), zero, jnp.ones((gr.nzm, 2)), one, one,
             source, SimpleNamespace(nu_hm=jnp.zeros(2)), False, 2, stats,
             5.e7*one, 1.e8*one, ErrInfo.initialized(2))
     result = (jax.jit(run) if compiled else run)(zero)
@@ -107,8 +107,8 @@ def test_pdf_fatal_skips_mixed_moments_and_statistics(monkeypatch, compiled):
     def setup(*args):
         hydromet_pdf_params = args[-2]
         err = args[-4].set_fatal(jnp.array([False, True]))
-        means = (jnp.ones((2, 3, 4)),) * 4
-        matrices = (jnp.ones((2, 3, 4, 4)),) * 4
+        means = (jnp.ones((4, 3, 2)),) * 4
+        matrices = (jnp.ones((4, 4, 3, 2)),) * 4
         return (
             err,
             jnp.ones((2, 4, 2)),
@@ -121,7 +121,7 @@ def test_pdf_fatal_skips_mixed_moments_and_statistics(monkeypatch, compiled):
 
     def mixed(*args):
         values = jnp.ones((2, 3, 2))
-        return values, values, values, args[-1].update("rtprrp", values[..., 0])
+        return values, values, values, args[-1].update("rtprrp", values[0, ...])
 
     monkeypatch.setattr(wrapper, "setup_pdf_parameters_api", setup)
     monkeypatch.setattr(wrapper, "hydrometeor_mixed_moments", mixed)
@@ -141,7 +141,7 @@ def test_pdf_fatal_skips_mixed_moments_and_statistics(monkeypatch, compiled):
             None, None, None,                  # In
             None, None, None, hydromet, None,  # In
             None, None,                        # In
-            None, None, jnp.ones((2, 4)),      # In
+            None, None, jnp.ones((4, 2)),      # In
             flags, None,                       # In
             False,                             # In
             stats,                             # InOut
@@ -162,7 +162,7 @@ def test_failed_hydrometeor_transport_does_not_advance_cloud_number(monkeypatch,
     from clubb_jax.src.CLUBB_core.grid_class import setup_grid
     _, _, metadata, *_ = initialize(microphys_scheme='khairoutdinov_kogan')
     gr = setup_grid(2, 100., 0., 600.)
-    one = jnp.ones((2, gr.nzt)); zero = jnp.zeros_like(one)
+    one = jnp.ones((gr.nzt, 2)); zero = jnp.zeros_like(one)
     hydromet = jnp.ones((2, gr.nzt, 2))
     flux = jnp.zeros((2, gr.nzm, 2))
     stats = JaxStats.empty(l_sample=True, names=('Ncm', 'Nc_in_cloud'), ncol=2, max_nlev=gr.nzt)
@@ -175,9 +175,9 @@ def test_failed_hydrometeor_transport_does_not_advance_cloud_number(monkeypatch,
     def run(ncm):
         return transport.advance_microphys.__wrapped__(
             gr, 2, 10., 10., 2, metadata,
-            zero, jnp.ones((2, gr.nzm)), one, one, jnp.ones((2, gr.nzm)),
-            zero, .5*one, jnp.ones((2, gr.nzm)), jnp.zeros((2, gr.nzm)),
-            jnp.ones((2, gr.nzm)), one, one, hydromet, zero, jnp.ones((2, gr.nzm)),
+            zero, jnp.ones((gr.nzm, 2)), one, one, jnp.ones((gr.nzm, 2)),
+            zero, .5*one, jnp.ones((gr.nzm, 2)), jnp.zeros((gr.nzm, 2)),
+            jnp.ones((gr.nzm, 2)), one, one, hydromet, zero, jnp.ones((gr.nzm, 2)),
             hydromet, hydromet, None, SimpleNamespace(nu_hm=jnp.zeros(2)),
             2, 1, False, stats, hydromet, hydromet, flux, flux, ncm,
             1.e8*one, zero, zero, ErrInfo.initialized(2),
@@ -199,17 +199,17 @@ def test_silhs_fatal_skips_clipping_and_statistics(monkeypatch, compiled):
     initialize(
         microphys_scheme="khairoutdinov_kogan", lh_microphys_type="interactive", l_local_kk=True
     )
-    gr = SimpleNamespace(ngrdcol=2, nzt=3, nzm=4, dzt=jnp.ones((2, 3)))
+    gr = SimpleNamespace(ngrdcol=2, nzt=3, nzm=4, dzt=jnp.ones((3, 2)))
     ns = parameters.lh_num_samples
     stats = JaxStats.empty(l_sample=True, names=("lh_rtm",), ncol=2, max_nlev=3)
-    sampling_state = LatinHypercubeArrays(jnp.zeros((ns, 6), dtype=jnp.int32), jnp.int32(0))
+    sampling_state = LatinHypercubeArrays(jnp.zeros((6, ns), dtype=jnp.int32), jnp.int32(0))
 
     def setup(*args):
         return (
             args[-4],
             jnp.ones((2, 4, 2)),
-            *(jnp.ones((2, 3, 4)),) * 4,
-            *(jnp.ones((2, 3, 4, 4)),) * 4,
+            *(jnp.ones((4, 3, 2)),) * 4,
+            *(jnp.ones((4, 4, 3, 2)),) * 4,
             args[-3],
             args[-2],
             args[-1],
@@ -221,18 +221,18 @@ def test_silhs_fatal_skips_clipping_and_statistics(monkeypatch, compiled):
     def generate(*args):
         return (
             args[-3].set_fatal(jnp.array([False, True])),
-            jnp.ones((2, ns, 3, 4)),
-            jnp.zeros((2, ns, 3), dtype=jnp.int32),
-            jnp.ones((2, ns, 3)),
+            jnp.ones((4, 3, ns, 2)),
+            jnp.zeros((3, ns, 2), dtype=jnp.int32),
+            jnp.ones((3, ns, 2)),
             args[-2],
             args[-1],
         )
 
     def clip(*args):
-        return 2 * args[7], *(jnp.ones((2, ns, 3)),) * 5
+        return 2 * args[7], *(jnp.ones((3, ns, 2)),) * 5
 
     def accumulate(*args):
-        return args[-1].update("lh_rtm", jnp.ones((2, 3)))
+        return args[-1].update("lh_rtm", jnp.ones((3, 2)))
 
     monkeypatch.setattr(wrapper, "setup_pdf_parameters_api", setup)
     monkeypatch.setattr(wrapper, "hydrometeor_mixed_moments", mixed)
@@ -255,7 +255,7 @@ def test_silhs_fatal_skips_clipping_and_statistics(monkeypatch, compiled):
             None, None, None,                  # In
             None, None, None, hydromet, None,  # In
             None, None,                        # In
-            None, None, jnp.ones((2, 4)),      # In
+            None, None, jnp.ones((4, 2)),      # In
             flags, None,                       # In
             False,                             # In
             stats,                             # InOut

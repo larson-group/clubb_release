@@ -69,11 +69,11 @@ def sponge_damp_xm(ngrdcol, nzm, nzt, gr, dt, zt, zm, xm_ref, xm, damping_profil
     if damping_profile.tau_sponge_damp is None:
         raise ValueError("tau_sponge_damp in sponge_damp_xm used before initialization")
     levels = gr.k_ub_zt - gr.grid_dir_indx * jnp.arange(nzt)
-    in_sponge = (zm[:, gr.k_ub_zm, None] - zt[:, levels]) < damping_profile.sponge_layer_depth[:, None]
-    l_damp = jnp.cumsum(~in_sponge, axis=1) == 0
-    dt_on_tau = dt / damping_profile.tau_sponge_damp[:, levels]
-    damped = (xm[:, levels] + dt_on_tau * xm_ref[:, levels]) / (1.0 + dt_on_tau)
-    xm_p = xm.at[:, levels].set(jnp.where(l_damp, damped, xm[:, levels]))
+    in_sponge = (zm[None, gr.k_ub_zm, :] - zt[levels, :]) < damping_profile.sponge_layer_depth[None, :]
+    l_damp = jnp.cumsum(~in_sponge, axis=-2) == 0
+    dt_on_tau = dt / damping_profile.tau_sponge_damp[levels, :]
+    damped = (xm[levels, :] + dt_on_tau * xm_ref[levels, :]) / (1.0 + dt_on_tau)
+    xm_p = xm.at[levels, :].set(jnp.where(l_damp, damped, xm[levels, :]))
     return xm_p
 
 
@@ -144,11 +144,11 @@ def sponge_damp_xp2(ngrdcol, nzm, gr, dt, zm, xp2, x_tol_sqd, damping_profile):
     if damping_profile.tau_sponge_damp is None:
         raise ValueError("tau_sponge_damp in sponge_damp_xp2 used before initialization")
     levels = gr.k_ub_zm - gr.grid_dir_indx * jnp.arange(nzm)
-    in_sponge = (zm[:, gr.k_ub_zm, None] - zm[:, levels]) < damping_profile.sponge_layer_depth[:, None]
-    l_damp = jnp.cumsum(~in_sponge, axis=1) == 0
-    dt_on_tau = dt / damping_profile.tau_sponge_damp[:, levels]
-    damped = jnp.maximum((1.0 - dt_on_tau)**2 * xp2[:, levels], x_tol_sqd)
-    xp2_damped = xp2.at[:, levels].set(jnp.where(l_damp, damped, xp2[:, levels]))
+    in_sponge = (zm[None, gr.k_ub_zm, :] - zm[levels, :]) < damping_profile.sponge_layer_depth[None, :]
+    l_damp = jnp.cumsum(~in_sponge, axis=-2) == 0
+    dt_on_tau = dt / damping_profile.tau_sponge_damp[levels, :]
+    damped = jnp.maximum((1.0 - dt_on_tau)**2 * xp2[levels, :], x_tol_sqd)
+    xp2_damped = xp2.at[levels, :].set(jnp.where(l_damp, damped, xp2[levels, :]))
     return xp2_damped
 
 
@@ -221,11 +221,11 @@ def sponge_damp_xp3(ngrdcol, nzm, nzt, gr, dt, z, zm, xp3, damping_profile):
     if damping_profile.tau_sponge_damp is None:
         raise ValueError("tau_sponge_damp in sponge_damp_xp3 used before initialization")
     levels = gr.k_ub_zt - gr.grid_dir_indx * jnp.arange(nzt)
-    in_sponge = (zm[:, gr.k_ub_zm, None] - z[:, levels]) < damping_profile.sponge_layer_depth[:, None]
-    l_damp = jnp.cumsum(~in_sponge, axis=1) == 0
-    dt_on_tau = dt / damping_profile.tau_sponge_damp[:, levels]
-    damped = (1.0 - dt_on_tau)**3 * xp3[:, levels]
-    xp3_damped = xp3.at[:, levels].set(jnp.where(l_damp, damped, xp3[:, levels]))
+    in_sponge = (zm[None, gr.k_ub_zm, :] - z[levels, :]) < damping_profile.sponge_layer_depth[None, :]
+    l_damp = jnp.cumsum(~in_sponge, axis=-2) == 0
+    dt_on_tau = dt / damping_profile.tau_sponge_damp[levels, :]
+    damped = (1.0 - dt_on_tau)**3 * xp3[levels, :]
+    xp3_damped = xp3.at[levels, :].set(jnp.where(l_damp, damped, xp3[levels, :]))
     return xp3_damped
 
 
@@ -266,20 +266,20 @@ def initialize_tau_sponge_damp_api(ngrdcol, nz, gr, dt, z, settings):
     """
     if settings.tau_sponge_damp_min < 2.0 * dt:
         raise ValueError("tau_sponge_damp_min is too small (< 2*dt)")
-    zm_top = jnp.asarray(gr.zm[:, gr.k_ub_zm])
+    zm_top = jnp.asarray(gr.zm[gr.k_ub_zm, :])
     sponge_layer_depth = settings.sponge_damp_depth * zm_top
     levels = gr.k_ub_zm - gr.grid_dir_indx * jnp.arange(nz)
     if nz != gr.nzm:
         levels = gr.k_ub_zt - gr.grid_dir_indx * jnp.arange(nz)
-    distance = zm_top[:, None] - jnp.asarray(z)[:, levels]
-    l_damp = jnp.cumsum(~(distance < sponge_layer_depth[:, None]), axis=1) == 0
-    safe_depth = jnp.where(l_damp, sponge_layer_depth[:, None], 1.0)
+    distance = zm_top[None, :] - jnp.asarray(z)[levels, :]
+    l_damp = jnp.cumsum(~(distance < sponge_layer_depth[None, :]), axis=-2) == 0
+    safe_depth = jnp.where(l_damp, sponge_layer_depth[None, :], 1.0)
     exponent = jnp.where(l_damp, distance, 0.0) / safe_depth
     tau_in_layer = settings.tau_sponge_damp_min * (
         settings.tau_sponge_damp_max / settings.tau_sponge_damp_min
     )**exponent
-    tau = jnp.full((ngrdcol, nz), settings.tau_sponge_damp_max)
-    tau = tau.at[:, levels].set(jnp.where(l_damp, tau_in_layer, settings.tau_sponge_damp_max))
+    tau = jnp.full((nz, ngrdcol), settings.tau_sponge_damp_max)
+    tau = tau.at[levels, :].set(jnp.where(l_damp, tau_in_layer, settings.tau_sponge_damp_max))
     damping_profile = sponge_damp_profile(tau, sponge_layer_depth)
     return damping_profile
 

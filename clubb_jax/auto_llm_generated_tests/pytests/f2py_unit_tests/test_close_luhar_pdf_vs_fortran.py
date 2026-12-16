@@ -1,7 +1,8 @@
 """Check the JAX close_Luhar_pdf port (adg1_adg2_3d_luhar_pdf.F90)
 against Fortran."""
 
-from clubb_jax.auto_llm_generated_tests.pytests.array_inputs import call_jax
+from clubb_jax.auto_llm_generated_tests.pytests.f2py_unit_test_helpers import call_jax_from_fortran_arrays
+from clubb_jax.auto_llm_generated_tests.pytests.f2py_unit_test_helpers import call_jax_from_fortran_arrays as call_jax
 
 import jax.numpy as jnp
 import numpy as np
@@ -30,7 +31,7 @@ def test_f2py_oracle():
     for seed in (11, 22, 33):
         xm, xp2, mf, m, wpxp = _inputs(seed)
         f = fortran.close_luhar_pdf(NZ, NG, xm, xp2, mf, m, wpxp, _X_TOL_SQD)
-        g = close_Luhar_pdf(xm, xp2, mf, m, wpxp, _X_TOL_SQD)
+        g = call_jax_from_fortran_arrays(close_Luhar_pdf, xm, xp2, mf, m, wpxp, _X_TOL_SQD)
         assert len(f) == len(g)
         for fi, gi in zip(f, g):
             worst = max(worst, max_abs_diff("close_luhar_pdf", gi, fi))

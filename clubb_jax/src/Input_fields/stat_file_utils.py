@@ -30,9 +30,9 @@ Understanding:
   l_spec_bound_cond the lowest CLUBB level (a ghost level below the ground)
   takes the value of the lowest file level.
 
-  JAX adaptation: file profiles keep a leading column axis, (column, level),
-  as returned by input_netcdf.get_netcdf_var. The Fortran reads one file
-  column; here a file may also hold one profile per output column.
+  input_netcdf.get_netcdf_var returns profiles indexed by (level, column).
+  A file with one column supplies a shared profile. A multicolumn file
+  supplies a separate profile for each output column.
 """
 
 import sys
@@ -65,7 +65,7 @@ def stat_file_average(filename, out_nz, ngrdcol,
         ngrdcol: Number of output columns [-].
         t1: Beginning timestep to look at (one-based record).
         t2: Ending timestep to look at (one-based record).
-        out_heights: Heights of the output grid, shape (ngrdcol, out_nz) [m].
+        out_heights: Heights of the output grid, shape (out_nz, ngrdcol) [m].
         variable_name: Name of the variable to read in.
         npower: Exponent operator, must be 1 or 2.
         l_spec_bound_cond: Special boundary condition for when the lowest
@@ -79,7 +79,7 @@ def stat_file_average(filename, out_nz, ngrdcol,
             So we need to set the lowest model level to the -25m value.
 
     Returns:
-        stat_file_average: The average, shape (ngrdcol, out_nz).
+        stat_file_average: The average, shape (out_nz, ngrdcol).
         l_error: error status for this function.
 
     JAX adaptation: the file may hold one profile, shared by every column, or
@@ -92,7 +92,7 @@ def stat_file_average(filename, out_nz, ngrdcol,
     l_error = False
 
     num_timesteps = (t2 - t1) + 1
-    stat_file_average = np.zeros((ngrdcol, out_nz))
+    stat_file_average = np.zeros((out_nz, ngrdcol))
 
     # Open netCDF file
     faverage, l_error = open_netcdf_read(variable_name, filename)
@@ -111,26 +111,26 @@ def stat_file_average(filename, out_nz, ngrdcol,
         if out_nz != file_nz:
             l_interpolate[i - 1] = True
         else:
-            l_interpolate[i - 1] = np.any(np.abs(faverage.z - out_heights[i - 1, :]) >
-                                          np.abs(faverage.z + out_heights[i - 1, :]) * eps / 2)
+            l_interpolate[i - 1] = np.any(np.abs(faverage.z - out_heights[:, i - 1]) >
+                                          np.abs(faverage.z + out_heights[:, i - 1]) * eps / 2)
 
     k_lowest_input, k_highest_input = CLUBB_levels_within_LES_domain(
         faverage, out_nz, ngrdcol, out_heights,
     )
 
-    exact_lev_idx = np.zeros((ngrdcol, out_nz), dtype=int)
-    lower_lev_idx = np.zeros((ngrdcol, out_nz), dtype=int)
-    upper_lev_idx = np.zeros((ngrdcol, out_nz), dtype=int)
-    l_lin_int = np.zeros((ngrdcol, out_nz), dtype=bool)
+    exact_lev_idx = np.zeros((out_nz, ngrdcol), dtype=int)
+    lower_lev_idx = np.zeros((out_nz, ngrdcol), dtype=int)
+    upper_lev_idx = np.zeros((out_nz, ngrdcol), dtype=int)
+    l_lin_int = np.zeros((out_nz, ngrdcol), dtype=bool)
 
     for k in range(1, out_nz + 1):
         for i in range(1, ngrdcol + 1):
             if k < k_lowest_input[i - 1] or k > k_highest_input[i - 1]:
                 continue
             (
-                exact_lev_idx[i - 1, k - 1], lower_lev_idx[i - 1, k - 1],
-                upper_lev_idx[i - 1, k - 1], l_lin_int[i - 1, k - 1],
-            ) = LES_grid_to_CLUBB_grid(faverage, out_heights[i - 1, k - 1])
+                exact_lev_idx[k - 1, i - 1], lower_lev_idx[k - 1, i - 1],
+                upper_lev_idx[k - 1, i - 1], l_lin_int[k - 1, i - 1],
+            ) = LES_grid_to_CLUBB_grid(faverage, out_heights[k - 1, i - 1])
 
     # Read in variables from netCDF file
     for t in range(t1, t2 + 1):
@@ -146,39 +146,39 @@ def stat_file_average(filename, out_nz, ngrdcol,
             close_netcdf_read(faverage)
             return stat_file_average, l_error
 
-        if file_variable.shape[0] not in (1, ngrdcol):
+        if file_variable.shape[-1] not in (1, ngrdcol):
             print(f"stat_file_average: {variable_name} in {filename} has "
-                  f"{file_variable.shape[0]} columns, not 1 or {ngrdcol}", file=sys.stderr)
+                  f"{file_variable.shape[-1]} columns, not 1 or {ngrdcol}", file=sys.stderr)
             l_error = True
             close_netcdf_read(faverage)
             return stat_file_average, l_error
 
-        interp_variable = np.zeros((ngrdcol, out_nz))
+        interp_variable = np.zeros((out_nz, ngrdcol))
 
         # Interpolate within each column's domain and retain the legacy boundary policy.
         for k in range(1, out_nz + 1):
             for i in range(1, ngrdcol + 1):
                 # File profile used by column i
-                ifile = min(i, file_variable.shape[0]) - 1
+                ifile = min(i, file_variable.shape[-1]) - 1
                 if not l_interpolate[i - 1]:
-                    interp_variable[i - 1, k - 1] = file_variable[ifile, k - 1]
+                    interp_variable[k - 1, i - 1] = file_variable[k - 1, ifile]
                 elif k < k_lowest_input[i - 1]:
                     if k == 1 and l_spec_bound_cond[i - 1]:
-                        interp_variable[i - 1, k - 1] = file_variable[ifile, 0]
+                        interp_variable[k - 1, i - 1] = file_variable[0, ifile]
                     else:
-                        interp_variable[i - 1, k - 1] = np.inf
+                        interp_variable[k - 1, i - 1] = np.inf
                 elif k > k_highest_input[i - 1]:
-                    interp_variable[i - 1, k - 1] = np.inf
-                elif l_lin_int[i - 1, k - 1]:
-                    interp_variable[i - 1, k - 1] = lin_interpolate_two_points(
-                        out_heights[i - 1, k - 1],
-                        faverage.z[upper_lev_idx[i - 1, k - 1] - 1],
-                        faverage.z[lower_lev_idx[i - 1, k - 1] - 1],
-                        file_variable[ifile, upper_lev_idx[i - 1, k - 1] - 1],
-                        file_variable[ifile, lower_lev_idx[i - 1, k - 1] - 1],
+                    interp_variable[k - 1, i - 1] = np.inf
+                elif l_lin_int[k - 1, i - 1]:
+                    interp_variable[k - 1, i - 1] = lin_interpolate_two_points(
+                        out_heights[k - 1, i - 1],
+                        faverage.z[..., upper_lev_idx[k - 1, i - 1] - 1],
+                        faverage.z[..., lower_lev_idx[k - 1, i - 1] - 1],
+                        file_variable[upper_lev_idx[k - 1, i - 1] - 1, ifile],
+                        file_variable[lower_lev_idx[k - 1, i - 1] - 1, ifile],
                     )
                 else:
-                    interp_variable[i - 1, k - 1] = file_variable[ifile, exact_lev_idx[i - 1, k - 1] - 1]
+                    interp_variable[k - 1, i - 1] = file_variable[exact_lev_idx[k - 1, i - 1] - 1, ifile]
 
         # Apply an exponent (for the tuner), retaining the per-column time sum order.
         if npower != 1:
@@ -227,14 +227,15 @@ def stat_file_average_interval(filename, nz, t, variable_name,
             break
         tdim = i
 
+    column_heights = np.reshape(out_heights, (nz, 1))
     l_spec_bound_cond = np.array([False])
     averaged_profile, l_error = stat_file_average(
         filename, nz, 1,
-        t[0], t[1], np.reshape(out_heights, (1, nz)),
+        t[0], t[1], column_heights,
         variable_name,
         npower, l_spec_bound_cond,
     )
-    stat_file_average_interval = averaged_profile[0, :] * float(t[1] - t[0])
+    stat_file_average_interval = averaged_profile[:, 0] * float(t[1] - t[0])
 
     divisor = t[1] - t[0]
 
@@ -245,11 +246,11 @@ def stat_file_average_interval(filename, nz, t, variable_name,
         l_spec_bound_cond = np.array([False])
         averaged_profile, l_error = stat_file_average(
             filename, nz, 1,
-            t[i - 1], t[i], np.reshape(out_heights, (1, nz)),
+            t[i - 1], t[i], column_heights,
             variable_name,
             npower, l_spec_bound_cond,
         )
-        stat_file_temp = averaged_profile[0, :]
+        stat_file_temp = averaged_profile[:, 0]
         stat_file_average_interval = (
             stat_file_average_interval + stat_file_temp * float(t[i] - t[i - 1])
         )
@@ -292,7 +293,7 @@ def stat_file_vertical_levels(varname, filename, nz):
         raise RuntimeError("Error opening " + str(filename))
 
     # Set return variable
-    stat_file_vertical_levels = file_levels.z[:nz].copy()
+    stat_file_vertical_levels = file_levels.z[..., :nz].copy()
 
     # Close file
     close_netcdf_read(file_levels)
@@ -327,18 +328,18 @@ def CLUBB_levels_within_LES_domain(fread_var, nz, ngrdcol, CLUBB_grid):
         nz: Number of CLUBB vertical levels [-].
         ngrdcol: Number of columns [-].
         CLUBB_grid: Column heights on thermodynamic or momentum levels,
-            shape (ngrdcol, nz) [m].
+            shape (nz, ngrdcol) [m].
 
     Returns:
         k_lowest_input: Lowest CLUBB level within the LES domain, shape (ngrdcol,) [-].
         k_highest_input: Highest CLUBB level within the LES domain, shape (ngrdcol,) [-].
     """
-    if np.any(CLUBB_grid[:, nz - 1] < fread_var.z[fread_var.ia - 1]):
+    if np.any(CLUBB_grid[..., nz - 1, :] < fread_var.z[..., fread_var.ia - 1]):
         print("The lowest LES input level is above the top "
               "of the CLUBB model domain.", file=sys.stderr)
         raise RuntimeError("Error in CLUBB_levels_within_LES_domain")
 
-    if np.any(CLUBB_grid[:, 0] > fread_var.z[fread_var.iz - 1]):
+    if np.any(CLUBB_grid[..., 0, :] > fread_var.z[..., fread_var.iz - 1]):
         print("The highest LES input level is below the bottom "
               "of the CLUBB model domain.", file=sys.stderr)
         raise RuntimeError("Error in CLUBB_levels_within_LES_domain")
@@ -348,9 +349,9 @@ def CLUBB_levels_within_LES_domain(fread_var, nz, ngrdcol, CLUBB_grid):
 
     for k in range(1, nz + 1):
         for i in range(1, ngrdcol + 1):
-            if CLUBB_grid[i - 1, k - 1] < fread_var.z[fread_var.ia - 1]:
+            if CLUBB_grid[..., k - 1, i - 1] < fread_var.z[..., fread_var.ia - 1]:
                 k_lowest_input[i - 1] = k + 1
-            if CLUBB_grid[i - 1, k - 1] > fread_var.z[fread_var.iz - 1]:
+            if CLUBB_grid[..., k - 1, i - 1] > fread_var.z[..., fread_var.iz - 1]:
                 k_highest_input[i - 1] = min(k_highest_input[i - 1], k - 1)
 
     return k_lowest_input, k_highest_input
@@ -388,14 +389,14 @@ def LES_grid_to_CLUBB_grid(fread_var, CLUBB_height):
 
     for j in range(fread_var.ia, fread_var.iz + 1):
 
-        if abs(fread_var.z[j - 1] - CLUBB_height) < 1e-6:
+        if abs(fread_var.z[..., j - 1] - CLUBB_height) < 1e-6:
 
             # There is an LES level altitude at LES level j that is an exact
             # match to the CLUBB level altitude at CLUBB grid level k.
             exact_lev_idx = j
             l_lin_int = False
 
-        elif fread_var.z[j - 1] < CLUBB_height:
+        elif fread_var.z[..., j - 1] < CLUBB_height:
 
             # The LES level altitude at LES level j is lower than the CLUBB level
             # altitude at CLUBB grid level k.

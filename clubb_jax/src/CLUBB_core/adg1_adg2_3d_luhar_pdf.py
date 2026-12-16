@@ -120,7 +120,7 @@ def ADG1_w_closure(wm, wp2, Skw, sigma_sqd_w, sqrt_wp2, mixt_frac_max_mag):
     # 1 - ( 1/2 * ( 1 - Skw_max
     #                   / sqrt( 4*( 1 - sigma_sqd_w )^3 + Skw_max^2 ) ) ),
     # where sigma_sqd_w is fixed at 0.4 for this calculation.
-    limit = mixt_frac_max_mag[..., None]
+    limit = mixt_frac_max_mag[None, ...]
     mixt_frac = jnp.clip(mixt_frac, 1.0 - limit, limit)
 
     # The normalized mean of w for Gaussian "plume" 1 is w_1_n.  It's value
@@ -224,8 +224,8 @@ def ADG1_ADG2_responder_params(xm, xp2, wp2, sqrt_wp2, wpxp,
 
     # variables for a generalization of Chris Golaz' closure
     # varies width of plumes in theta_l, rt
-    if hasattr(beta, 'shape') and len(beta.shape) == 1:
-        beta_bc = beta[:, None]  # (ngrdcol, 1)
+    if hasattr(beta, 'shape') and beta.ndim == 1:
+        beta_bc = beta[None, :]  # (ngrdcol, 1)
     else:
         beta_bc = beta
     two_thirds_beta = (2.0 / 3.0) * beta_bc
@@ -608,12 +608,12 @@ def max_cubic_root(a_coef, b_coef, c_coef, d_coef):
     b_thresh = 0.001 * jnp.maximum(jnp.abs(c_coef), jnp.abs(d_coef))
 
     cr = cubic_solve(a_coef, b_coef, c_coef, d_coef)                      # (..., 3) complex
-    r0, r1, r2 = jnp.real(cr[..., 0]), jnp.real(cr[..., 1]), jnp.real(cr[..., 2])
-    is_3real = (jnp.abs(jnp.imag(cr[..., 1])) < eps) & (jnp.abs(jnp.imag(cr[..., 2])) < eps)
+    r0, r1, r2 = jnp.real(cr[0, ...]), jnp.real(cr[1, ...]), jnp.real(cr[2, ...])
+    is_3real = (jnp.abs(jnp.imag(cr[1, ...])) < eps) & (jnp.abs(jnp.imag(cr[2, ...])) < eps)
     cubic_max = jnp.where(is_3real, jnp.maximum(jnp.maximum(r0, r1), r2), r0)
 
     qr = quadratic_solve(b_coef, c_coef, d_coef)                     # (..., 2) complex
-    quad_max = jnp.maximum(jnp.real(qr[..., 0]), jnp.real(qr[..., 1]))
+    quad_max = jnp.maximum(jnp.real(qr[0, ...]), jnp.real(qr[1, ...]))
 
     c_safe = jnp.where(c_coef != 0.0, c_coef, 1.0)
     linear = -d_coef / c_safe
@@ -880,8 +880,8 @@ def ADG2_pdf_driver(nz, ngrdcol, sclr_dim, sclr_tol,
                 sigma_sqd_w,
                 beta,
             ),
-            in_axes=(2, 2, 2),
-            out_axes=-1,
+            in_axes=(-3, -3, -3),
+            out_axes=0,
         )(sclrm, sclrp2, wpsclrp)
     else:
         sclr1 = jnp.zeros_like(sclrm)

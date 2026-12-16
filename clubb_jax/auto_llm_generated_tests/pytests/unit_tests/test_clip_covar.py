@@ -13,10 +13,10 @@ MAX_MAG = 0.99
 
 def _inputs(seed):
     rng = np.random.default_rng(seed)
-    xp2 = rng.uniform(0.1, 2.0, (NG, NZM))
-    yp2 = rng.uniform(0.1, 2.0, (NG, NZM))
+    xp2 = rng.uniform(0.1, 2.0, (NZM, NG))
+    yp2 = rng.uniform(0.1, 2.0, (NZM, NG))
     # xpyp deliberately exceeds the bound at many levels to exercise both clip branches.
-    xpyp = rng.uniform(-3.0, 3.0, (NG, NZM)) * np.sqrt(xp2 * yp2)
+    xpyp = rng.uniform(-3.0, 3.0, (NZM, NG)) * np.sqrt(xp2 * yp2)
     return xp2, yp2, xpyp
 
 
@@ -26,7 +26,7 @@ def test_realizability():
     g = np.asarray(g)
     corr = g / np.sqrt(xp2 * yp2)
     # Interior levels must satisfy |corr| <= max_mag_corr (boundaries are left as-is).
-    assert np.all(np.abs(corr[:, 1:-1]) <= MAX_MAG + 1e-12), "interior correlation exceeds max_mag_corr"
+    assert np.all(np.abs(corr[..., 1:-1, :]) <= MAX_MAG + 1e-12), "interior correlation exceeds max_mag_corr"
     # Boundaries untouched.
-    assert np.allclose(g[:, 0], xpyp[:, 0]) and np.allclose(g[:, -1], xpyp[:, -1]), "boundaries changed"
+    assert np.allclose(g[..., 0, :], xpyp[..., 0, :]) and np.allclose(g[..., -1, :], xpyp[..., -1, :]), "boundaries changed"
     print("  realizability: |corr|<=0.99 on interior, boundaries untouched  PASS")

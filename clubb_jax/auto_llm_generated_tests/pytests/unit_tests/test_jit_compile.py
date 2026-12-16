@@ -33,7 +33,7 @@ def _compile(function, *args, **kwargs):
 
 
 def _array(shape: tuple[int, ...], base: float = 1.0, step: float = 0.01):
-    values = jnp.arange(math.prod(shape), dtype=jnp.float64).reshape(shape)
+    values = jnp.arange(math.prod(shape), dtype=jnp.float64).reshape((shape)[::-1], order='F')
     return base + step * values
 
 
@@ -48,17 +48,17 @@ def _nu_array(base: float = 0.01):
 def _sample_grid() -> Grid:
     """Small shape-correct grid fixture for compile-only tests."""
     zm = jnp.broadcast_to(
-        jnp.linspace(0.0, 500.0, NZM, dtype=jnp.float64),
-        (NGRDCOL, NZM),
+        (jnp.linspace(0.0, 500.0, NZM, dtype=jnp.float64))[..., None],
+        (NZM, NGRDCOL),
     )
     zt = jnp.broadcast_to(
-        jnp.linspace(50.0, 450.0, NZT, dtype=jnp.float64),
-        (NGRDCOL, NZT),
+        (jnp.linspace(50.0, 450.0, NZT, dtype=jnp.float64))[..., None],
+        (NZT, NGRDCOL),
     )
-    dzm = jnp.full((NGRDCOL, NZM), 100.0, dtype=jnp.float64)
-    dzt = jnp.full((NGRDCOL, NZT), 100.0, dtype=jnp.float64)
-    weights_zt2zm = jnp.full((NGRDCOL, NZM, 2), 0.5, dtype=jnp.float64)
-    weights_zm2zt = jnp.full((NGRDCOL, NZT, 2), 0.5, dtype=jnp.float64)
+    dzm = jnp.full((NZM, NGRDCOL), 100.0, dtype=jnp.float64)
+    dzt = jnp.full((NZT, NGRDCOL), 100.0, dtype=jnp.float64)
+    weights_zt2zm = jnp.full((2, NZM, NGRDCOL), 0.5, dtype=jnp.float64)
+    weights_zm2zt = jnp.full((2, NZT, NGRDCOL), 0.5, dtype=jnp.float64)
 
     return Grid(
         nzm=NZM,
@@ -82,12 +82,12 @@ def _sample_grid() -> Grid:
 
 
 def _clubb_params():
-    params = jnp.ones((NGRDCOL, parameter_indices.nparams), dtype=jnp.float64)
-    params = params.at[:, parameter_indices.iRichardson_num_min].set(-1.0)
-    params = params.at[:, parameter_indices.iRichardson_num_max].set(1.0)
-    params = params.at[:, parameter_indices.iCx_min].set(0.1)
-    params = params.at[:, parameter_indices.iCx_max].set(1.0)
-    params = params.at[:, parameter_indices.ithlp2_rad_coef].set(0.2)
+    params = jnp.ones((parameter_indices.nparams, NGRDCOL), dtype=jnp.float64)
+    params = params.at[parameter_indices.iRichardson_num_min, :].set(-1.0)
+    params = params.at[parameter_indices.iRichardson_num_max, :].set(1.0)
+    params = params.at[parameter_indices.iCx_min, :].set(0.1)
+    params = params.at[parameter_indices.iCx_max, :].set(1.0)
+    params = params.at[parameter_indices.ithlp2_rad_coef, :].set(0.2)
     return params
 
 

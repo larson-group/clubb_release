@@ -47,7 +47,7 @@ def calc_xpthvp_terms_jax(
     thlpthvp_zt = thlp2_zt + ep1 * thv_ds_zt * rtpthlp_zt + rc_coef_zt * thlprcp_zt
 
     def to_zm_zero_top(value):
-        return zt2zm(gr.nzm, gr.nzt, gr.ngrdcol, gr, value).at[:, gr.k_ub_zm].set(0.0)
+        return zt2zm(gr.nzm, gr.nzt, gr.ngrdcol, gr, value).at[gr.k_ub_zm, :].set(0.0)
 
     return (
         to_zm_zero_top(wpthvp_zt),
@@ -60,7 +60,7 @@ def calc_xpthvp_terms_jax(
 
 
 def _inputs(rng, gr):
-    z = lambda lo, hi: rng.uniform(lo, hi, (_NG, _NZT))
+    z = lambda lo, hi: rng.uniform(lo, hi, (_NZT, _NG))
     return dict(
         exner=z(0.9, 1.0), thv_ds_zt=z(285.0, 300.0),
         wprcp_zt=z(-1e-4, 1e-4), wp2rcp_zt=z(-1e-4, 1e-4), rtprcp_zt=z(-1e-7, 1e-7), thlprcp_zt=z(-1e-3, 1e-3),
@@ -87,7 +87,7 @@ def test_assembly_and_regrid():
     for got_zm, zt_q, nm in ((wpthvp_zm, r_wpthvp, "wpthvp"), (rtpthvp_zm, r_rtpthvp, "rtpthvp"),
                              (thlpthvp_zm, r_thlpthvp, "thlpthvp"), (rc_coef_zm, rc, "rc_coef")):
         ref_zm = np.asarray(zt2zm(gr.nzm, gr.nzt, gr.ngrdcol, gr, jnp.asarray(zt_q))).copy()
-        ref_zm[:, kub] = 0.0
+        ref_zm[kub, :] = 0.0
         assert np.max(np.abs(np.asarray(got_zm) - ref_zm)) < 1e-9, f"{nm}_zm regrid/k_ub-zero"
-    assert np.all(np.asarray(rc_coef_zm)[:, kub] == 0.0), "k_ub_zm not zeroed"
+    assert np.all(np.asarray(rc_coef_zm)[..., kub, :] == 0.0), "k_ub_zm not zeroed"
     print("  rc_coef + 4 x'thv' assembly (ep1/ep2 coeffs) + zt→zm regrid (k_ub_zm=0) match transcription  PASS")

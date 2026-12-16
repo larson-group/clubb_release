@@ -43,21 +43,21 @@ ASYM_ICE = np.array([0.8524, 0.8791, 0.9022, 0.8797, 0.8637, 0.8722, 0.8609, 0.8
 
 
 def bugs_lwr(ts, ppl, dp, tt, rmix, cwrho, cirho, o3mix, pp, umco2, umch4, umn2o):
-    """LW radiative fluxes. Inputs (ncol, nlm) unless noted: ts=(ncol,) surface temp; ppl/dp/tt/rmix/
-    cwrho/cirho/o3mix layer fields; pp=(ncol, nlm+1) level pressure; umco2/umch4/umn2o gas concs.
-    Returns (fdlw, fulw, fdlwcl, fulwcl), each (ncol, nlm+1) [down/up, all-sky/clear-sky]."""
+    """LW radiative fluxes. Inputs (nlm, ncol) unless noted: ts=(ncol,) surface temp; ppl/dp/tt/rmix/
+    cwrho/cirho/o3mix layer fields; pp=(nlm+1, ncol) level pressure; umco2/umch4/umn2o gas concs.
+    Returns (fdlw, fulw, fdlwcl, fulwcl), each (nlm+1, ncol) [down/up, all-sky/clear-sky]."""
     a = jnp.asarray
     ts, ppl, dp, tt, rmix = a(ts), a(ppl), a(dp), a(tt), a(rmix)
     cwrho, cirho, o3mix, pp = a(cwrho), a(cirho), a(o3mix), a(pp)
-    ncol, nlm = tt.shape
-    rew = jnp.full((ncol, nlm), 10.0); rei = jnp.full((ncol, nlm), 30.0)
-    es = jnp.ones((ncol, _MBIR))                       # surface emissivity = 1
+    nlm, ncol = tt.shape
+    rew = jnp.full((nlm, ncol), 10.0); rei = jnp.full((nlm, ncol), 30.0)
+    es = jnp.ones((_MBIR, ncol))                       # surface emissivity = 1
     from clubb_jax.src.Radiation.BUGSrad.gases_ckd import pscale
     pkd, ip1, ip2 = pscale(ppl, STANPIR)
 
-    fdlw = jnp.zeros((ncol, nlm + 1)); fulw = jnp.zeros((ncol, nlm + 1))
-    fdlwcl = jnp.zeros((ncol, nlm + 1)); fulwcl = jnp.zeros((ncol, nlm + 1))
-    zero = jnp.zeros((ncol, nlm)); one = jnp.ones((ncol, nlm))
+    fdlw = jnp.zeros((nlm + 1, ncol)); fulw = jnp.zeros((nlm + 1, ncol))
+    fdlwcl = jnp.zeros((nlm + 1, ncol)); fulwcl = jnp.zeros((nlm + 1, ncol))
+    zero = jnp.zeros((nlm, ncol)); one = jnp.ones((nlm, ncol))
 
     for ib in range(_MBS + 1, _MB + 1):                # Fortran bands 7..18
         lw = ib - _MBS - 1                             # 0-based LW band index 0..11

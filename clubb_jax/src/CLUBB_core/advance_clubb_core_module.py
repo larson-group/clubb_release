@@ -409,40 +409,40 @@ def advance_clubb_core(
     # This flag is only used with the tau-based mixing-length method.
     l_use_invrs_tau_N2_iso = False
 
-    Kh_zm = jnp.zeros((ngrdcol, nzm))
-    Kh_zt = jnp.zeros((ngrdcol, nzt))
-    Lscale = jnp.zeros((ngrdcol, nzt))
-    invrs_tau_zm = jnp.zeros((ngrdcol, nzm))
-    cloud_frac_zm = jnp.zeros((ngrdcol, nzm))
-    ice_supersat_frac_zm = jnp.zeros((ngrdcol, nzm))
-    rc_coef = jnp.zeros((ngrdcol, nzt))
-    rcm_supersat_adj = jnp.zeros((ngrdcol, nzt))
-    rcm_zm = jnp.zeros((ngrdcol, nzm))
-    rcp2 = jnp.zeros((ngrdcol, nzm))
-    rcp2_zt = jnp.zeros((ngrdcol, nzt))
-    rtm_zm = jnp.zeros((ngrdcol, nzm))
-    rtprcp = jnp.zeros((ngrdcol, nzm))
+    Kh_zm = jnp.zeros((nzm, ngrdcol))
+    Kh_zt = jnp.zeros((nzt, ngrdcol))
+    Lscale = jnp.zeros((nzt, ngrdcol))
+    invrs_tau_zm = jnp.zeros((nzm, ngrdcol))
+    cloud_frac_zm = jnp.zeros((nzm, ngrdcol))
+    ice_supersat_frac_zm = jnp.zeros((nzm, ngrdcol))
+    rc_coef = jnp.zeros((nzt, ngrdcol))
+    rcm_supersat_adj = jnp.zeros((nzt, ngrdcol))
+    rcm_zm = jnp.zeros((nzm, ngrdcol))
+    rcp2 = jnp.zeros((nzm, ngrdcol))
+    rcp2_zt = jnp.zeros((nzt, ngrdcol))
+    rtm_zm = jnp.zeros((nzm, ngrdcol))
+    rtprcp = jnp.zeros((nzm, ngrdcol))
     # API transport arrays keep a padded trailing extent when logical dim is 0.
-    sclrprcp = jnp.zeros((ngrdcol, nzm, max(sclr_dim, 1)))
-    skw_velocity = jnp.zeros((ngrdcol, nzm))
-    thlm_zm = jnp.zeros((ngrdcol, nzm))
-    wp2rcp = jnp.zeros((ngrdcol, nzt))
-    wp2sclrp = jnp.zeros((ngrdcol, nzt, max(sclr_dim, 1)))
-    wprtp2 = jnp.zeros((ngrdcol, nzt))
-    wprtpthlp = jnp.zeros((ngrdcol, nzt))
-    wpsclrp2 = jnp.zeros((ngrdcol, nzt, max(sclr_dim, 1)))
-    wpsclrprtp = jnp.zeros((ngrdcol, nzt, max(sclr_dim, 1)))
-    wpsclrpthlp = jnp.zeros((ngrdcol, nzt, max(sclr_dim, 1)))
-    wpthlp2 = jnp.zeros((ngrdcol, nzt))
-    cloud_cover = jnp.zeros((ngrdcol, nzt))
-    cloudy_downdraft_frac = jnp.zeros((ngrdcol, nzt))
-    cloudy_updraft_frac = jnp.zeros((ngrdcol, nzt))
-    rcm_in_layer = jnp.zeros((ngrdcol, nzt))
-    thlprcp = jnp.zeros((ngrdcol, nzm))
-    w_down_in_cloud = jnp.zeros((ngrdcol, nzt))
-    w_up_in_cloud = jnp.zeros((ngrdcol, nzt))
-    wprcp_out = jnp.zeros((ngrdcol, nzm))
-    rsat = jnp.zeros((ngrdcol, nzt))
+    sclrprcp = jnp.zeros((max(sclr_dim, 1), nzm, ngrdcol))
+    skw_velocity = jnp.zeros((nzm, ngrdcol))
+    thlm_zm = jnp.zeros((nzm, ngrdcol))
+    wp2rcp = jnp.zeros((nzt, ngrdcol))
+    wp2sclrp = jnp.zeros((max(sclr_dim, 1), nzt, ngrdcol))
+    wprtp2 = jnp.zeros((nzt, ngrdcol))
+    wprtpthlp = jnp.zeros((nzt, ngrdcol))
+    wpsclrp2 = jnp.zeros((max(sclr_dim, 1), nzt, ngrdcol))
+    wpsclrprtp = jnp.zeros((max(sclr_dim, 1), nzt, ngrdcol))
+    wpsclrpthlp = jnp.zeros((max(sclr_dim, 1), nzt, ngrdcol))
+    wpthlp2 = jnp.zeros((nzt, ngrdcol))
+    cloud_cover = jnp.zeros((nzt, ngrdcol))
+    cloudy_downdraft_frac = jnp.zeros((nzt, ngrdcol))
+    cloudy_updraft_frac = jnp.zeros((nzt, ngrdcol))
+    rcm_in_layer = jnp.zeros((nzt, ngrdcol))
+    thlprcp = jnp.zeros((nzm, ngrdcol))
+    w_down_in_cloud = jnp.zeros((nzt, ngrdcol))
+    w_up_in_cloud = jnp.zeros((nzt, ngrdcol))
+    wprcp_out = jnp.zeros((nzm, ngrdcol))
+    rsat = jnp.zeros((nzt, ngrdcol))
 
     dt_advance = two * dt if clubb_config_flags.l_lmm_stepping else dt
 
@@ -548,7 +548,7 @@ def advance_clubb_core(
     vpwp_cl_num = 0
 
     # Same padded trailing extent for eddy-diffused scalars.
-    wpedsclrp = jnp.zeros((ngrdcol, nzm, max(edsclr_dim, 1)))
+    wpedsclrp = jnp.zeros((max(edsclr_dim, 1), nzm, ngrdcol))
     (wpthlp, wprtp, upwp, vpwp,
      upwp_pert, vpwp_pert,
      wpsclrp, wpedsclrp) = set_sfc_value_of_flux_profiles(
@@ -648,7 +648,7 @@ def advance_clubb_core(
             sigma_sqd_w_zt = zm2zt(nzm, nzt, ngrdcol, gr, sigma_sqd_w)
             sigma_sqd_w_zt = jnp.maximum(sigma_sqd_w_zt, zero_threshold)
         else:
-            sigma_sqd_w_zt = jnp.zeros((ngrdcol, nzt))
+            sigma_sqd_w_zt = jnp.zeros((nzt, ngrdcol))
         stats = stats.update("sigma_sqd_w_zt", sigma_sqd_w_zt)
 
         return stats
@@ -713,7 +713,7 @@ def advance_clubb_core(
         clubb_config_flags.l_brunt_vaisala_freq_moist,
         clubb_config_flags.l_use_thvm_in_bv_freq,
         clubb_config_flags.l_modify_limiters_for_cnvg_test,
-        clubb_params[:, ibv_efold], t0,
+        clubb_params[ibv_efold, :], t0,
     )
     (brunt_vaisala_freq_sqd, brunt_vaisala_freq_sqd_mixed,
      brunt_vaisala_freq_sqd_smth, brunt_vaisala_freq_sqd_dry,
@@ -776,12 +776,12 @@ def advance_clubb_core(
         stability_correction = calc_stability_correction(
             nzm, ngrdcol, brunt_vaisala_freq_sqd,
             Lscale_zm, em,
-            clubb_params[:, ilambda0_stability_coef],
+            clubb_params[ilambda0_stability_coef, :],
         )
         invrs_tau_C6_zm = invrs_tau_zm * stability_correction
         invrs_tau_C1_zm = invrs_tau_C6_zm.copy()
     else:
-        stability_correction = jnp.zeros((ngrdcol, nzm))
+        stability_correction = jnp.zeros((nzm, ngrdcol))
 
     #----------------------------------------------------------------
     # Eddy diffusivity coefficient
@@ -795,16 +795,16 @@ def advance_clubb_core(
         zm2zt(nzm, nzt, ngrdcol, gr, em),
         em_min,
     )
-    c_K = clubb_params[:, ic_K]
-    Kh_zt = c_K[:, None] * Lscale * jnp.sqrt(em_zt)
+    c_K = clubb_params[ic_K, :]
+    Kh_zt = c_K[None, :] * Lscale * jnp.sqrt(em_zt)
 
     Lscale_zm = zt2zm(nzm, nzt, ngrdcol, gr, Lscale)
-    Kh_zm = (c_K[:, None]
+    Kh_zm = (c_K[None, :]
              * jnp.maximum(Lscale_zm, zero_threshold)
              * jnp.sqrt(jnp.maximum(em, em_min)))
 
     lhs_splat_wp2, lhs_splat_wp3, brunt_vaisala_freq_sqd_splat = wp23_term_splat_lhs(
-        nzm, nzt, ngrdcol, gr, clubb_params[:, iC_wp2_splat],
+        nzm, nzt, ngrdcol, gr, clubb_params[iC_wp2_splat, :],
         brunt_vaisala_freq_sqd_mixed, Lscale_zm, rho_ds_zm,
     )
     def accumulate_stats(stats):
@@ -832,8 +832,8 @@ def advance_clubb_core(
         lhs_splat_wp2, tau_zm,
         clubb_config_flags.l_vary_convect_depth,
         t0,
-        clubb_params[:, iup2_sfc_coef],
-        clubb_params[:, ia_const],
+        clubb_params[iup2_sfc_coef, :],
+        clubb_params[ia_const, :],
         stats,
         wp2, up2, vp2,
         thlp2, rtp2, rtpthlp,
@@ -872,7 +872,7 @@ def advance_clubb_core(
             clubb_config_flags.l_modify_limiters_for_cnvg_test,
         )
     else:
-        Cx_fnc_Richardson = jnp.zeros((ngrdcol, nzm))
+        Cx_fnc_Richardson = jnp.zeros((nzm, ngrdcol))
 
     # Loop over the 4 main advance subroutines -- advance_xm_wpxp,
     # advance_wp2_wp3, advance_xp2_xpyp, and advance_windm_edsclrm -- in the
@@ -1460,20 +1460,20 @@ def set_sfc_value_of_flux_profiles(
     # elsewhere in the code (e.g. WRF).  In other cases the _sfc variables will
     # only be used to compute the variance at the surface. -dschanen 8 Sept 2009
     if not l_host_applies_sfc_fluxes:
-        wpthlp = wpthlp.at[:, k_lb].set(wpthlp_sfc)
-        wprtp = wprtp.at[:, k_lb].set(wprtp_sfc)
-        upwp = upwp.at[:, k_lb].set(upwp_sfc)
-        vpwp = vpwp.at[:, k_lb].set(vpwp_sfc)
+        wpthlp = wpthlp.at[k_lb, :].set(wpthlp_sfc)
+        wprtp = wprtp.at[k_lb, :].set(wprtp_sfc)
+        upwp = upwp.at[k_lb, :].set(upwp_sfc)
+        vpwp = vpwp.at[k_lb, :].set(vpwp_sfc)
 
         if l_linearize_pbl_winds:
-            upwp_pert = upwp_pert.at[:, k_lb].set(upwp_sfc_pert)
-            vpwp_pert = vpwp_pert.at[:, k_lb].set(vpwp_sfc_pert)
+            upwp_pert = upwp_pert.at[k_lb, :].set(upwp_sfc_pert)
+            vpwp_pert = vpwp_pert.at[k_lb, :].set(vpwp_sfc_pert)
 
         # Set fluxes for passive scalars (if enabled)
         if sclr_dim > 0:
             for sclr in range(sclr_dim):
-                wpsclrp = wpsclrp.at[:, k_lb, sclr].set(
-                    wpsclrp_sfc[:, sclr]
+                wpsclrp = wpsclrp.at[sclr, k_lb, :].set(
+                    wpsclrp_sfc[sclr, :]
                 )
 
         if edsclr_dim > 0:
@@ -1481,26 +1481,26 @@ def set_sfc_value_of_flux_profiles(
             # timestep to timestep. Set it to 0 and overwrite the surface.
             wpedsclrp = jnp.zeros_like(wpedsclrp)
             for edsclr in range(edsclr_dim):
-                wpedsclrp = wpedsclrp.at[:, k_lb, edsclr].set(
-                    wpedsclrp_sfc[:, edsclr]
+                wpedsclrp = wpedsclrp.at[edsclr, k_lb, :].set(
+                    wpedsclrp_sfc[edsclr, :]
                 )
 
     else:
-        wpthlp = wpthlp.at[:, k_lb].set(zero)
-        wprtp = wprtp.at[:, k_lb].set(zero)
-        upwp = upwp.at[:, k_lb].set(zero)
-        vpwp = vpwp.at[:, k_lb].set(zero)
+        wpthlp = wpthlp.at[k_lb, :].set(zero)
+        wprtp = wprtp.at[k_lb, :].set(zero)
+        upwp = upwp.at[k_lb, :].set(zero)
+        vpwp = vpwp.at[k_lb, :].set(zero)
 
         # Set fluxes for passive scalars (if enabled)
         if sclr_dim > 0:
             for sclr in range(sclr_dim):
-                wpsclrp = wpsclrp.at[:, k_lb, sclr].set(zero)
+                wpsclrp = wpsclrp.at[sclr, k_lb, :].set(zero)
 
         if edsclr_dim > 0:
             # wpedsclrp is a local variable that is not saved from
             # timestep to timestep. Set it to 0 and overwrite the surface.
             wpedsclrp = jnp.zeros_like(wpedsclrp)
             for edsclr in range(edsclr_dim):
-                wpedsclrp = wpedsclrp.at[:, k_lb, edsclr].set(zero)
+                wpedsclrp = wpedsclrp.at[edsclr, k_lb, :].set(zero)
 
     return wpthlp, wprtp, upwp, vpwp, upwp_pert, vpwp_pert, wpsclrp, wpedsclrp

@@ -26,7 +26,7 @@ Understanding:
   the seconds per day.
 
   JAX adaptations:
-  - get_netcdf_var returns every column, with shape (column, level). The
+  - get_netcdf_var returns every column, with shape (level, column). The
     Fortran reads the first column only.
   - Surface variables without a vertical dimension, or with the length-one
     "sfc" dimension of CLUBB stats files, are read as one level at height 0.
@@ -310,7 +310,7 @@ def get_netcdf_var(ncf, varname, itime, l_convert_to_MKS):
         l_convert_to_MKS: Convert variables to MKS upon reading.
 
     Returns:
-        x: Result variable, shape (column, ncf.iz); one column for files with
+        x: Result variable, shape (ncf.iz, column); one column for files with
            X and Y dimensions.
         l_error: Whether the variable could not be read.
     """
@@ -404,16 +404,16 @@ def get_netcdf_var(ncf, varname, itime, l_convert_to_MKS):
         l_error = True
         return x, l_error
 
-    # Return the kept axes as (column, level).
+    # Return the kept axes as (level, column).
     if idx_col >= 0 and idx_z >= 0:
-        if idx_z < idx_col:
+        if idx_col < idx_z:
             values = values.T
     elif idx_col >= 0:
         # Surface variable without a vertical dimension: (column,)
-        values = values[:, np.newaxis]
+        values = values[np.newaxis, :]
     else:
         # File with X and Y dimensions: (level,)
-        values = values[np.newaxis, :]
+        values = values[:, np.newaxis]
     x = values
 
     if l_convert_to_MKS:

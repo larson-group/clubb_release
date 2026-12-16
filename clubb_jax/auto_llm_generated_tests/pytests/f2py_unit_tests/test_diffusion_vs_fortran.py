@@ -1,5 +1,6 @@
 """Check the JAX diffusion_zt_lhs / diffusion_zm_lhs ports (diffusion.F90) against Fortran."""
 
+from clubb_jax.auto_llm_generated_tests.pytests.f2py_unit_test_helpers import call_jax_from_fortran_arrays
 import jax.numpy as jnp
 import numpy as np
 
@@ -11,14 +12,14 @@ from clubb_jax.src.CLUBB_core.diffusion import diffusion_zt_lhs, diffusion_zm_lh
 
 def call_diffusion_zt_lhs(K_zm, nu, invrs_rho_ds_zt, rho_ds_zm, gr):
     K_zt = jnp.zeros((gr.ngrdcol, gr.nzt), dtype=jnp.float64)
-    return diffusion_zt_lhs(
+    return call_jax_from_fortran_arrays(diffusion_zt_lhs,
         gr.nzm, gr.nzt, gr.ngrdcol, gr, K_zm, K_zt, nu, invrs_rho_ds_zt, rho_ds_zm
     )
 
 
 def call_diffusion_zm_lhs(K_zt, nu, invrs_rho_ds_zm, rho_ds_zt, gr):
     K_zm = jnp.zeros((gr.ngrdcol, gr.nzm), dtype=jnp.float64)
-    return diffusion_zm_lhs(
+    return call_jax_from_fortran_arrays(diffusion_zm_lhs,
         gr.nzm, gr.nzt, gr.ngrdcol, gr, K_zt, K_zm, nu, invrs_rho_ds_zm, rho_ds_zt
     )
 
@@ -31,7 +32,7 @@ def test_f2py_oracle():
     """
     NG, DZ, ZTOP = 2, 40.0, 1200.0
     jgr, fgr = setup_matching_grids(NG, DZ, ZTOP)
-    ng, nzm = jgr.zm.shape
+    nzm, ng = jgr.zm.shape
     nzt = nzm - 1
     rng = np.random.default_rng(7)
     K_zm = rng.uniform(0.1, 5.0, (ng, nzm)); K_zt = rng.uniform(0.1, 5.0, (ng, nzt))

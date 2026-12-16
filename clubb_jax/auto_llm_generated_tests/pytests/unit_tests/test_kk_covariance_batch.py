@@ -19,7 +19,7 @@ def release_compilations():
 
 def _inputs(degenerate=False):
     """Distinct PDF components, both signs of chi, and all 16 variance masks."""
-    index = np.arange(16).reshape(2, 8)
+    index = np.arange(8)[:, None] + 8 * np.arange(2)
     full = lambda value: jnp.full(index.shape, value, dtype=jnp.float64)
     values = dict(w_mean=full(.1), rtm=full(.01), thlm=full(300.), exner=full(.95),
                   mixt_frac=full(.37), precip_frac_1=full(.6), precip_frac_2=full(.8),

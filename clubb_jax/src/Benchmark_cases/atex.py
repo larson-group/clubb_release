@@ -37,7 +37,7 @@ def calc_forcings(ngrdcol, gr, z_inversion):
           rtm_forcing     ! Total water mixing ratio tendency           [kg/kg/s]
     """
     # --------------------- Begin Code ---------------------
-    z_inversion = z_inversion[:, None]
+    z_inversion = z_inversion[..., None, :]
 
     # Theta-l tendency
     thlm_forcing = jnp.where(
@@ -82,12 +82,12 @@ def atex_tndcy(
     """
     # --------------------- Begin Code ---------------------
     # Identify height of 6.5 g/kg moisture level
-    z_lev = jnp.argmax(rtm <= 6.5e-3, axis=1)
+    z_lev = jnp.argmax(rtm <= 6.5e-3, axis=-2)
     if clubb_at_least_debug_level(2):
-        invalid_level = (z_lev == 0) | ~jnp.any(rtm <= 6.5e-3, axis=1)
+        invalid_level = (z_lev == 0) | ~jnp.any(rtm <= 6.5e-3, axis=-2)
         err_info = err_info.set_fatal(mask=(time >= time_initial + 5400.0) & invalid_level)
-    z_inversion = jnp.take_along_axis(gr.zt, (z_lev - 1)[:, None], axis=1)[:, 0]
-    z_inversion_2d = z_inversion[:, None]
+    z_inversion = jnp.take_along_axis(gr.zt, (z_lev - 1)[None, :], axis=-2)[0, :]
+    z_inversion_2d = z_inversion[None, :]
 
     # Large scale subsidence
     wm_zt_active = jnp.where(
@@ -110,25 +110,25 @@ def atex_tndcy(
     wm_zm = zt2zm(gr.nzm, gr.nzt, ngrdcol, gr, wm_zt)
 
     # Boundary conditions.
-    wm_zm = wm_zm.at[:, 0].set(0.0)
-    wm_zm = wm_zm.at[:, gr.nzm - 1].set(0.0)
+    wm_zm = wm_zm.at[0, :].set(0.0)
+    wm_zm = wm_zm.at[gr.nzm - 1, :].set(0.0)
 
-    sclrm_forcing = jnp.zeros((ngrdcol, gr.nzt, sclr_dim), dtype=rtm.dtype)
-    edsclrm_forcing = jnp.zeros((ngrdcol, gr.nzt, edsclr_dim), dtype=rtm.dtype)
+    sclrm_forcing = jnp.zeros((sclr_dim, gr.nzt, ngrdcol), dtype=rtm.dtype)
+    edsclrm_forcing = jnp.zeros((edsclr_dim, gr.nzt, ngrdcol), dtype=rtm.dtype)
 
     # Test scalars with thetal and rt if desired
     if sclr_dim > 0:
         if sclr_idx.iisclr_thl > 0:
-            sclrm_forcing = sclrm_forcing.at[:, :, sclr_idx.iisclr_thl - 1].set(thlm_forcing)
+            sclrm_forcing = sclrm_forcing.at[sclr_idx.iisclr_thl - 1, :, :].set(thlm_forcing)
         if sclr_idx.iisclr_rt > 0:
-            sclrm_forcing = sclrm_forcing.at[:, :, sclr_idx.iisclr_rt - 1].set(rtm_forcing)
+            sclrm_forcing = sclrm_forcing.at[sclr_idx.iisclr_rt - 1, :, :].set(rtm_forcing)
     if edsclr_dim > 0:
         if sclr_idx.iiedsclr_thl > 0:
-            edsclrm_forcing = edsclrm_forcing.at[:, :, sclr_idx.iiedsclr_thl - 1].set(
+            edsclrm_forcing = edsclrm_forcing.at[sclr_idx.iiedsclr_thl - 1, :, :].set(
                 thlm_forcing
             )
         if sclr_idx.iiedsclr_rt > 0:
-            edsclrm_forcing = edsclrm_forcing.at[:, :, sclr_idx.iiedsclr_rt - 1].set(
+            edsclrm_forcing = edsclrm_forcing.at[sclr_idx.iiedsclr_rt - 1, :, :].set(
                 rtm_forcing
             )
     return (

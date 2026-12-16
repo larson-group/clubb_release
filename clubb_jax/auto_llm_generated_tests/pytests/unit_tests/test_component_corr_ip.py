@@ -17,8 +17,8 @@ from clubb_jax.src.CLUBB_core.constants_clubb import rc_tol, max_mag_correlation
 def _rc_fields(seed):
     rng = np.random.default_rng(seed)
     # Values straddling rc_tol (1e-6): some below, some above.
-    rc_1 = rng.choice([0.0, 0.5 * rc_tol, 2.0 * rc_tol, 1e-3], size=(3, 7))
-    rc_2 = rng.choice([0.0, 0.5 * rc_tol, 2.0 * rc_tol, 1e-3], size=(3, 7))
+    rc_1 = rng.choice([0.0, 0.5 * rc_tol, 2.0 * rc_tol, 1e-3], size=(7, 3))
+    rc_2 = rng.choice([0.0, 0.5 * rc_tol, 2.0 * rc_tol, 1e-3], size=(7, 3))
     return rc_1, rc_2
 
 
@@ -63,10 +63,10 @@ def test_w_hm_both_branches():
 
 def test_eta_product_and_grad():
     rng = np.random.default_rng(5)
-    ce1 = rng.uniform(-0.9, 0.9, size=(3, 7))
-    ce2 = rng.uniform(-0.9, 0.9, size=(3, 7))
-    ch1 = rng.uniform(-0.9, 0.9, size=(3, 7))
-    ch2 = rng.uniform(-0.9, 0.9, size=(3, 7))
+    ce1 = rng.uniform(-0.9, 0.9, size=(7, 3))
+    ce2 = rng.uniform(-0.9, 0.9, size=(7, 3))
+    ch1 = rng.uniform(-0.9, 0.9, size=(7, 3))
+    ch2 = rng.uniform(-0.9, 0.9, size=(7, 3))
     g1, g2 = call_jax(component_corr_eta_hm_n_ip, ce1, ch1, ce2, ch2)
     assert np.max(np.abs(np.asarray(g1) - ce1 * ch1)) < 1e-15
     assert np.max(np.abs(np.asarray(g2) - ce2 * ch2)) < 1e-15

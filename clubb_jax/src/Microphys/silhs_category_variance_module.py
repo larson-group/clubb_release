@@ -37,7 +37,7 @@ def silhs_category_variance_driver(
         stats: JAX statistics state; updated state is returned
     """
     # Sample rrm_mc from the hydrometeor tendencies generated at each SILHS point.
-    samples_all = lh_hydromet_mc_all[..., hm_metadata.iirr]
+    samples_all = lh_hydromet_mc_all[hm_metadata.iirr, ...]
     root_weight_mean_sq_cat = silhs_sample_category_variance(
         ngrdcol, nzt, num_samples, pdf_dim, X_nl_all_levs,  # In
         X_mixt_comp_all_levs, samples_all,                  # In
@@ -47,7 +47,7 @@ def silhs_category_variance_driver(
     def accumulate_stats(stats):
         """Collect this diagnostic block only on sampled timesteps."""
         for icat in range(8):
-            stats = stats.update(f"silhs_var_cat_{icat+1}", root_weight_mean_sq_cat[..., icat])
+            stats = stats.update(f"silhs_var_cat_{icat+1}", root_weight_mean_sq_cat[icat, ...])
 
         return stats
 
@@ -92,8 +92,12 @@ def silhs_sample_category_variance(
                 cf1, cf2,               # In
                 m,                      # In
                 p1, p2,                 # In
-            )
-        )
+            ),
+            in_axes=-1,
+            out_axes=-1,
+        ),
+        in_axes=-1,
+        out_axes=-1,
     )(
         pdf_params.cloud_frac_1,
         pdf_params.cloud_frac_2,
@@ -106,10 +110,10 @@ def silhs_sample_category_variance(
     # over all samples, then condition on the category's real PDF probability.
     root_weight_mean_sq_cat = (
         jnp.sum(
-            lh_sample_point_weights[..., None]
-            * samples_all[..., None] ** 2
-            * (int_sample_category[..., None] == jnp.arange(8)),
-            axis=1,
+            lh_sample_point_weights[None, ...]
+            * samples_all[None, ...] ** 2
+            * (int_sample_category[None, ...] == jnp.arange(8)[:, None, None, None]),
+            axis=-2,
         )
         / num_samples
     )

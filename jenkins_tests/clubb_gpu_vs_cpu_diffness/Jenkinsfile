@@ -1,4 +1,11 @@
-// GPU SILHS requires straight Monte Carlo sampling in both comparison runs.
+// Compare 32-column CPU output with OpenACC and OpenMP offload for ARM, COBRA and RICO SILHS.
+// On Carson, load nvhpc and netcdf-fortran at the repository root. After the toolchain
+// edit in Modify Config Flags, reproduce the CPU side of the ARM comparison with:
+//   input/scripts/create_multi_col_params.py -multicol 32 -mode dup_tweak
+//   ./compile.py
+//   run_scripts/run_scm.py -params_file clubb_params_multi_col.json -stats minimal_stats -debug 0 -override l_lh_straight_mc=.true. arm
+// Save each build's output separately for the scaled comparisons below.
+// GPU SILHS requires straight Monte Carlo sampling in all runs.
 // Record independent failures while allowing manual aborts to stop the pipeline.
 pipeline {
 
@@ -37,9 +44,9 @@ pipeline {
           sh '''
             # Allow the large Fortran automatic arrays used by these cases.
             ulimit -s 8388608
-            run_scripts/run_scm.py -params_file clubb_params_multi_col.json -stats multi_col_stats -debug 0 -override l_lh_straight_mc=.true. arm
-            run_scripts/run_scm.py -params_file clubb_params_multi_col.json -stats multi_col_stats -debug 0 -max_iters 500 -override l_lh_straight_mc=.true. cobra
-            run_scripts/run_scm.py -params_file clubb_params_multi_col.json -stats multi_col_stats -debug 0 -max_iters 10 -override l_lh_straight_mc=.true. rico_silhs
+            run_scripts/run_scm.py -params_file clubb_params_multi_col.json -stats minimal_stats -debug 0 -override l_lh_straight_mc=.true. arm
+            run_scripts/run_scm.py -params_file clubb_params_multi_col.json -stats minimal_stats -debug 0 -max_iters 500 -override l_lh_straight_mc=.true. cobra
+            run_scripts/run_scm.py -params_file clubb_params_multi_col.json -stats minimal_stats -debug 0 -max_iters 10 -override l_lh_straight_mc=.true. rico_silhs
             rm -rf cpu_output; mv output cpu_output; mkdir output
           '''
           script { env.CPU_READY = 'true' }
@@ -69,9 +76,9 @@ pipeline {
             sh '''
               # Allow the large Fortran automatic arrays used by these cases.
               ulimit -s 8388608
-              run_scripts/run_scm.py -params_file clubb_params_multi_col.json -stats multi_col_stats -debug 0 -override l_lh_straight_mc=.true. arm
-              run_scripts/run_scm.py -params_file clubb_params_multi_col.json -stats multi_col_stats -debug 0 -max_iters 500 -override l_lh_straight_mc=.true. cobra
-              run_scripts/run_scm.py -params_file clubb_params_multi_col.json -stats multi_col_stats -debug 0 -max_iters 10 -override l_lh_straight_mc=.true. rico_silhs
+              run_scripts/run_scm.py -params_file clubb_params_multi_col.json -stats minimal_stats -debug 0 -override l_lh_straight_mc=.true. arm
+              run_scripts/run_scm.py -params_file clubb_params_multi_col.json -stats minimal_stats -debug 0 -max_iters 500 -override l_lh_straight_mc=.true. cobra
+              run_scripts/run_scm.py -params_file clubb_params_multi_col.json -stats minimal_stats -debug 0 -max_iters 10 -override l_lh_straight_mc=.true. rico_silhs
               rm -rf acc_output; mv output acc_output; mkdir output
             '''
           }
@@ -103,9 +110,9 @@ pipeline {
             sh '''
               # Allow the large Fortran automatic arrays used by these cases.
               ulimit -s 8388608
-              run_scripts/run_scm.py -params_file clubb_params_multi_col.json -stats multi_col_stats -debug 0 -override l_lh_straight_mc=.true. arm
-              run_scripts/run_scm.py -params_file clubb_params_multi_col.json -stats multi_col_stats -debug 0 -max_iters 500 -override l_lh_straight_mc=.true. cobra
-              run_scripts/run_scm.py -params_file clubb_params_multi_col.json -stats multi_col_stats -debug 0 -max_iters 10 -override l_lh_straight_mc=.true. rico_silhs
+              run_scripts/run_scm.py -params_file clubb_params_multi_col.json -stats minimal_stats -debug 0 -override l_lh_straight_mc=.true. arm
+              run_scripts/run_scm.py -params_file clubb_params_multi_col.json -stats minimal_stats -debug 0 -max_iters 500 -override l_lh_straight_mc=.true. cobra
+              run_scripts/run_scm.py -params_file clubb_params_multi_col.json -stats minimal_stats -debug 0 -max_iters 10 -override l_lh_straight_mc=.true. rico_silhs
               rm -rf omp_output; mv output omp_output; mkdir output
             '''
           }

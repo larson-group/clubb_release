@@ -1,5 +1,6 @@
 """Check JAX tunable-parameter names, bounds, defaults and derived parameters against Fortran."""
 
+from clubb_jax.auto_llm_generated_tests.pytests.f2py_unit_test_helpers import call_jax_from_fortran_arrays
 from input.scripts.create_case_namelist import create_case_namelist_file
 
 import os
@@ -21,7 +22,7 @@ _ROOT = str(_REPO_ROOT)
 def test_param_names_match_f2py():
     """get_param_names() equals the Fortran clubb_params name order, name-for-name."""
     import clubb_f2py
-    jax_names = list(get_param_names())
+    jax_names = list(call_jax_from_fortran_arrays(get_param_names))
     n = int(clubb_f2py.f2py_get_nparams())
     raw = np.asarray(clubb_f2py.f2py_get_param_names(n))   # (nparams, namelen) of single chars
     f_names = [b"".join(raw[i]).decode("ascii", "ignore").strip() for i in range(raw.shape[0])]
@@ -33,9 +34,9 @@ def test_param_names_match_f2py():
 def test_parameter_hard_bounds_match_f2py():
     """The full JAX hard-bound catalog matches Fortran slot-for-slot."""
     import clubb_f2py
-    jax_bounds = get_parameter_hard_bounds(len(get_param_names()))
+    jax_bounds = call_jax_from_fortran_arrays(get_parameter_hard_bounds, len(call_jax_from_fortran_arrays(get_param_names)))
     fortran_bounds = np.asarray(
-        clubb_f2py.f2py_get_parameter_hard_bounds(len(get_param_names()))
+        clubb_f2py.f2py_get_parameter_hard_bounds(len(call_jax_from_fortran_arrays(get_param_names)))
     )
     assert np.array_equal(jax_bounds, fortran_bounds), "JAX hard-bound table diverged from Fortran"
 
@@ -51,7 +52,7 @@ def test_param_values_match_fortran():
     if not os.path.exists(fn):
         raise AssertionError("  param-values vs Fortran: required input missing (tunable_parameters.in absent)")
     from clubb_jax.src.CLUBB_core.parameters_tunable import init_clubb_params
-    j = np.asarray(init_clubb_params(1, filename=fn))
+    j = np.asarray(call_jax_from_fortran_arrays(init_clubb_params, 1, filename=fn))
     f = np.asarray(clubb_api.init_clubb_params(1, 50, fn))
     assert j.shape == f.shape, f"params shape mismatch: JAX {j.shape} vs Fortran {f.shape}"
     worst = float(max_abs_diff("param_names", j, f))
@@ -72,10 +73,10 @@ def test_calc_derived_params_f2py():
     from clubb_jax.src.CLUBB_core.parameters_tunable import calc_derived_params, init_clubb_params
     NG, DZ, ZTOP = 2, 40.0, 1200.0
     jgr, fgr = setup_matching_grids(NG, DZ, ZTOP)
-    ng, nzm = jgr.zm.shape
-    cp = np.asarray(init_clubb_params(ng, filename=fn))
+    nzm, ng = jgr.zm.shape
+    cp = np.asarray(call_jax_from_fortran_arrays(init_clubb_params, ng, filename=fn))
     deltaz = np.full(ng, DZ)
-    _, j_lmin, j_mfmm = calc_derived_params(jgr, ng, 1, deltaz, cp, False)
+    _, j_lmin, j_mfmm = call_jax_from_fortran_arrays(calc_derived_params, jgr, ng, 1, deltaz, cp, False)
     _, f_lmin, f_mfmm = fortran_calc_derived_params(fgr, ng, 1, deltaz, cp, False, NuVertResDep.zeros(ng))
     d_lmin = float(max_abs_diff("param_names", np.asarray(j_lmin), np.asarray(f_lmin)))
     d_mfmm = float(max_abs_diff("param_names", np.asarray(j_mfmm), np.asarray(f_mfmm)))

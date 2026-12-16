@@ -95,8 +95,8 @@ def advance_microphys(
     # ---------------------------------------------------------------------------
 
     # Initialize hydrometeor and cloud-number turbulent fluxes on momentum levels.
-    wphydrometp = jnp.zeros((gr.ngrdcol, gr.nzm, hydromet_dim))
-    wpNcp = jnp.zeros((gr.ngrdcol, gr.nzm))
+    wphydrometp = jnp.zeros((hydromet_dim, gr.nzm, gr.ngrdcol))
+    wpNcp = jnp.zeros((gr.nzm, gr.ngrdcol))
 
     # Return until the configured microphysics start time.
     if time_current < parameters_microphys.microphys_start_time:
@@ -133,28 +133,28 @@ def advance_microphys(
         # and ice number, as in the source. This source option is currently false.
         if l_prevent_hm_ta_above_cloud:
             cloud_top_level = get_cloud_top_level(
-                gr.nzt, rcm.shape[0], rcm, hydromet,  # In
+                gr.nzt, rcm.shape[-1], rcm, hydromet,  # In
                 hydromet_dim, hm_metadata.iiri,       # In
             )
             for i in range(hydromet_dim):
                 if i not in (hm_metadata.iiri, hm_metadata.iiNi):
-                    K_hm = K_hm.at[..., i].set(
+                    K_hm = K_hm.at[i, ...].set(
                         jnp.where(
-                            (jnp.arange(gr.nzm)[None, :] >= cloud_top_level[:, None])
-                            & (cloud_top_level[:, None] > 0),
+                            (jnp.arange(gr.nzm)[:, None] >= cloud_top_level[None, :])
+                            & (cloud_top_level[None, :] > 0),
                             0.0,
-                            K_hm[..., i],
+                            K_hm[i, ...],
                         )
                     )
 
     # Sample species-dependent eddy diffusivities before advancing the fields.
     for i in range(hydromet_dim):
-        stats = stats.update("K_hm_" + hm_metadata.hydromet_list[i][:2], K_hm[..., i])
+        stats = stats.update("K_hm_" + hm_metadata.hydromet_list[i][:2], K_hm[i, ...])
     if parameters_microphys.l_predict_Nc:
         # Solve for K_Nc before advancing the precipitating hydrometeors.
         from clubb_jax.src.CLUBB_core.parameter_indices import ic_K_hm
 
-        K_Nc = clubb_params[:, ic_K_hm, None] * Kh_zm
+        K_Nc = clubb_params[None, ic_K_hm, :] * Kh_zm
 
     # Advance precipitating hydrometeors with mean/turbulent advection,
     # sedimentation and the explicit microphysics tendencies.
@@ -227,8 +227,8 @@ def advance_microphys(
                 "precip_rate_zt",
                 jnp.maximum(
                     -(
-                        hydromet[..., iirr] * hydromet_vel_zt[..., iirr]
-                        + hydromet_vel_covar_zt[..., iirr]
+                        hydromet[iirr, ...] * hydromet_vel_zt[iirr, ...]
+                        + hydromet_vel_covar_zt[iirr, ...]
                     ),
                     0.0,
                 )
@@ -243,9 +243,9 @@ def advance_microphys(
                 "Fprec",
                 jnp.maximum(
                     -(
-                        zt2zm(gr.nzm, gr.nzt, gr.ngrdcol, gr, hydromet[..., iirr])
-                        * hydromet_vel[..., iirr]
-                        + hydromet_vel_covar[..., iirr]
+                        zt2zm(gr.nzm, gr.nzt, gr.ngrdcol, gr, hydromet[iirr, ...])
+                        * hydromet_vel[iirr, ...]
+                        + hydromet_vel_covar[iirr, ...]
                     ),
                     0.0,
                 )
@@ -259,12 +259,12 @@ def advance_microphys(
                     "precip_rate_sfc",
                     jnp.maximum(
                         -(
-                            hydromet[:, 0, iirr] * hydromet_vel_zt[:, 0, iirr]
-                            + hydromet_vel_covar_zt[:, 0, iirr]
+                            hydromet[iirr, 0, :] * hydromet_vel_zt[iirr, 0, :]
+                            + hydromet_vel_covar_zt[iirr, 0, :]
                         ),
                         0.0,
                     )
-                    * (rho[:, 0] / rho_lw)
+                    * (rho[0, :] / rho_lw)
                     * sec_per_day
                     * mm_per_m,
                 )
@@ -274,17 +274,17 @@ def advance_microphys(
                 "rain_flux_sfc",
                 jnp.maximum(
                     -(
-                        zt2zm(gr.nzm, gr.nzt, gr.ngrdcol, gr, hydromet[..., iirr])[:, 0]
-                        * hydromet_vel[:, 0, iirr]
-                        + hydromet_vel_covar[:, 0, iirr]
+                        zt2zm(gr.nzm, gr.nzt, gr.ngrdcol, gr, hydromet[iirr, ...])[0, :]
+                        * hydromet_vel[iirr, 0, :]
+                        + hydromet_vel_covar[iirr, 0, :]
                     ),
                     0.0,
                 )
-                * rho_zm[:, 0]
+                * rho_zm[0, :]
                 * Lv,
             )
             stats = stats.update(
-                "rrm_sfc", zt2zm(gr.nzm, gr.nzt, gr.ngrdcol, gr, hydromet[..., iirr])[:, 0]
+                "rrm_sfc", zt2zm(gr.nzm, gr.nzt, gr.ngrdcol, gr, hydromet[iirr, ...])[0, :]
             )
         from clubb_jax.src.CLUBB_core.stats_clubb_utilities import stats_accumulate_hydromet_api
 
@@ -303,7 +303,7 @@ def advance_microphys(
     else:
         stats = accumulate_statistics(stats)
     # Additional JAX host-safety check: propagate nonfinite hydrometeors as fatal.
-    err_info = err_info.set_fatal(mask=jnp.any(~jnp.isfinite(hydromet), axis=(1, 2)))
+    err_info = err_info.set_fatal(mask=jnp.any(~jnp.isfinite(hydromet), axis=(-2, -3)))
     return (
         stats,
         hydromet,
@@ -375,7 +375,7 @@ def advance_hydrometeor(
     # -----------------------------------------------------------------------
 
     # Allocate momentum-level velocities/fluxes and thermodynamic covariances.
-    hydromet_vel = jnp.zeros((gr.ngrdcol, gr.nzm, hydromet_dim))
+    hydromet_vel = jnp.zeros((hydromet_dim, gr.nzm, gr.ngrdcol))
     ratio_hmp2_on_hmm2 = jnp.zeros_like(hydrometp2)
     wphydrometp = jnp.zeros_like(hydrometp2)
     hydromet_vel_covar = jnp.zeros_like(hydrometp2)
@@ -386,28 +386,28 @@ def advance_hydrometeor(
         )
 
         # Begin the species budget before its implicit transport solve.
-        stats = stats.update(name_mc, hydromet_mc[..., i])
-        stats = stats.begin_budget(name_bt, hydromet[..., i] / dt)
+        stats = stats.update(name_mc, hydromet_mc[i, ...])
+        stats = stats.begin_budget(name_bt, hydromet[i, ...] / dt)
 
         # Cap negative fall speeds at the species limit. Interpolate to the
         # momentum grid and impose zero sedimentation through the model top.
         # TODO(port-mirror): source per-level fall-speed warnings are omitted
         # here; restore them when ordered device diagnostics support this report.
-        hydromet_vel_zt = hydromet_vel_zt.at[..., i].set(
-            jnp.clip(hydromet_vel_zt[..., i], max_velocity, zero_threshold)
+        hydromet_vel_zt = hydromet_vel_zt.at[i, ...].set(
+            jnp.clip(hydromet_vel_zt[i, ...], max_velocity, zero_threshold)
         )
-        hydromet_vel = hydromet_vel.at[..., i].set(
-            zt2zm(gr.nzm, gr.nzt, gr.ngrdcol, gr, hydromet_vel_zt[..., i]).at[:, -1].set(0.0)
+        hydromet_vel = hydromet_vel.at[i, ...].set(
+            zt2zm(gr.nzm, gr.nzt, gr.ngrdcol, gr, hydromet_vel_zt[i, ...]).at[-1, :].set(0.0)
         )
 
         # No variance equation is advanced here. Save <hm'^2>/<hm>^2 and
         # reconstruct the variance after the mean changes; a negligible mean
         # has no defined ratio and uses zero.
-        hydromet_zm = zt2zm(gr.nzm, gr.nzt, gr.ngrdcol, gr, hydromet[..., i])
-        ratio_hmp2_on_hmm2 = ratio_hmp2_on_hmm2.at[..., i].set(
+        hydromet_zm = zt2zm(gr.nzm, gr.nzt, gr.ngrdcol, gr, hydromet[i, ...])
+        ratio_hmp2_on_hmm2 = ratio_hmp2_on_hmm2.at[i, ...].set(
             jnp.where(
                 hydromet_zm > hm_metadata.hydromet_tol[i],
-                hydrometp2[..., i]
+                hydrometp2[i, ...]
                 / jnp.where(hydromet_zm > hm_metadata.hydromet_tol[i], hydromet_zm**2, 1.0),
                 0.0,
             )
@@ -415,17 +415,17 @@ def advance_hydrometeor(
 
         # Crank-Nicholson first half of <w'hm'>, evaluated at timestep t.
         # Impose zero turbulent flux at both domain boundaries.
-        K_hm_nu_hm = K_hm[..., i] + nu_vert_res_dep.nu_hm[:, None]
-        xpwp = K_hm_nu_hm * ddzt(gr.nzm, gr.nzt, ngrdcol, gr, hydromet[..., i])
-        wphydrometp = wphydrometp.at[..., i].set((-0.5 * xpwp).at[:, 0].set(0.0).at[:, -1].set(0.0))
+        K_hm_nu_hm = K_hm[i, ...] + nu_vert_res_dep.nu_hm[None, :]
+        xpwp = K_hm_nu_hm * ddzt(gr.nzm, gr.nzt, ngrdcol, gr, hydromet[i, ...])
+        wphydrometp = wphydrometp.at[i, ...].set((-0.5 * xpwp).at[0, :].set(0.0).at[-1, :].set(0.0))
         # Assemble implicit terms, explicit terms, then solve each species.
         stats, lhs_ta, lhs_ma, sed_turb_lhs, sed_diff_lhs, lhs = microphys_lhs(
             gr, gr.ngrdcol, hm_metadata.hydromet_list[i],              # In
-            parameters_microphys.l_hydromet_sed[i], dt, K_hm[..., i],  # In
+            parameters_microphys.l_hydromet_sed[i], dt, K_hm[i, ...],  # In
             nu_vert_res_dep.nu_hm,                                     # In
             wm_zt,                                                     # In
-            hydromet_vel[..., i], hydromet_vel_zt[..., i],             # In
-            hydromet_vel_covar_zt_impc[..., i],                        # In
+            hydromet_vel[i, ...], hydromet_vel_zt[i, ...],             # In
+            hydromet_vel_covar_zt_impc[i, ...],                        # In
             rho_ds_zm, rho_ds_zt, invrs_rho_ds_zt,                     # In
             l_upwind_xm_ma,                                            # In
             stats,                                                     # InOut
@@ -433,9 +433,9 @@ def advance_hydrometeor(
         stats, rhs = microphys_rhs(
             gr, gr.ngrdcol, hm_metadata.hydromet_list[i], dt,  # In
             parameters_microphys.l_hydromet_sed[i],            # In
-            hydromet[..., i], hydromet_mc[..., i],             # In
-            K_hm[..., i], nu_vert_res_dep.nu_hm, cloud_frac,   # In
-            hydromet_vel_covar_zt_expc[..., i],                # In
+            hydromet[i, ...], hydromet_mc[i, ...],             # In
+            K_hm[i, ...], nu_vert_res_dep.nu_hm, cloud_frac,   # In
+            hydromet_vel_covar_zt_expc[i, ...],                # In
             rho_ds_zm, rho_ds_zt, invrs_rho_ds_zt,             # In
             stats,                                             # InOut
         )
@@ -446,9 +446,9 @@ def advance_hydrometeor(
             cloud_frac,                                    # In
             tridiag_solve_method,                          # In
             stats,                                         # InOut
-            lhs, rhs, hydromet[..., i], err_info,          # InOut
+            lhs, rhs, hydromet[i, ...], err_info,          # InOut
         )
-        hydromet = hydromet.at[..., i].set(hmm)
+        hydromet = hydromet.at[i, ...].set(hmm)
 
     # Now that all species have advanced, fill holes in the profiles.
     l_fill_holes_hm = True
@@ -463,32 +463,32 @@ def advance_hydrometeor(
         name = hm_metadata.hydromet_list[i]
 
         # Reconstruct the overall variance using the saved variance/mean ratio.
-        hydromet_zm = jnp.maximum(zt2zm(gr.nzm, gr.nzt, gr.ngrdcol, gr, hydromet[..., i]), 0.0)
-        hydrometp2 = hydrometp2.at[..., i].set(ratio_hmp2_on_hmm2[..., i] * hydromet_zm**2)
+        hydromet_zm = jnp.maximum(zt2zm(gr.nzm, gr.nzt, gr.ngrdcol, gr, hydromet[i, ...]), 0.0)
+        hydrometp2 = hydrometp2.at[i, ...].set(ratio_hmp2_on_hmm2[i, ...] * hydromet_zm**2)
         # Source overwrites the first half-step flux with this second half.
-        xpwp = (K_hm[..., i] + nu_vert_res_dep.nu_hm[:, None]) * ddzt(
-            gr.nzm, gr.nzt, gr.ngrdcol, gr, hydromet[..., i]
+        xpwp = (K_hm[i, ...] + nu_vert_res_dep.nu_hm[None, :]) * ddzt(
+            gr.nzm, gr.nzt, gr.ngrdcol, gr, hydromet[i, ...]
         )
-        wphydrometp = wphydrometp.at[..., i].set((-0.5 * xpwp).at[:, 0].set(0.0).at[:, -1].set(0.0))
+        wphydrometp = wphydrometp.at[i, ...].set((-0.5 * xpwp).at[0, :].set(0.0).at[-1, :].set(0.0))
 
         # Recover <Vhm'hm'> from its implicit coefficient and explicit part,
         # then interpolate to momentum levels with zero flux through the top.
-        hydromet_vel_covar_zt = hydromet_vel_covar_zt.at[..., i].set(
-            hydromet_vel_covar_zt_impc[..., i] * hydromet[..., i]
-            + hydromet_vel_covar_zt_expc[..., i]
+        hydromet_vel_covar_zt = hydromet_vel_covar_zt.at[i, ...].set(
+            hydromet_vel_covar_zt_impc[i, ...] * hydromet[i, ...]
+            + hydromet_vel_covar_zt_expc[i, ...]
         )
-        hydromet_vel_covar = hydromet_vel_covar.at[..., i].set(
-            zt2zm(gr.nzm, gr.nzt, gr.ngrdcol, gr, hydromet_vel_covar_zt[..., i]).at[:, -1].set(0.0)
+        hydromet_vel_covar = hydromet_vel_covar.at[i, ...].set(
+            zt2zm(gr.nzm, gr.nzt, gr.ngrdcol, gr, hydromet_vel_covar_zt[i, ...]).at[-1, :].set(0.0)
         )
 
         # Variance/covariance diagnostics and the completed mean-field budget.
-        stats = stats.update(name[:2] + "p2", hydrometp2[..., i])
-        stats = stats.update("wp" + name[:2] + "p", wphydrometp[..., i])
+        stats = stats.update(name[:2] + "p2", hydrometp2[i, ...])
+        stats = stats.update("wp" + name[:2] + "p", wphydrometp[i, ...])
         if name == "rrm":
-            stats = stats.update("Vrrprrp", hydromet_vel_covar[..., i])
+            stats = stats.update("Vrrprrp", hydromet_vel_covar[i, ...])
         elif name == "Nrm":
-            stats = stats.update("VNrpNrp", hydromet_vel_covar[..., i])
-        stats = stats.finalize_budget(name + "_bt", hydromet[..., i] / dt)
+            stats = stats.update("VNrpNrp", hydromet_vel_covar[i, ...])
+        stats = stats.finalize_budget(name + "_bt", hydromet[i, ...] / dt)
     return (
         stats,
         hydromet,
@@ -568,8 +568,8 @@ def advance_Ncm(
         stats = stats.begin_budget("Ncm_bt", Ncm / dt)
 
     # Crank-Nicholson first half of <w'Nc'> at timestep t; zero boundary fluxes.
-    xpwp = (K_Nc + nu_vert_res_dep.nu_hm[:, None]) * ddzt(gr.nzm, gr.nzt, gr.ngrdcol, gr, Ncm)
-    wpNcp = (-0.5 * xpwp).at[:, 0].set(0.0).at[:, -1].set(0.0)
+    xpwp = (K_Nc + nu_vert_res_dep.nu_hm[None, :]) * ddzt(gr.nzm, gr.nzt, gr.ngrdcol, gr, Ncm)
+    wpNcp = (-0.5 * xpwp).at[0, :].set(0.0).at[-1, :].set(0.0)
     l_Ncm_sed = False  # Flag to sediment Ncm with sedimentation vel. Ncm_vel
     stats, lhs_ta, lhs_ma, sed_turb_lhs, sed_diff_lhs, lhs = microphys_lhs(
         gr, gr.ngrdcol, "Ncm", l_Ncm_sed, dt, K_Nc, nu_vert_res_dep.nu_hm, wm_zt,  # In
@@ -643,8 +643,8 @@ def advance_Ncm(
 
         # Covariance half-step at t+1. As in the source, this overwrites the
         # first half-step flux; zero turbulent flux at both boundaries.
-        xpwp = (K_Nc + nu_vert_res_dep.nu_hm[:, None]) * ddzt(gr.nzm, gr.nzt, gr.ngrdcol, gr, Ncm)
-        wpNcp = (-0.5 * xpwp).at[:, 0].set(0.0).at[:, -1].set(0.0)
+        xpwp = (K_Nc + nu_vert_res_dep.nu_hm[None, :]) * ddzt(gr.nzm, gr.nzt, gr.ngrdcol, gr, Ncm)
+        wpNcp = (-0.5 * xpwp).at[0, :].set(0.0).at[-1, :].set(0.0)
         stats = stats.update("wpNcp", wpNcp)
         stats = stats.finalize_budget("Ncm_bt", Ncm / dt)
         return stats, Ncm, Nc_in_cloud, wpNcp
@@ -720,23 +720,23 @@ def microphys_solve(
             # the grid-mean cloud-number budget.
             if solve_type == "Ncm" and parameters_microphys.l_in_cloud_Nc_diff:
                 ma_term = (
-                    -lhs_ma[2] * hmm[:, km1] * jnp.maximum(cloud_frac, cloud_frac_min)
-                    - lhs_ma[1] * hmm * jnp.maximum(cloud_frac, cloud_frac_min)
-                    - lhs_ma[0] * hmm[:, kp1] * jnp.maximum(cloud_frac, cloud_frac_min)
+                    -lhs_ma[..., 2] * hmm[km1, :] * jnp.maximum(cloud_frac, cloud_frac_min)
+                    - lhs_ma[..., 1] * hmm * jnp.maximum(cloud_frac, cloud_frac_min)
+                    - lhs_ma[..., 0] * hmm[kp1, :] * jnp.maximum(cloud_frac, cloud_frac_min)
                 )
                 ta_term = (
-                    -lhs_ta[2] * hmm[:, km1] * jnp.maximum(cloud_frac, cloud_frac_min)
-                    - lhs_ta[1] * hmm * jnp.maximum(cloud_frac, cloud_frac_min)
-                    - lhs_ta[0] * hmm[:, kp1] * jnp.maximum(cloud_frac, cloud_frac_min)
+                    -lhs_ta[..., 2] * hmm[km1, :] * jnp.maximum(cloud_frac, cloud_frac_min)
+                    - lhs_ta[..., 1] * hmm * jnp.maximum(cloud_frac, cloud_frac_min)
+                    - lhs_ta[..., 0] * hmm[kp1, :] * jnp.maximum(cloud_frac, cloud_frac_min)
                 )
             else:
-                ma_term = -lhs_ma[2] * hmm[:, km1] - lhs_ma[1] * hmm - lhs_ma[0] * hmm[:, kp1]
-                ta_term = -lhs_ta[2] * hmm[:, km1] - lhs_ta[1] * hmm - lhs_ta[0] * hmm[:, kp1]
+                ma_term = -lhs_ma[..., 2] * hmm[km1, :] - lhs_ma[..., 1] * hmm - lhs_ma[..., 0] * hmm[kp1, :]
+                ta_term = -lhs_ta[..., 2] * hmm[km1, :] - lhs_ta[..., 1] * hmm - lhs_ta[..., 0] * hmm[kp1, :]
             sd_term = (
-                -sed_diff_lhs[2] * hmm[:, km1] - sed_diff_lhs[1] * hmm - sed_diff_lhs[0] * hmm[:, kp1]
+                -sed_diff_lhs[..., 2] * hmm[km1, :] - sed_diff_lhs[..., 1] * hmm - sed_diff_lhs[..., 0] * hmm[kp1, :]
             )
             ts_term = (
-                -sed_turb_lhs[2] * hmm[:, km1] - sed_turb_lhs[1] * hmm - sed_turb_lhs[0] * hmm[:, kp1]
+                -sed_turb_lhs[..., 2] * hmm[km1, :] - sed_turb_lhs[..., 1] * hmm - sed_turb_lhs[..., 0] * hmm[kp1, :]
             )
             if solve_type in ("rrm", "Nrm", "rim", "rsm", "rgm", "Ncm", "Nim", "Nsm", "Ngm"):
                 stats = stats.update(solve_type + "_ma", ma_term)
@@ -824,10 +824,10 @@ def microphys_lhs(
     # positive main diagonal, and zero subdiagonal.
     bc = (
         0.5
-        * invrs_rho_ds_zt[:, 0]
-        * (gr.invrs_dzt[:, 0] * (Kh_zm[:, 1] + nu) * rho_ds_zm[:, 1] * gr.invrs_dzm[:, 1])
+        * invrs_rho_ds_zt[0, :]
+        * (gr.invrs_dzt[0, :] * (Kh_zm[..., 1, :] + nu) * rho_ds_zm[1, :] * gr.invrs_dzm[1, :])
     )
-    lhs_ta = lhs_ta.at[0, :, 0].set(-bc).at[1, :, 0].set(bc).at[2, :, 0].set(0.0)
+    lhs_ta = lhs_ta.at[0, :, 0].set(-bc).at[0, :, 1].set(bc).at[0, :, 2].set(0.0)
     # LHS mean advection term.
     lhs_ma = term_ma_zt_lhs(
         gr.nzm, gr.nzt, gr.ngrdcol, wm_zt, gr.weights_zt2zm,  # In
@@ -838,7 +838,7 @@ def microphys_lhs(
     k = jnp.arange(gr.nzt)
     kp1 = jnp.minimum(k + 1, gr.nzt - 1)
     # Time tendency plus implicit turbulent and mean advection.
-    lhs = jnp.zeros_like(lhs_ta).at[1].set(1.0 / dt)
+    lhs = jnp.zeros_like(lhs_ta).at[..., 1].set(1.0 / dt)
     lhs = lhs + lhs_ta
     lhs = lhs + lhs_ma
 
@@ -849,23 +849,23 @@ def microphys_lhs(
         # Morrison sedimentation is handled within its core, via the _mc terms.
         if not parameters_microphys.l_upwind_diff_sed:
             sed_diff_lhs = sed_centered_diff_lhs(
-                gr, V_hm[:, kp1], V_hm[:, k], rho_ds_zm[:, kp1],  # In
-                rho_ds_zm[:, k], invrs_rho_ds_zt,                 # In
+                gr, V_hm[..., kp1, :], V_hm[..., k, :], rho_ds_zm[kp1, :],  # In
+                rho_ds_zm[k, :], invrs_rho_ds_zt,                 # In
                 gr.invrs_dzt, k,                                  # In
             )
         else:
             sed_diff_lhs = sed_upwind_diff_lhs(
-                gr, V_hmt, V_hmt[:, kp1], rho_ds_zt,  # In
-                rho_ds_zt[:, kp1], invrs_rho_ds_zt,   # In
-                gr.invrs_dzm[:, kp1], k,              # In
+                gr, V_hmt, V_hmt[..., kp1, :], rho_ds_zt,  # In
+                rho_ds_zt[kp1, :], invrs_rho_ds_zt,   # In
+                gr.invrs_dzm[kp1, :], k,              # In
             )
         lhs = lhs + sed_diff_lhs
         sed_turb_lhs = term_turb_sed_lhs(
-            gr, Vhmphmp_impc[:, kp1], Vhmphmp_impc[:, k],  # In
-            Vhmphmp_zt_impc[:, kp1], Vhmphmp_zt_impc,      # In
-            rho_ds_zm[:, kp1], rho_ds_zm[:, k],            # In
-            rho_ds_zt[:, kp1], rho_ds_zt,                  # In
-            gr.invrs_dzt, gr.invrs_dzm[:, kp1],            # In
+            gr, Vhmphmp_impc[kp1, :], Vhmphmp_impc[k, :],  # In
+            Vhmphmp_zt_impc[..., kp1, :], Vhmphmp_zt_impc,      # In
+            rho_ds_zm[kp1, :], rho_ds_zm[k, :],            # In
+            rho_ds_zt[kp1, :], rho_ds_zt,                  # In
+            gr.invrs_dzt, gr.invrs_dzm[kp1, :],            # In
             invrs_rho_ds_zt, k,                            # In
         )
         lhs = lhs + sed_turb_lhs
@@ -928,10 +928,10 @@ def microphys_rhs(
     # The lower boundary condition needs to be applied here at level 1.
     bc = (
         0.5
-        * invrs_rho_ds_zt[:, 0]
-        * (gr.invrs_dzt[:, 0] * (Kh_zm[:, 1] + nu) * rho_ds_zm[:, 1] * gr.invrs_dzm[:, 1])
+        * invrs_rho_ds_zt[0, :]
+        * (gr.invrs_dzt[0, :] * (Kh_zm[..., 1, :] + nu) * rho_ds_zm[1, :] * gr.invrs_dzm[1, :])
     )
-    lhs_ta = lhs_ta.at[0, :, 0].set(-bc).at[1, :, 0].set(bc).at[2, :, 0].set(0.0)
+    lhs_ta = lhs_ta.at[0, :, 0].set(-bc).at[0, :, 1].set(bc).at[0, :, 2].set(0.0)
     k = jnp.arange(gr.nzt)
     km1, kp1 = jnp.maximum(k - 1, 0), jnp.minimum(k + 1, gr.nzt - 1)
 
@@ -939,24 +939,24 @@ def microphys_rhs(
     # the old-time turbulent-advection contribution.
     rhs = hmm / dt
     rhs = rhs + hmm_tndcy
-    rhs = rhs - lhs_ta[2] * hmm[:, km1] - lhs_ta[1] * hmm - lhs_ta[0] * hmm[:, kp1]
+    rhs = rhs - lhs_ta[..., 2] * hmm[km1, :] - lhs_ta[..., 1] * hmm - lhs_ta[..., 0] * hmm[kp1, :]
 
     # Add the explicit turbulent-sedimentation divergence when enabled.
     ts_rhs = jnp.zeros_like(hmm)
     if l_sed:
         ts_rhs = term_turb_sed_rhs(
-            gr, Vhmphmp_expc[:, kp1], Vhmphmp_expc[:, k],  # In
-            Vhmphmp_zt_expc[:, kp1], Vhmphmp_zt_expc,      # In
-            rho_ds_zm[:, kp1], rho_ds_zm[:, k],            # In
-            rho_ds_zt[:, kp1], rho_ds_zt,                  # In
-            gr.invrs_dzt, gr.invrs_dzm[:, kp1],            # In
+            gr, Vhmphmp_expc[kp1, :], Vhmphmp_expc[k, :],  # In
+            Vhmphmp_zt_expc[..., kp1, :], Vhmphmp_zt_expc,      # In
+            rho_ds_zm[kp1, :], rho_ds_zm[k, :],            # In
+            rho_ds_zt[kp1, :], rho_ds_zt,                  # In
+            gr.invrs_dzt, gr.invrs_dzm[kp1, :],            # In
             invrs_rho_ds_zt, k,                            # In
         )
         rhs = rhs + ts_rhs
 
     # Begin the explicit portion of the budgets; microphys_solve later
     # finalizes these with the new-time implicit contributions.
-    ta_rhs = lhs_ta[2] * hmm[:, km1] + lhs_ta[1] * hmm + lhs_ta[0] * hmm[:, kp1]
+    ta_rhs = lhs_ta[..., 2] * hmm[km1, :] + lhs_ta[..., 1] * hmm + lhs_ta[..., 0] * hmm[kp1, :]
     if solve_type == "Ncm" and parameters_microphys.l_in_cloud_Nc_diff:
         ta_rhs = ta_rhs * jnp.maximum(cloud_frac, cloud_frac_min)
     if solve_type in ("rrm", "Nrm", "rim", "rsm", "rgm", "Ncm", "Nim", "Nsm", "Ngm"):
@@ -1147,9 +1147,9 @@ def sed_centered_diff_lhs(
     # Upper boundary: no flux through the model top.
     # Superdiagonal: no incoming sedimentation at the upper boundary.
     super = jnp.where(
-        level == gr.nzt - 1,
+        jnp.expand_dims(level == gr.nzt - 1, -1),
         0.0,
-        invrs_rho_ds_zt * invrs_dzt * rho_ds_zmp1 * V_hmp1 * gr.weights_zt2zm[:, mkp1, 0],
+        invrs_rho_ds_zt * invrs_dzt * rho_ds_zmp1 * V_hmp1 * gr.weights_zt2zm[0, mkp1, :],
     )
 
     # Main diagonal includes surface outflow and interior interpolation.
@@ -1157,18 +1157,18 @@ def sed_centered_diff_lhs(
         invrs_rho_ds_zt
         * invrs_dzt
         * (
-            jnp.where(level == gr.nzt - 1, 0.0, rho_ds_zmp1 * V_hmp1 * gr.weights_zt2zm[:, mkp1, 1])
-            - rho_ds_zm * V_hm * jnp.where(level == 0, 1.0, gr.weights_zt2zm[:, mk, 0])
+            jnp.where(jnp.expand_dims(level == gr.nzt - 1, -1), 0.0, rho_ds_zmp1 * V_hmp1 * gr.weights_zt2zm[1, mkp1, :])
+            - rho_ds_zm * V_hm * jnp.where(jnp.expand_dims(level == 0, -1), 1.0, gr.weights_zt2zm[0, mk, :])
         )
     )
 
     # Subdiagonal vanishes at the lower boundary.
     sub = jnp.where(
-        level == 0,
+        jnp.expand_dims(level == 0, -1),
         0.0,
-        -invrs_rho_ds_zt * invrs_dzt * rho_ds_zm * V_hm * gr.weights_zt2zm[:, mk, 1],
+        -invrs_rho_ds_zt * invrs_dzt * rho_ds_zm * V_hm * gr.weights_zt2zm[1, mk, :],
     )
-    return jnp.stack((super, main, sub))
+    return jnp.stack((super, main, sub), axis=-1)
 
 
 # -----------------------------------------------------------------------------
@@ -1316,10 +1316,10 @@ def sed_upwind_diff_lhs(
     # Downward-only upwind transport: no incoming flux above the top, and
     # no subdiagonal contribution. The fall velocity is negative.
     super = jnp.where(
-        level == gr.nzt - 1, 0.0, invrs_rho_ds_zt * invrs_dzmp1 * rho_ds_ztp1 * V_hmtp1
+        jnp.expand_dims(level == gr.nzt - 1, -1), 0.0, invrs_rho_ds_zt * invrs_dzmp1 * rho_ds_ztp1 * V_hmtp1
     )
     main = -invrs_rho_ds_zt * invrs_dzmp1 * rho_ds_zt * V_hmt
-    return jnp.stack((super, main, jnp.zeros_like(main)))
+    return jnp.stack((super, main, jnp.zeros_like(main)), axis=-1)
 
 
 # -----------------------------------------------------------------------------
@@ -1624,7 +1624,7 @@ def term_turb_sed_rhs(
             -invrs_rho_ds_zt
             * invrs_dzt
             * (
-                jnp.where(level == gr.nzt - 1, 0.0, rho_ds_zmp1 * Vhmphmp_expcp1)
+                jnp.where(jnp.expand_dims(level == gr.nzt - 1, -1), 0.0, rho_ds_zmp1 * Vhmphmp_expcp1)
                 - rho_ds_zm * Vhmphmp_expc
             )
         )
@@ -1633,7 +1633,7 @@ def term_turb_sed_rhs(
         -invrs_rho_ds_zt
         * invrs_dzmp1
         * (
-            jnp.where(level == gr.nzt - 1, 0.0, rho_ds_ztp1 * Vhmphmp_zt_expcp1)
+            jnp.where(jnp.expand_dims(level == gr.nzt - 1, -1), 0.0, rho_ds_ztp1 * Vhmphmp_zt_expcp1)
             - rho_ds_zt * Vhmphmp_zt_expc
         )
     )
@@ -1689,31 +1689,31 @@ def calculate_K_hm(
 
     K_hm = jnp.zeros_like(hydrometp2)
     for h in range(hydromet_dim):
-        hm_zm = zt2zm(gr.nzm, gr.nzt, gr.ngrdcol, gr, hydromet[..., h])
-        gradient = ddzt(gr.nzm, gr.nzt, gr.ngrdcol, gr, hydromet[..., h])
+        hm_zm = zt2zm(gr.nzm, gr.nzt, gr.ngrdcol, gr, hydromet[h, ...])
+        gradient = ddzt(gr.nzm, gr.nzt, gr.ngrdcol, gr, hydromet[h, ...])
         K = (
-            clubb_params[:, ic_K_hm, None]
+            clubb_params[None, ic_K_hm, :]
             * Kh_zm
-            * (jnp.sqrt(hydrometp2[..., h]) / jnp.maximum(hm_zm, hydromet_tol[h]))
+            * (jnp.sqrt(hydrometp2[h, ...]) / jnp.maximum(hm_zm, hydromet_tol[h]))
             * (1.0 + jnp.abs(Skw_zm))
         )
         if l_use_non_local_diff_fac:
-            K_gamma = 1.0 - clubb_params[:, ic_K_hmb, None] * (
+            K_gamma = 1.0 - clubb_params[None, ic_K_hmb, :] * (
                 jnp.maximum(zt2zm(gr.nzm, gr.nzt, gr.ngrdcol, gr, Lscale), 0.0)
                 / jnp.maximum(hm_zm, hydromet_tol[h])
                 * gradient
             )
-            K = K * jnp.maximum(K_gamma, clubb_params[:, iK_hm_min_coef, None])
+            K = K * jnp.maximum(K_gamma, clubb_params[None, iK_hm_min_coef, :])
         K = jnp.where(
             jnp.abs(gradient) > eps,
             jnp.minimum(
                 K,
-                (jnp.sqrt(wp2) * sqrt_clipped(hydrometp2[..., h]))
+                (jnp.sqrt(wp2) * sqrt_clipped(hydrometp2[h, ...]))
                 / jnp.where(jnp.abs(gradient) > eps, jnp.abs(gradient), 1.0),
             ),
             K,
         )
-        K_hm = K_hm.at[..., h].set(K.at[:, 0].set(0.0).at[:, -1].set(0.0))
+        K_hm = K_hm.at[h, ...].set(K.at[0, :].set(0.0).at[-1, :].set(0.0))
     return K_hm
 
 
@@ -1747,8 +1747,8 @@ def get_cloud_top_level(
     # References:
     # -----------------------------------------------------------------------
 
-    rim = hydromet[..., iiri] if iiri >= 0 else jnp.zeros_like(rcm)
-    cloud_top_level = jnp.max(jnp.where((rcm > rc_tol) | (rim > ri_tol), jnp.arange(nzt)[None, :], 0), axis=-1)
+    rim = hydromet[iiri, ...] if iiri >= 0 else jnp.zeros_like(rcm)
+    cloud_top_level = jnp.max(jnp.where((rcm > rc_tol) | (rim > ri_tol), jnp.arange(nzt)[:, None], 0), axis=0)
     return cloud_top_level
 
 

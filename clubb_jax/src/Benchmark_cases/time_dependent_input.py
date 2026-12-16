@@ -77,7 +77,7 @@ T_sfc_given = None
 wpthlp_sfc_given = None
 wpqtp_sfc_given = None
 
-# Dense forcing values follow the source's (column, level, variable, time) axes.
+# Dense forcing values use (time, variable, level, column).
 t_dependent_forcing_data = None
 t_dependent_forcing_data_f_grid = None
 time_forcing_given = None
@@ -267,7 +267,7 @@ def initialize_t_dependent_forcings(
 
     JAX batches fields and model columns with vmap around the compiled
     read_to_grid routine. The result stays on the device with axes
-    (column, level, variable, time). The dycore-only l_add_dycore_grid argument
+    (time, variable, level, column). The dycore-only l_add_dycore_grid argument
     is omitted as described in the module support note.
 
     Fortran declarations (initialize_t_dependent_forcings in src/Benchmark_cases/time_dependent_input.F90):
@@ -305,7 +305,7 @@ def initialize_t_dependent_forcings(
             [field.values for field in forcing_input], axis=1,
         )
 
-    n_f_grid_z = t_dependent_forcing_data_f_grid.shape[0]
+    n_f_grid_z = t_dependent_forcing_data_f_grid.shape[-1]
     n_f_grid_t = time_forcing_given.size
     if forcing_names[0] == z_name:
         model_grid = jnp.asarray(grid)
@@ -321,17 +321,17 @@ def initialize_t_dependent_forcings(
 
     # Batch independent fields and columns around the compiled interpolation.
     # No column result is converted back to NumPy during table construction.
-    interpolate_columns = jax.vmap(read_to_grid, in_axes=(None, None, None, 0, None, None))
+    interpolate_columns = jax.vmap(
+        read_to_grid, in_axes=(None, None, None, 1, None, None), out_axes=-1,
+    )
     interpolate_variables = jax.vmap(
-        interpolate_columns, in_axes=(None, None, None, None, None, 1),
+        interpolate_columns, in_axes=(None, None, None, None, None, 1), out_axes=1,
     )
     profiles = interpolate_variables(
         n_f_grid_z, n_f_grid_t, nz, model_grid, source_grid, source_values,
     )
-    coordinates = jnp.broadcast_to(model_grid[:, :, None, None], (ngrdcol, nz, 1, n_f_grid_t))
-    t_dependent_forcing_data = jnp.concatenate(
-        (coordinates, jnp.transpose(profiles, (1, 2, 0, 3))), axis=2,
-    )
+    coordinates = jnp.broadcast_to(model_grid[None, None, :, :], (n_f_grid_t, 1, nz, ngrdcol))
+    t_dependent_forcing_data = jnp.concatenate((coordinates, profiles), axis=1)
     time_forcing_given = jnp.asarray(time_forcing_given)
 
     if grid_adapt_in_time_method == 0:
@@ -403,7 +403,7 @@ def read_to_grid(dim_size, other_dim_size, nz, grid, grid_src, var_src):
     """
     var = zlinterp(
         other_dim_size, nz, dim_size,
-        jnp.broadcast_to(grid, (other_dim_size, nz)), grid_src.T, var_src.T,
+        jnp.broadcast_to(grid[:, None], (nz, other_dim_size)), grid_src.T, var_src.T,
     ).T
     return var
 
@@ -509,7 +509,7 @@ def apply_time_dependent_forcings_from_array(
     # over columns, vertical levels, or another runtime-sized device dimension.
     for n in range(1, nforcings):
         name = forcing_names[n]
-        temp_array = forcings_array[:, :, n]
+        temp_array = forcings_array[n, :, :]
         eps = jnp.finfo(temp_array.dtype).eps
 
         # Check to see if temp_array is an actual profile or a dummy profile
@@ -518,7 +518,7 @@ def apply_time_dependent_forcings_from_array(
         l_dummy = jnp.any(
             jnp.abs(temp_array - (-999.9))
             < jnp.abs(temp_array + (-999.9)) * 0.5 * eps,
-            axis=1, keepdims=True,
+            axis=-2, keepdims=True,
         )
 
         if name in (temperature_f_name, theta_f_name, thetal_f_name):
@@ -529,13 +529,13 @@ def apply_time_dependent_forcings_from_array(
             thlm_f = jnp.where(l_dummy, thlm_f, candidate)
 
             if sclr_idx.iisclr_thl > 0:
-                old = sclrm_forcing[:, :, sclr_idx.iisclr_thl - 1]
-                sclrm_forcing = sclrm_forcing.at[:, :, sclr_idx.iisclr_thl - 1].set(
+                old = sclrm_forcing[sclr_idx.iisclr_thl - 1, :, :]
+                sclrm_forcing = sclrm_forcing.at[sclr_idx.iisclr_thl - 1, :, :].set(
                     jnp.where(l_dummy, old, thlm_f)
                 )
             if sclr_idx.iiedsclr_thl > 0:
-                old = edsclrm_forcing[:, :, sclr_idx.iiedsclr_thl - 1]
-                edsclrm_forcing = edsclrm_forcing.at[:, :, sclr_idx.iiedsclr_thl - 1].set(
+                old = edsclrm_forcing[sclr_idx.iiedsclr_thl - 1, :, :]
+                edsclrm_forcing = edsclrm_forcing.at[sclr_idx.iiedsclr_thl - 1, :, :].set(
                     jnp.where(l_dummy, old, 0.0 if l_expldiff_copies else thlm_f)
                 )
 
@@ -547,13 +547,13 @@ def apply_time_dependent_forcings_from_array(
             rtm_f = jnp.where(l_dummy, rtm_f, candidate)
 
             if sclr_idx.iisclr_rt > 0:
-                old = sclrm_forcing[:, :, sclr_idx.iisclr_rt - 1]
-                sclrm_forcing = sclrm_forcing.at[:, :, sclr_idx.iisclr_rt - 1].set(
+                old = sclrm_forcing[sclr_idx.iisclr_rt - 1, :, :]
+                sclrm_forcing = sclrm_forcing.at[sclr_idx.iisclr_rt - 1, :, :].set(
                     jnp.where(l_dummy, old, rtm_f)
                 )
             if sclr_idx.iiedsclr_rt > 0:
-                old = edsclrm_forcing[:, :, sclr_idx.iiedsclr_rt - 1]
-                edsclrm_forcing = edsclrm_forcing.at[:, :, sclr_idx.iiedsclr_rt - 1].set(
+                old = edsclrm_forcing[sclr_idx.iiedsclr_rt - 1, :, :]
+                edsclrm_forcing = edsclrm_forcing.at[sclr_idx.iiedsclr_rt - 1, :, :].set(
                     jnp.where(l_dummy, old, 0.0 if l_expldiff_copies else rtm_f)
                 )
 
@@ -691,12 +691,12 @@ def apply_time_dependent_forcings(
     )
     interpolated = linear_interp_factor(
         time_frac,
-        t_dependent_forcing_data[:, :, 1:, after_time],
-        t_dependent_forcing_data[:, :, 1:, before_time],
+        t_dependent_forcing_data[..., after_time, 1:, :, :],
+        t_dependent_forcing_data[..., before_time, 1:, :, :],
     )
     # The source leaves the coordinate field unused during forcing application.
     forcings_array = jnp.concatenate(
-        (jnp.zeros((ngrdcol, nzt, 1), dtype=thlm_f.dtype), interpolated), axis=2,
+        (jnp.zeros((1, nzt, ngrdcol), dtype=thlm_f.dtype), interpolated), axis=-3,
     )
 
     return apply_time_dependent_forcings_from_array(

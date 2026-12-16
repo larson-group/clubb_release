@@ -170,15 +170,15 @@ def advance_xp3(
     for sclr in range(sclr_dim):
         sclrp3_sclr, stats = advance_xp3_simplified(
             nzm, nzt, ngrdcol, gr, xp3_sclrp3, dt,
-            sclrm[:, :, sclr], sclrp2[:, :, sclr], wpsclrp[:, :, sclr],
-            wpsclrp2[:, :, sclr], rho_ds_zm,
+            sclrm[sclr, :, :], sclrp2[sclr, :, :], wpsclrp[sclr, :, :],
+            wpsclrp2[sclr, :, :], rho_ds_zm,
             invrs_rho_ds_zt,
             invrs_tau_zt, tau_max_zt,
             sclr_tol[sclr], l_lmm_stepping,
             stats,
-            sclrp3[:, :, sclr],
+            sclrp3[sclr, :, :],
         )
-        sclrp3 = sclrp3.at[:, :, sclr].set(sclrp3_sclr)
+        sclrp3 = sclrp3.at[sclr, :, :].set(sclrp3_sclr)
 
     # Use a modified form of the Larson and Golaz (2005) ansatz for the
     # ADG1 PDF to calculate <u'^3> and <v'^3> for another type of PDF.
@@ -211,13 +211,13 @@ def advance_xp3(
     # magnitude permitted by the function.  When xp3_coef_fnc goes to 1, the
     # magnitude of Skx becomes huge.
     xp3_coef_fnc = (
-        clubb_params[:, ixp3_coef_base][:, None]
-        + (one - clubb_params[:, ixp3_coef_slope])[:, None]
+        clubb_params[ixp3_coef_base, :][None, :]
+        + (one - clubb_params[ixp3_coef_slope, :])[None, :]
         * (
             one
             - jnp.exp(
                 brunt_vaisala_freq_sqd_zt
-                / clubb_params[:, ixp3_coef_slope][:, None]
+                / clubb_params[ixp3_coef_slope, :][None, :]
             )
         )
     )
@@ -383,11 +383,11 @@ def diagnose_xp3(
         for sclr in range(sclr_dim):
 
             wpsclrp_zt = zm2zt(
-                nzm, nzt, ngrdcol, gr, wpsclrp[:, :, sclr],
+                nzm, nzt, ngrdcol, gr, wpsclrp[sclr, :, :],
                 sclr_tol[sclr] ** 2,
             )
             sclrp2_zt = zm2zt(
-                nzm, nzt, ngrdcol, gr, sclrp2[:, :, sclr],
+                nzm, nzt, ngrdcol, gr, sclrp2[sclr, :, :],
                 sclr_tol[sclr] ** 2,
             )
 
@@ -396,7 +396,7 @@ def diagnose_xp3(
                 sclrp2_zt, sigma_sqd_w_zt,
                 clubb_params, sclr_tol[sclr],
             )
-            sclrp3 = sclrp3.at[:, :, sclr].set(sclrp3_sclr)
+            sclrp3 = sclrp3.at[sclr, :, :].set(sclrp3_sclr)
 
     else:
 
@@ -410,7 +410,7 @@ def diagnose_xp3(
         )
 
         # Initialize sigma_sqd_w_zt to zero so we don't break output
-        sigma_sqd_w_zt = jnp.zeros((ngrdcol, nzt), dtype=wp2_zt.dtype)
+        sigma_sqd_w_zt = jnp.zeros((nzt, ngrdcol), dtype=wp2_zt.dtype)
 
         # The xp3_coef_fnc is used in place of sigma_sqd_w_zt when the
         # ADG1 PDF is not being used.  The xp3_coef_fnc provides some extra
@@ -423,13 +423,13 @@ def diagnose_xp3(
         # xp3_coef_fnc allows the xp3_coef_fnc to become larger in regions
         # of high static stability, producing larger magnitude values of Skx.
         xp3_coef_fnc = (
-            clubb_params[:, ixp3_coef_base][:, None]
-            + (one - clubb_params[:, ixp3_coef_slope])[:, None]
+            clubb_params[ixp3_coef_base, :][None, :]
+            + (one - clubb_params[ixp3_coef_slope, :])[None, :]
             * (
                 one
                 - jnp.exp(
                     brunt_vaisala_freq_sqd_zt
-                    / clubb_params[:, ixp3_coef_slope][:, None]
+                    / clubb_params[ixp3_coef_slope, :][None, :]
                 )
             )
         )
@@ -461,10 +461,10 @@ def diagnose_xp3(
         for sclr in range(sclr_dim):
 
             wpsclrp_zt = zm2zt(
-                nzm, nzt, ngrdcol, gr, wpsclrp[:, :, sclr],
+                nzm, nzt, ngrdcol, gr, wpsclrp[sclr, :, :],
             )
             sclrp2_zt = zm2zt(
-                nzm, nzt, ngrdcol, gr, sclrp2[:, :, sclr],
+                nzm, nzt, ngrdcol, gr, sclrp2[sclr, :, :],
                 sclr_tol[sclr] ** 2,
             )
 
@@ -473,7 +473,7 @@ def diagnose_xp3(
                 sclrp2_zt, xp3_coef_fnc,
                 clubb_params, sclr_tol[sclr],
             )
-            sclrp3 = sclrp3.at[:, :, sclr].set(sclrp3_sclr)
+            sclrp3 = sclrp3.at[sclr, :, :].set(sclrp3_sclr)
 
     def accumulate_stats(stats):
         """Collect this diagnostic block only on sampled timesteps."""
@@ -689,8 +689,8 @@ def advance_xp3_simplified(
         stats = stats.sampled(accumulate_stats)
 
     # Initialize variables
-    term_tp = jnp.zeros((ngrdcol, nzt), dtype=xp3.dtype)
-    term_ac = jnp.zeros((ngrdcol, nzt), dtype=xp3.dtype)
+    term_tp = jnp.zeros((nzt, ngrdcol), dtype=xp3.dtype)
+    term_ac = jnp.zeros((nzt, ngrdcol), dtype=xp3.dtype)
 
     # Interpolate <x> to momentum levels.
     xm_zm = zt2zm(nzm, nzt, ngrdcol, gr, xm, zero_threshold)
@@ -703,53 +703,53 @@ def advance_xp3_simplified(
 
     # Calculate the <x'^3> turbulent production (tp) term.
     term_tp_interior = term_tp_rhs(
-        xp2_zt[:, :nzt - 1], wpxp[:, 1:nzt], wpxp[:, :nzt - 1],
-        rho_ds_zm[:, 1:nzt], rho_ds_zm[:, :nzt - 1],
-        invrs_rho_ds_zt[:, :nzt - 1],
-        gr.invrs_dzt[:, :nzt - 1],
+        xp2_zt[:nzt - 1, :], wpxp[1:nzt, :], wpxp[:nzt - 1, :],
+        rho_ds_zm[1:nzt, :], rho_ds_zm[:nzt - 1, :],
+        invrs_rho_ds_zt[:nzt - 1, :],
+        gr.invrs_dzt[:nzt - 1, :],
     )
 
     # Calculate the <x'^3> accumulation (ac) term.
     term_ac_interior = term_ac_rhs(
-        xm_zm[:, 1:nzt], xm_zm[:, :nzt - 1], wpxp2[:, :nzt - 1],
-        gr.invrs_dzt[:, :nzt - 1],
+        xm_zm[1:nzt, :], xm_zm[:nzt - 1, :], wpxp2[:nzt - 1, :],
+        gr.invrs_dzt[:nzt - 1, :],
     )
 
-    term_tp = term_tp.at[:, :nzt - 1].set(term_tp_interior)
-    term_ac = term_ac.at[:, :nzt - 1].set(term_ac_interior)
+    term_tp = term_tp.at[:nzt - 1, :].set(term_tp_interior)
+    term_ac = term_ac.at[:nzt - 1, :].set(term_ac_interior)
 
     if l_predict_xp3:
 
         xp3_interior = (
-            ((xp3[:, :nzt - 1] / dt) + term_tp_interior + term_ac_interior)
+            ((xp3[:nzt - 1, :] / dt) + term_tp_interior + term_ac_interior)
             / (
                 (one / dt)
                 + (
                     C_xp3_dissipation
-                    * invrs_tau_zt[:, :nzt - 1]
+                    * invrs_tau_zt[:nzt - 1, :]
                 )
             )
         )
 
         if l_lmm_stepping:
-            xp3_interior = one_half * (xp3[:, :nzt - 1] + xp3_interior)
+            xp3_interior = one_half * (xp3[:nzt - 1, :] + xp3_interior)
 
     else:
 
         # Calculate <x'^3> using the steady-state approximation.
         xp3_interior = (
             jnp.minimum(
-                one / invrs_tau_zt[:, :nzt - 1],
-                tau_max_zt[:, :nzt - 1],
+                one / invrs_tau_zt[:nzt - 1, :],
+                tau_max_zt[:nzt - 1, :],
             )
             * one / C_xp3_dissipation
             * (term_tp_interior + term_ac_interior)
         )
 
-    xp3 = xp3.at[:, :nzt - 1].set(xp3_interior)
+    xp3 = xp3.at[:nzt - 1, :].set(xp3_interior)
 
     # Set Upper Boundary Condition
-    xp3 = xp3.at[:, nzt - 1].set(zero)
+    xp3 = xp3.at[nzt - 1, :].set(zero)
 
     def accumulate_stats(stats):
         """Collect this diagnostic block only on sampled timesteps."""

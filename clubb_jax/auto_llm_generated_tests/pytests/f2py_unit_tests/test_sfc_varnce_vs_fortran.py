@@ -1,5 +1,6 @@
 """Check the sfc_varnce_module.F90 port (calc_sfc_varnce) against Fortran."""
 
+from clubb_jax.auto_llm_generated_tests.pytests.f2py_unit_test_helpers import call_jax_from_fortran_arrays
 import numpy as np
 
 import clubb_python.CLUBB_core.sfc_varnce_module as fortran
@@ -20,7 +21,7 @@ def test_f2py_oracle():
     from clubb_jax.src.CLUBB_core.err_info_type_module import ErrInfo
     from clubb_jax.src.CLUBB_core.sclr_idx import SclrIdx
     jgr, fgr = setup_matching_grids(_NG, _DZ, _ZTOP)
-    ng, nzm = jgr.zm.shape
+    nzm, ng = jgr.zm.shape
     nzt = nzm - 1
     sd = 1
     idx = dict(iisclr_rt=1, iisclr_thl=-1, iisclr_CO2=-1, iiedsclr_rt=-1, iiedsclr_thl=-1, iiedsclr_CO2=-1)
@@ -43,7 +44,7 @@ def test_f2py_oracle():
         moments = (wp2, up2, vp2, thlp2, rtp2, rtpthlp, *sclr)
         fr = fortran.calc_sfc_varnce(nzm, nzt, ng, sd, FortranSclrIdx(**idx), fgr, 60.0, *common,
                                      *(m.copy() for m in moments), FortranErrInfo(ngrdcol=ng))
-        jr = calc_sfc_varnce(nzm, nzt, ng, sd, SclrIdx(**idx), jgr, 60.0, *common, no_stats(ng),
+        jr = call_jax_from_fortran_arrays(calc_sfc_varnce, nzm, nzt, ng, sd, SclrIdx(**idx), jgr, 60.0, *common, no_stats(ng),
                              *moments, ErrInfo(ngrdcol=ng))
         assert not fr[-1].is_fatal()
         worst = max(worst, max_abs_diff(f"calc_sfc_varnce(l_vary_convect_depth={l_vary})",

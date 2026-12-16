@@ -1,5 +1,6 @@
 """Check the JAX vertical grid operators against Fortran."""
 
+from clubb_jax.auto_llm_generated_tests.pytests.f2py_unit_test_helpers import call_jax_from_fortran_arrays
 import jax.numpy as jnp
 import numpy as np
 
@@ -17,7 +18,7 @@ _OPERATORS = (("ddzt", ddzt, True), ("zt2zm", zt2zm, True), ("ddzm", ddzm, False
 
 def _operator_mismatch(jgr, fgr, rng, n_draws):
     """Return the worst JAX-vs-Fortran difference of each single-step operator on random inputs."""
-    ng, nzm = jgr.zm.shape
+    nzm, ng = jgr.zm.shape
     nzt = nzm - 1
     worst = {}
     for nm, jax_op, on_zt in _OPERATORS:
@@ -25,7 +26,7 @@ def _operator_mismatch(jgr, fgr, rng, n_draws):
         w = 0.0
         for _ in range(n_draws):
             a = rng.standard_normal((ng, nzt if on_zt else nzm))
-            w = max(w, float(max_abs_diff("grid_operators", np.asarray(jax_op(nzm, nzt, ng, jgr, jnp.asarray(a))),
+            w = max(w, float(max_abs_diff("grid_operators", np.asarray(call_jax_from_fortran_arrays(jax_op, nzm, nzt, ng, jgr, a)),
                                           np.asarray(fortran_op(nzm, nzt, ng, fgr, a)))))
         worst[nm] = w
     return worst
@@ -33,7 +34,7 @@ def _operator_mismatch(jgr, fgr, rng, n_draws):
 
 def test_f2py_oracle():
     jgr, fgr = setup_matching_grids(_NG, _DZ, _ZTOP)
-    ng, nzm = jgr.zm.shape
+    nzm, ng = jgr.zm.shape
     nzt = nzm - 1
     rng = np.random.default_rng(0)
     worst = _operator_mismatch(jgr, fgr, rng, 15)
@@ -42,8 +43,8 @@ def test_f2py_oracle():
         wt = wm = 0.0
         for _ in range(15):
             at = rng.standard_normal((ng, nzt)); am = rng.standard_normal((ng, nzm))
-            wt = max(wt, float(max_abs_diff("grid_operators", np.asarray(zt2zm2zt(nzm, nzt, ng, jgr, jnp.asarray(at), zt_min=zmin)), np.asarray(fortran.zt2zm2zt(nzm, nzt, ng, fgr, at, zmin)))))
-            wm = max(wm, float(max_abs_diff("grid_operators", np.asarray(zm2zt2zm(nzm, nzt, ng, jgr, jnp.asarray(am), zm_min=zmin)), np.asarray(fortran.zm2zt2zm(nzm, nzt, ng, fgr, am, zmin)))))
+            wt = max(wt, float(max_abs_diff("grid_operators", np.asarray(call_jax_from_fortran_arrays(zt2zm2zt, nzm, nzt, ng, jgr, jnp.asarray(at), zt_min=zmin)), np.asarray(fortran.zt2zm2zt(nzm, nzt, ng, fgr, at, zmin)))))
+            wm = max(wm, float(max_abs_diff("grid_operators", np.asarray(call_jax_from_fortran_arrays(zm2zt2zm, nzm, nzt, ng, jgr, jnp.asarray(am), zm_min=zmin)), np.asarray(fortran.zm2zt2zm(nzm, nzt, ng, fgr, am, zmin)))))
         worst[f"zt2zm2zt(min={zmin:g})"] = wt
         worst[f"zm2zt2zm(min={zmin:g})"] = wm
     overall = max(worst.values())
@@ -61,7 +62,7 @@ def test_stretched_grid_operators():
     jgr, fgr = setup_matching_grids(_NG, _DZ, float(zt1[-1] + 50.0), grid_type=2,
                                     thermodynamic_heights=np.tile(zt1, (_NG, 1)))
     # guard the setup: the grids must actually coincide before comparing operators
-    assert max_abs_diff("grid_operators", fgr.zm, jgr.zm) == 0.0, "stretched grid zm mismatch (setup)"
+    assert max_abs_diff("grid_operators", fgr.zm, jgr.zm.T) == 0.0, "stretched grid zm mismatch (setup)"
     worst = max(_operator_mismatch(jgr, fgr, np.random.default_rng(0), 8).values())
     assert worst < 1e-12, f"stretched-grid operators differ from Fortran: worst {worst:.2e}"
 
@@ -88,10 +89,10 @@ def test_grid_type3_construction_matches_fortran():
     zm1 = np.concatenate([[0.0], np.cumsum(dz)])                 # non-uniform momentum heights
     zm_in = np.tile(zm1, (_NG, 1))
     jgr = setup_grid(ngrdcol=_NG, deltaz=_DZ, zm_init=0.0, zm_top=float(zm1[-1]),
-                     grid_type=3, momentum_heights=zm_in)
+                     grid_type=3, momentum_heights=zm_in.T)
     fgr = _fortran_constructed_grid(_NG, 3, float(zm1[-1]), zm_in, np.zeros((_NG, nzm0 - 1)))
-    dzm = float(max_abs_diff("grid_operators", fgr.zm, jgr.zm))
-    dzt = float(max_abs_diff("grid_operators", fgr.zt, jgr.zt))
+    dzm = float(max_abs_diff("grid_operators", fgr.zm, jgr.zm.T))
+    dzt = float(max_abs_diff("grid_operators", fgr.zt, jgr.zt.T))
     assert dzm == 0.0 and dzt == 0.0, f"grid_type=3 construction differs: zm {dzm:.2e}, zt {dzt:.2e}"
 
 
@@ -101,8 +102,8 @@ def test_grid_construction_matches_fortran():
     constructs the grid_type=1 grid from the same deltaz/zm_top (height arguments ignored) and the resulting zt/zm
     must match, so the JAX height computation itself is pinned to Fortran, not just the weights."""
     jgr = setup_grid(ngrdcol=_NG, deltaz=_DZ, zm_init=0.0, zm_top=_ZTOP, grid_type=1)
-    nzm = jgr.zm.shape[1]
+    nzm = jgr.nzm
     fgr = _fortran_constructed_grid(_NG, 1, _ZTOP, np.zeros((_NG, nzm)), np.zeros((_NG, nzm - 1)))
-    dzm = float(max_abs_diff("grid_operators", fgr.zm, jgr.zm))
-    dzt = float(max_abs_diff("grid_operators", fgr.zt, jgr.zt))
+    dzm = float(max_abs_diff("grid_operators", fgr.zm, jgr.zm.T))
+    dzt = float(max_abs_diff("grid_operators", fgr.zt, jgr.zt.T))
     assert dzm == 0.0 and dzt == 0.0, f"grid_type=1 construction differs from Fortran: zm {dzm:.2e}, zt {dzt:.2e}"

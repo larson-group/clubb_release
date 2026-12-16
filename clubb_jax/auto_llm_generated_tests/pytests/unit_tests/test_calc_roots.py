@@ -10,7 +10,7 @@ from clubb_jax.src.CLUBB_core.calc_roots import cubic_solve, quadratic_solve, cu
 
 def _residual_cubic(a, b, c, d, roots):
     r = roots
-    return np.abs(a[..., None] * r ** 3 + b[..., None] * r ** 2 + c[..., None] * r + d[..., None])
+    return np.abs(a[None, ...] * r ** 3 + b[None, ...] * r ** 2 + c[None, ...] * r + d[None, ...])
 
 
 def _setmatch(got, ref, tol):
@@ -34,10 +34,10 @@ def test_quadratic():
     b = np.array([-3.0, -4.0, 2.0])
     c = np.array([2.0, 4.0,  5.0])    # x^2-3x+2=(x-1)(x-2); x^2-4x+4=(x-2)^2; 2x^2+2x+5 (D<0)
     roots = np.asarray(quadratic_solve(jnp.asarray(a), jnp.asarray(b), jnp.asarray(c)))
-    res = np.abs(a[:, None] * roots ** 2 + b[:, None] * roots + c[:, None])
+    res = np.abs(a[None, :] * roots ** 2 + b[None, :] * roots + c[None, :])
     assert res.max() < 1e-12, f"quadratic residual {res.max():.2e}"
     for i in range(3):
-        assert _setmatch(roots[i], np.roots([a[i], b[i], c[i]]), 1e-10), f"quadratic col {i} mismatch"
+        assert _setmatch(roots[..., i], np.roots([a[i], b[i], c[i]]), 1e-10), f"quadratic col {i} mismatch"
     print(f"  quadratic_solve: max residual {res.max():.2e}, set-match np.roots  PASS")
 
 
@@ -53,5 +53,5 @@ def test_cubic():
     res = _residual_cubic(a, b, c, d, roots)
     assert res.max() < 1e-9, f"cubic residual {res.max():.2e}"
     for i in range(3):
-        assert _setmatch(roots[i], np.roots([a[i], b[i], c[i], d[i]]), 1e-7), f"cubic col {i} mismatch"
+        assert _setmatch(roots[..., i], np.roots([a[i], b[i], c[i], d[i]]), 1e-7), f"cubic col {i} mismatch"
     print(f"  cubic_solve: max residual {res.max():.2e}, set-match np.roots  PASS")

@@ -1,11 +1,12 @@
 """JAX counterparts of the matrix helpers used by the hydrometeor PDF.
 
-Cholesky_factor follows Fortran's scaling, lower-triangle factorization and
-at most ten attempts, including under JIT. cholesky_lower returns the same
+Cholesky_factor stores the triangular factor U in the upper half of its JAX
+array, with A = U.T @ U. It uses the source scaling and at most ten attempts.
+cholesky_lower returns the same
 one-based failing-pivot status. Matrix order is inferred at the existing public
 Cholesky_factor boundary; the private kernel retains the Fortran argument.
-Independent rows are vectorized and the small, shape-static column/reduction
-loops are unrolled. Host callbacks format diagnostics; NumPy eigenvalues are
+Independent columns are vectorized and the small row and reduction loops
+are unrolled. Host callbacks format diagnostics; NumPy eigenvalues are
 used only in debug-level-2 failure dumps. Other unused Fortran matrix helpers
 remain outside this port.
 """
@@ -19,8 +20,7 @@ from clubb_jax.src.CLUBB_core.error_code import clubb_at_least_debug_level
 
 
 def mirror_lower_triangular_matrix(matrix):
-    """Mirrors the elements of a lower triangular matrix to the upper
-    triangle so that it is symmetric.
+    """Mirror the upper triangle into the lower half to produce a symmetric matrix.
 
     Returns:
         matrix
@@ -36,8 +36,8 @@ def mirror_lower_triangular_matrix(matrix):
           matrix  ! Lower triangluar square matrix
     """
     #----- Begin Code -----
-    lower = jnp.tril(matrix)
-    matrix = lower + jnp.tril(matrix, -1).T
+    upper = jnp.triu(matrix)
+    matrix = upper + jnp.triu(matrix, 1).T
     return matrix
 
 
@@ -68,7 +68,7 @@ def Cholesky_factor(a_input):
 
         logical, intent(out) :: l_scaled ! Whether diagonal equilibration was applied
     """
-    ndim = a_input.shape[0]
+    ndim = a_input.shape[-1]
     itermax = 10
     d_coef = 0.1
 
@@ -93,9 +93,9 @@ def Cholesky_factor(a_input):
     large = 1.0 / small
     l_scaled = l_positive & ~((scond >= 0.1) & (amax >= small) & (amax <= large))
     indices = jnp.arange(ndim)
-    lower = indices[:, None] >= indices[None, :]
+    upper = indices[None, :] >= indices[:, None]
     scaling = jnp.where(l_scaled, a_scaling, 1.0)
-    a_scaled = jnp.where(lower, scaling[None, :] * scaling[:, None] * a_input, a_input)
+    a_scaled = jnp.where(upper, scaling[:, None] * scaling[None, :] * a_input, a_input)
     a_Cholesky = a_scaled
 
     # Host formatting is an adaptation of the Fortran write statements. The
@@ -108,7 +108,7 @@ def Cholesky_factor(a_input):
             if clubb_at_least_debug_level(1) and iter > 1:
                 print("a_factored (worked)=", file=sys.stderr)
                 for i in range(ndim):
-                    print(" ".join(f"{value:10.3g}" for value in factored[i, :i+1]), file=sys.stderr)
+                    print(" ".join(f"{value:10.3g}" for value in factored[..., :i+1, i]), file=sys.stderr)
             return
         if clubb_at_least_debug_level(1):
             print("Cholesky_factor: leading minor of order", info, "is not positive definite.", file=sys.stderr)
@@ -116,14 +116,14 @@ def Cholesky_factor(a_input):
             for label, values in (("a_input=", a_input_host), ("a_Cholesky=", factored)):
                 print(label, file=sys.stderr)
                 for i in range(ndim):
-                    print(" ".join(f"{value:10.3g}" for value in values[i, :i+1]), file=sys.stderr)
+                    print(" ".join(f"{value:10.3g}" for value in values[..., :i+1, i]), file=sys.stderr)
         if clubb_at_least_debug_level(2):
             import numpy as np
-            original = np.tril(a_input_host) + np.tril(a_input_host, -1).T
+            original = np.triu(a_input_host) + np.triu(a_input_host, 1).T
             print("a_eigenvalues=", np.linalg.eigvalsh(original), file=sys.stderr)
             print("a_correlations=", file=sys.stderr)
             for i in range(ndim):
-                print(" ".join(f"{original[i,j] / np.sqrt(original[i,i] * original[j,j]):10.3g}"
+                print(" ".join(f"{original[j, i] / np.sqrt(original[i, i] * original[j, j]):10.3g}"
                                for j in range(i+1)), file=sys.stderr)
         if iter == itermax:
             print("iteration =", iter, "itermax =", itermax, file=sys.stderr)
@@ -132,7 +132,7 @@ def Cholesky_factor(a_input):
             print("Fatal error in Cholesky_factor", file=sys.stderr)
             print("Attempting to modify matrix to allow factorization.", file=sys.stderr)
         if clubb_at_least_debug_level(2):
-            symmetric = np.tril(modified) + np.tril(modified, -1).T
+            symmetric = np.triu(modified) + np.triu(modified, 1).T
             print("a_modified eigenvalues=", np.linalg.eigvalsh(symmetric), file=sys.stderr)
 
     def iteration(iter, state):
@@ -170,12 +170,12 @@ def Cholesky_factor(a_input):
 
 
 def cholesky_lower(ndim, a):
-    """Factor a symmetric positive-definite matrix in place, reading and updating
-    only its lower triangle. Return info = 0 on success, or the one-based index
-    of the first non-positive or NaN pivot; earlier columns remain factored.
+    """Factor a symmetric positive-definite matrix using its upper triangle.
+    Return zero on success or the one-based index of the first non-positive or
+    NaN pivot. All preceding rows contain their factors.
 
     References:
-    A = L L^T, with each column computed from previously factored columns.
+    A = U.T @ U, with each row computed from previously factored rows.
 
     Returns:
         (a, info)
@@ -201,7 +201,7 @@ def cholesky_lower(ndim, a):
         l_active = info == 0
         value = jnp.where(l_active, a[j, j], 1.0)
         for k in range(j):
-            entry = jnp.where(l_active, a[j, k], 0.0)
+            entry = jnp.where(l_active, a[k, j], 0.0)
             value = value - entry * entry
         a = a.at[j, j].set(jnp.where(l_active, value, a[j, j]))
         l_failed = (value <= 0.0) | jnp.isnan(value)
@@ -211,10 +211,10 @@ def cholesky_lower(ndim, a):
         a = a.at[j, j].set(jnp.where(l_active, diagonal, a[j, j]))
 
         # Rows below the pivot are independent; preserve k's reduction order.
-        value = jnp.where(l_active, a[j+1:, j], 0.0)
+        value = jnp.where(l_active, a[j, j+1:], 0.0)
         for k in range(j):
-            entry = jnp.where(l_active, a[j+1:, k], 0.0)
-            pivot_entry = jnp.where(l_active, a[j, k], 0.0)
+            entry = jnp.where(l_active, a[k, j+1:], 0.0)
+            pivot_entry = jnp.where(l_active, a[k, j], 0.0)
             value = value - entry * pivot_entry
-        a = a.at[j+1:, j].set(jnp.where(l_active, value / diagonal, a[j+1:, j]))
+        a = a.at[j, j+1:].set(jnp.where(l_active, value / diagonal, a[j, j+1:]))
     return a, info

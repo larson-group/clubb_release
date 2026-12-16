@@ -75,10 +75,10 @@ def pdf_hydromet_microphys_prep(
     hydromet_pdf_params = init_hydromet_pdf_params()
 
     # Pure outputs are defined even on the source's inactive/early-return paths.
-    hydrometp2 = jnp.zeros((ngrdcol, gr.nzm, hydromet_dim))
-    mu_x_1_n = mu_x_2_n = sigma_x_1_n = sigma_x_2_n = jnp.zeros((ngrdcol, gr.nzt, pdf_dim))
+    hydrometp2 = jnp.zeros((hydromet_dim, gr.nzm, ngrdcol))
+    mu_x_1_n = mu_x_2_n = sigma_x_1_n = sigma_x_2_n = jnp.zeros((pdf_dim, gr.nzt, ngrdcol))
     corr_array_1_n = corr_array_2_n = corr_cholesky_mtx_1 = corr_cholesky_mtx_2 = jnp.zeros(
-        (ngrdcol, gr.nzt, pdf_dim, pdf_dim)
+        (pdf_dim, pdf_dim, gr.nzt, ngrdcol)
     )
     rtphmp_zt = thlphmp_zt = wp2hmp = jnp.zeros_like(hydromet)
     if parameters_microphys.microphys_scheme != "none":
@@ -220,11 +220,11 @@ def pdf_hydromet_microphys_prep(
             return sample_stats, sample_err, X_nl, X_comp, weights, rt, thl, rc, rv, Nc, next_state
 
         def failed_setup(_):
-            zero = jnp.zeros((ngrdcol, parameters_microphys.lh_num_samples, gr.nzt))
+            zero = jnp.zeros((gr.nzt, parameters_microphys.lh_num_samples, ngrdcol))
             return (
                 stats,
                 err_info,
-                jnp.zeros((*zero.shape, pdf_dim)),
+                jnp.zeros((pdf_dim, *zero.shape)),
                 jnp.zeros(zero.shape, dtype=jnp.int32),
                 zero,
                 zero,
@@ -254,11 +254,11 @@ def pdf_hydromet_microphys_prep(
             operand=None,
         )
     else:
-        X_nl_all_levs = jnp.zeros((ngrdcol, 0, gr.nzt, pdf_dim))
-        X_mixt_comp_all_levs = jnp.zeros((ngrdcol, 0, gr.nzt), dtype=jnp.int32)
-        lh_sample_point_weights = jnp.zeros((ngrdcol, 0, gr.nzt))
+        X_nl_all_levs = jnp.zeros((pdf_dim, gr.nzt, 0, ngrdcol))
+        X_mixt_comp_all_levs = jnp.zeros((gr.nzt, 0, ngrdcol), dtype=jnp.int32)
+        lh_sample_point_weights = jnp.zeros((gr.nzt, 0, ngrdcol))
         lh_rt_clipped = lh_thl_clipped = lh_rc_clipped = lh_rv_clipped = lh_Nc_clipped = jnp.zeros(
-            (ngrdcol, 0, gr.nzt)
+            (gr.nzt, 0, ngrdcol)
         )
     return (
         stats,

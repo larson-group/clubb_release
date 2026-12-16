@@ -1,6 +1,6 @@
 """Check the JAX calc_w_up_in_cloud port against Fortran."""
 
-from clubb_jax.auto_llm_generated_tests.pytests.array_inputs import call_jax
+from clubb_jax.auto_llm_generated_tests.pytests.f2py_unit_test_helpers import call_jax_from_fortran_arrays as call_jax
 
 import numpy as np
 

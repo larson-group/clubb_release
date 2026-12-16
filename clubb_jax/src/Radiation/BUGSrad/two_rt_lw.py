@@ -10,6 +10,7 @@ Per layer: delta-scale (fact=asym²) → diffusivity-two-stream tr/rr + the laye
 Then two sequential recursions (lax.scan): the top-down adding (re/vd/vu/td) and the bottom-up flux
 propagation (fu/fd).
 """
+from clubb_jax.src import VERTICAL_UNROLL
 import jax.numpy as jnp
 import jax.lax as lax
 
@@ -17,12 +18,14 @@ _DIFFAC = 2.0
 
 
 def two_rt_lw(ib, wc, asym, tau, es, bf, mbs):
-    """LW two-stream fluxes for 0-based band `ib`. `wc`/`asym`/`tau` = (ncol, nlm) SSA/asymmetry/
-    optical depth; `es` = (ncol, mbir) surface emissivity; `bf` = (ncol, nlm+1) Planck at levels;
-    `mbs` = number of SW bands (ibms = ib - mbs indexes es). Returns (fu, fd), each (ncol, nlm+1)."""
-    ncol, nlm = wc.shape
+    """Return upward and downward spectral fluxes for the zero-based longwave band.
+
+    Layer properties and level Planck functions have one column per model column.
+    The first axis of es selects the longwave band.
+    """
+    nlm, ncol = wc.shape
     ibms = ib - mbs
-    bfl, bfr = bf[:, :-1], bf[:, 1:]                    # bf[l], bf[l+1]   (ncol, nlm)
+    bfl, bfr = bf[:-1], bf[1:]
 
     # ---- per-layer delta-Eddington two-stream coefficients ----
     fact = asym * asym
@@ -58,28 +61,23 @@ def two_rt_lw(ib, wc, asym, tau, es, bf, mbs):
         return (re_n, vd_n), (re_n, vd_n, vu_l, prop)
 
     z = jnp.zeros(ncol)
-    layers = (rr.T, tr.T, sigu.T, sigd.T)              # (nlm, ncol) each → scan over layer axis
-    (_, _), (re_nl, vd_nl, vu_l, td_l) = lax.scan(_add, (z, z), layers)
-    # re/vd have nlm+1 entries (re[0]=vd[0]=0, then re[1..nlm] from the scan)
-    re = jnp.concatenate([z[None], re_nl], axis=0).T   # (ncol, nlm+1)
-    vd = jnp.concatenate([z[None], vd_nl], axis=0).T
-    vu = vu_l.T                                        # (ncol, nlm)
-    td = td_l.T
+    _, (re, vd, vu, td) = lax.scan(
+        _add, (z, z), (rr, tr, sigu, sigd), unroll=VERTICAL_UNROLL,
+    )
 
-    # ---- 2. fluxes, bottom → up (carry fu[l]) ----
-    fu_sfc = es[:, ibms] * bf[:, nlm]                  # fu at the surface level (index nlm)
-    # iterate l = nlm .. 1: fd[l]=re[l]fu[l]+vd[l]; fu[l-1]=tr[l-1] fu[l] td[l-1] + vu[l-1]
-    def _flux(fu_l, idx):
-        # idx = l-1 (0-based layer index for tr/td/vu), l = idx+1
-        l = idx + 1
-        fd_l = re[:, l] * fu_l + vd[:, l]
-        fu_lm1 = tr[:, idx] * fu_l * td[:, idx] + vu[:, idx]
-        return fu_lm1, (fd_l, fu_lm1)
+    # Upward surface flux starts the bottom-to-top sweep. Each stored re and
+    # vd applies at the lower face of its layer, as in the adding recurrence.
+    fu_sfc = es[ibms] * bf[nlm]
 
-    idxs = jnp.arange(nlm - 1, -1, -1)                 # nlm-1 .. 0  (l = nlm .. 1)
-    _, (fd_desc, fu_desc) = lax.scan(_flux, fu_sfc, idxs)
-    # fd_desc[k] = fd at level nlm-k → reversed gives levels 1..nlm; fu_desc[k] = fu at level nlm-1-k.
-    fd_top = jnp.zeros((ncol, 1))                       # fd[0] = 0 (top boundary)
-    fd = jnp.concatenate([fd_top, fd_desc[::-1].T], axis=1)           # (ncol, nlm+1)
-    fu = jnp.concatenate([fu_desc[::-1].T, fu_sfc[:, None]], axis=1)  # (ncol, nlm+1)
+    def _flux(fu_below, layer):
+        re_below, vd_below, tr_layer, td_layer, vu_layer = layer
+        fd_below = re_below * fu_below + vd_below
+        fu_above = tr_layer * fu_below * td_layer + vu_layer
+        return fu_above, (fd_below, fu_above)
+
+    _, (downward, upward) = lax.scan(
+        _flux, fu_sfc, (re, vd, tr, td, vu), reverse=True, unroll=VERTICAL_UNROLL,
+    )
+    fd = jnp.concatenate((z[None, :], downward), axis=0)
+    fu = jnp.concatenate((upward, fu_sfc[None, :]), axis=0)
     return fu, fd

@@ -81,7 +81,7 @@ def test_zlinterp():
     grid_src = np.sort(rng.uniform(0.0, 10000.0, 30))
     var_src = rng.standard_normal(30)
     grid_out = np.sort(rng.uniform(-500.0, 11000.0, 50))   # straddles both ends -> zero-fill exercised
-    got = np.asarray(zlinterp(1, grid_out.size, grid_src.size, jnp.asarray(grid_out)[None, :], jnp.asarray(grid_src)[None, :], jnp.asarray(var_src)[None, :]))[0]
+    got = np.asarray(zlinterp(1, grid_out.size, grid_src.size, jnp.asarray(grid_out)[:, None], jnp.asarray(grid_src)[:, None], jnp.asarray(var_src)[:, None]))[:, 0]
     ref = _zlinterp_ref(grid_out, grid_src, var_src)
     assert np.max(np.abs(got - ref)) < 1e-12, f"zlinterp mismatch {np.max(np.abs(got-ref)):.2e}"
     # Zero-fill below/above the source range.
@@ -122,9 +122,9 @@ def test_lin_interp_between_grids():
             continue
         cur_val = rng.standard_normal(len(cur_alt))
         tgt = np.concatenate([rng.uniform(-200.0, 5200.0, 30), cur_alt])  # in-range + clamp + exact-match
-        got = np.asarray(call_jax(lin_interp_between_grids, 1, tgt.size, cur_alt.size, tgt[None, :], cur_alt[None, :], cur_val[None, :]))
-        assert got.shape == (1, tgt.size)
+        got = np.asarray(call_jax(lin_interp_between_grids, 1, tgt.size, cur_alt.size, tgt[:, None], cur_alt[:, None], cur_val[:, None]))
+        assert got.shape == (tgt.size, 1)
         ref = _lin_interp_between_grids_ref(tgt, cur_alt, cur_val)
-        worst = max(worst, float(np.max(np.abs(got[0] - ref))))
+        worst = max(worst, float(np.max(np.abs(got[:, 0] - ref))))
     assert worst < 1e-12, f"lin_interp_between_grids mismatch {worst:.2e}"
     print(f"  lin_interp_between_grids: matches literal Fortran loop (clamp+exact-match), worst {worst:.1e}  PASS")

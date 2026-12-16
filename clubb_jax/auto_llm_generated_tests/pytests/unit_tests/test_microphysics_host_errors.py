@@ -18,7 +18,7 @@ from clubb_jax.src.Microphys import advance_microphys_module
 def test_fatal_column_respects_source_host_debug_guard(monkeypatch, boundary, debug_level):
     # Inject only kernel returns: the real host routine must propagate a
     # per-column error at debug=-1 and stop at the source boundary at debug=0.
-    values = jnp.zeros((2, 3))
+    values = jnp.zeros((3, 2))
     state = defaultdict(lambda: values)
     stats = SimpleNamespace(update=lambda *args: stats)
     state.update(

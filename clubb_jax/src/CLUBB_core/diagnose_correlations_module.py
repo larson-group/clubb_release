@@ -102,7 +102,7 @@ def diagnose_corr(n_variables, sqrt_sigma2_on_mu2_ip,
     del sqrt_sigma2_on_mu2_ip
 
     # calculate all square roots
-    s_1j = _safe_corr_sqrt(1.0 - corr_matrix_approx[:, 0] ** 2)
+    s_1j = _safe_corr_sqrt(1.0 - corr_matrix_approx[0, :] ** 2)
     f_ij = jnp.clip(
         corr_matrix_prescribed,
         -max_mag_correlation,
@@ -110,12 +110,12 @@ def diagnose_corr(n_variables, sqrt_sigma2_on_mu2_ip,
     )
     diagnosed = (
         # formula (15) in the ref. paper (Larson et al. (2011))
-        corr_matrix_approx[:, 0, None] * corr_matrix_approx[:, 0][None, :]
-        + f_ij * s_1j[:, None] * s_1j[None, :]
+        corr_matrix_approx[None, 0, :] * corr_matrix_approx[0, :][:, None]
+        + f_ij * s_1j[None, :] * s_1j[:, None]
     )
 
-    rows = jnp.arange(n_variables)[:, None]
-    cols = jnp.arange(n_variables)[None, :]
+    rows = jnp.arange(n_variables)[None, :]
+    cols = jnp.arange(n_variables)[:, None]
     mask = (rows > cols) & (cols >= 1) & (cols <= n_variables - 2)
     return jnp.where(mask, diagnosed, corr_matrix_approx)
 
@@ -265,8 +265,8 @@ def calc_cholesky_corr_mtx_approx(n_variables, iiPDF_w, corr_matrix):
     # keeps that as an explicit concrete helper rather than adding host-side
     # side effects to this jittable routine.
     # Set lower triangle to zero for conformity
-    rows = jnp.arange(n_variables)[:, None]
-    cols = jnp.arange(n_variables)[None, :]
+    rows = jnp.arange(n_variables)[None, :]
+    cols = jnp.arange(n_variables)[:, None]
     corr_mtx_approx = jnp.where(rows < cols, 0.0, corr_mtx_approx)
     return corr_cholesky_mtx, corr_mtx_approx
 
@@ -303,8 +303,8 @@ def setup_corr_cholesky_mtx(n_variables, corr_matrix):
     # calculate transposed correlation cholesky matrix; ref 1 formula 10
 
     # initialize matrix to zero
-    rows = jnp.arange(n_variables)[:, None]
-    cols = jnp.arange(n_variables)[None, :]
+    rows = jnp.arange(n_variables)[None, :]
+    cols = jnp.arange(n_variables)[:, None]
     # initialize upper triangle and diagonal to one
     corr_cholesky_mtx_t = jnp.where(rows >= cols, 1.0, 0.0)
 
@@ -312,13 +312,13 @@ def setup_corr_cholesky_mtx(n_variables, corr_matrix):
     for j in range(1, n_variables):
         diag_value = 1.0
         for i in range(j):
-            diag_value = diag_value * s[j, i]
+            diag_value = diag_value * s[i, j]
         corr_cholesky_mtx_t = corr_cholesky_mtx_t.at[j, j].set(diag_value)
 
     # set first row
     for j in range(1, n_variables):
-        corr_cholesky_mtx_t = corr_cholesky_mtx_t.at[j, 0].set(
-            corr_matrix[j, 0]
+        corr_cholesky_mtx_t = corr_cholesky_mtx_t.at[0, j].set(
+            corr_matrix[0, j]
         )
 
     # set upper triangle
@@ -326,9 +326,9 @@ def setup_corr_cholesky_mtx(n_variables, corr_matrix):
         for j in range(i + 1, n_variables):
             upper_value = 1.0
             for k in range(i):
-                upper_value = upper_value * s[j, k]
-            upper_value = upper_value * corr_matrix[j, i]
-            corr_cholesky_mtx_t = corr_cholesky_mtx_t.at[j, i].set(upper_value)
+                upper_value = upper_value * s[k, j]
+            upper_value = upper_value * corr_matrix[i, j]
+            corr_cholesky_mtx_t = corr_cholesky_mtx_t.at[i, j].set(upper_value)
 
     return corr_cholesky_mtx_t
 
@@ -361,7 +361,7 @@ def cholesky_to_corr_mtx_approx(n_variables, corr_cholesky_mtx_t=None):
         corr_cholesky_mtx_t = n_variables
     else:
         del n_variables
-    corr_matrix_approx = corr_cholesky_mtx_t @ corr_cholesky_mtx_t.T
+    corr_matrix_approx = (corr_cholesky_mtx_t.T @ corr_cholesky_mtx_t)
     return corr_matrix_approx
 
 
@@ -385,7 +385,7 @@ def corr_array_assertion_checks(n_variables, corr_array=None):
     """
     if corr_array is None:
         corr_array = n_variables
-        n_variables = np.asarray(corr_array).shape[0]
+        n_variables = np.asarray(corr_array).shape[-1]
 
     corr_array = np.asarray(corr_array, dtype=np.float64)
     off_diagonal = corr_array[~np.eye(n_variables, dtype=bool)]
@@ -393,7 +393,7 @@ def corr_array_assertion_checks(n_variables, corr_array=None):
         np.all(np.abs(off_diagonal) <= max_mag_correlation)
     )
     diagonal_is_one = bool(
-        np.all(np.abs(np.diagonal(corr_array) - 1.0) <= 1.0e-6)
+        np.all(np.abs((np.diagonal(corr_array)).T - 1.0) <= 1.0e-6)
     )
     l_corr_array_valid = off_diagonal_in_range and diagonal_is_one
     return l_corr_array_valid
@@ -423,19 +423,19 @@ def rearrange_corr_array(pdf_dim, iiPDF_w, corr_array):
           corr_array_swapped   ! Swapped correlation matrix
     """
     w_idx = int(iiPDF_w) - 1
-    swap_array = corr_array[:, 0]
+    swap_array = corr_array[0, :]
 
     corr_array_swapped = corr_array
-    corr_array_swapped = corr_array_swapped.at[:w_idx + 1, 0].set(
-        corr_array[w_idx, w_idx::-1]
+    corr_array_swapped = corr_array_swapped.at[0, :w_idx + 1].set(
+        corr_array[w_idx::-1, w_idx]
     )
-    corr_array_swapped = corr_array_swapped.at[w_idx + 1:pdf_dim, 0].set(
-        corr_array[w_idx + 1:pdf_dim, w_idx]
+    corr_array_swapped = corr_array_swapped.at[0, w_idx + 1:pdf_dim].set(
+        corr_array[w_idx, w_idx + 1:pdf_dim]
     )
-    corr_array_swapped = corr_array_swapped.at[w_idx, :w_idx + 1].set(
+    corr_array_swapped = corr_array_swapped.at[:w_idx + 1, w_idx].set(
         swap_array[w_idx::-1]
     )
-    corr_array_swapped = corr_array_swapped.at[w_idx + 1:pdf_dim, w_idx].set(
+    corr_array_swapped = corr_array_swapped.at[w_idx, w_idx + 1:pdf_dim].set(
         swap_array[w_idx + 1:pdf_dim]
     )
     return corr_array_swapped

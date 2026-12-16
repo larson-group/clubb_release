@@ -10,7 +10,7 @@ NG, NZ = 2, 8
 
 
 def test_responder_zero_cov_gaussian():
-    sh = (NG, NZ)
+    sh = (NZ, NG)
     rng = np.random.default_rng(2)
     xm = rng.uniform(285, 305, sh); xp2 = rng.uniform(0.05, 1, sh)
     Skx = rng.uniform(-2, 2, sh); wp2 = rng.uniform(0.05, 2, sh)

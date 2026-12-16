@@ -14,16 +14,16 @@ _PFTOL = np.array([0.005])
 
 
 def _run(hmm, mf, pf, pf1, pf2, ratio, omicron, zeta, thl1, thl2, hmp2=None):
-    hmm = np.array([[hmm]]); mf = np.array([[mf]]); pf = np.array([[pf]])
-    pf1 = np.array([[pf1]]); pf2 = np.array([[pf2]])
-    thl1 = np.array([[thl1]]); thl2 = np.array([[thl2]])
+    hmm = (np.array([[hmm]])).T; mf = (np.array([[mf]])).T; pf = (np.array([[pf]])).T
+    pf1 = (np.array([[pf1]])).T; pf2 = (np.array([[pf2]])).T
+    thl1 = (np.array([[thl1]])).T; thl2 = (np.array([[thl2]])).T
     if hmp2 is None:
         hmp2 = ((ratio + 1.0) / pf - 1.0) * hmm ** 2     # consistent overall variance
     else:
-        hmp2 = np.array([[hmp2]])
+        hmp2 = (np.array([[hmp2]])).T
     out = call_jax(calc_comp_mu_sigma_hm, hmm, hmp2, np.full_like(hmm, ratio), mf, pf, pf1, pf2,
                                 _HM_TOL, _PFTOL, thl1, thl2, omicron, zeta)
-    s = lambda x: float(np.asarray(x).ravel()[0])
+    s = lambda x: float(np.asarray(x).ravel(order='F')[0])
     return [s(x) for x in out], s(hmm), s(mf), s(pf1), s(pf2), s(hmp2)
 
 
@@ -111,15 +111,15 @@ def test_single_component_branches():
 
 def _rico_like_pdf_inputs():
     """A small (1,2)-shaped rico-like state with two saturated/precip levels."""
-    chi_1 = np.array([[1.0e-4, 2.0e-4]])
-    chi_2 = np.array([[-3.0e-5, 5.0e-5]])
-    sc1 = np.array([[2.0e-4, 1.0e-4]]); sc2 = np.array([[3.0e-4, 2.0e-4]])
-    se1 = np.array([[1.5e-4, 1.0e-4]]); se2 = np.array([[2.0e-4, 1.5e-4]])
-    thl_1 = np.array([[298.0, 297.5]]); thl_2 = np.array([[298.4, 297.9]])
-    mf = np.array([[0.3, 0.4]])
-    pf1 = np.array([[0.06, 0.05]]); pf2 = np.array([[0.02, 0.03]])
+    chi_1 = (np.array([[1.0e-4, 2.0e-4]])).T
+    chi_2 = (np.array([[-3.0e-5, 5.0e-5]])).T
+    sc1 = (np.array([[2.0e-4, 1.0e-4]])).T; sc2 = (np.array([[3.0e-4, 2.0e-4]])).T
+    se1 = (np.array([[1.5e-4, 1.0e-4]])).T; se2 = (np.array([[2.0e-4, 1.5e-4]])).T
+    thl_1 = (np.array([[298.0, 297.5]])).T; thl_2 = (np.array([[298.4, 297.9]])).T
+    mf = (np.array([[0.3, 0.4]])).T
+    pf1 = (np.array([[0.06, 0.05]])).T; pf2 = (np.array([[0.02, 0.03]])).T
     pf = mf * pf1 + (1 - mf) * pf2
-    rrm = np.array([[5.0e-6, 1.0e-5]]); Nrm = np.array([[3.0e4, 6.0e4]])
+    rrm = (np.array([[5.0e-6, 1.0e-5]])).T; Nrm = (np.array([[3.0e4, 6.0e4]])).T
     return chi_1, chi_2, sc1, sc2, se1, se2, thl_1, thl_2, mf, pf, pf1, pf2, rrm, Nrm
 
 
@@ -127,32 +127,32 @@ def test_compute_mean_stdev_columns():
     """The stacked arrays reproduce: chi/eta/w pass-through, Ncn (const & varying), and the
     hydrometeor columns equal the standalone calc_comp_mu_sigma_hm."""
     (chi_1, chi_2, sc1, sc2, se1, se2, thl_1, thl_2, mf, pf, pf1, pf2, rrm, Nrm) = _rico_like_pdf_inputs()
-    w_1 = np.array([[0.4, -0.2]]); w_2 = np.array([[-0.1, 0.3]])
-    sw1 = np.array([[0.5, 0.6]]); sw2 = np.array([[0.3, 0.4]])
+    w_1 = (np.array([[0.4, -0.2]])).T; w_2 = (np.array([[-0.1, 0.3]])).T
+    sw1 = (np.array([[0.5, 0.6]])).T; sw2 = (np.array([[0.3, 0.4]])).T
     rr_ratio, Nr_ratio, omicron, zeta = 1.25, 1.25, 0.5, 0.0
     Nr_tol = _HM_TOL / ((4.0 / 3.0) * np.pi * 1000.0 * (5.0e-3) ** 3)
     hmp2_rr = ((rr_ratio + 1.0) / pf - 1.0) * rrm ** 2
     hmp2_Nr = ((Nr_ratio + 1.0) / pf - 1.0) * Nrm ** 2
 
     # --- Non-constant Ncn variant (so the Ncn column exercises sqrt(ratio)*Ncnm) ---
-    Ncnm = np.array([[1.0e8, 2.0e8]]); Ncnp2_on_Ncnm2 = 0.36
+    Ncnm = (np.array([[1.0e8, 2.0e8]])).T; Ncnp2_on_Ncnm2 = 0.36
     mu1, mu2, sig1, sig2, hm1, hm2, s2m2_1, s2m2_2 = call_jax(compute_mean_stdev,
         chi_1, chi_2, sc1, sc2, se1, se2, Ncnm, Ncnp2_on_Ncnm2, False,
         [(rrm, hmp2_rr, rr_ratio, _HM_TOL), (Nrm, hmp2_Nr, Nr_ratio, Nr_tol)],
         thl_1, thl_2, mf, pf, pf1, pf2, _PFTOL, omicron, zeta,
         w_1=w_1, w_2=w_2, stdev_w_1=sw1, stdev_w_2=sw2)
-    assert mu1.shape == chi_1.shape + (6,), mu1.shape
+    assert mu1.shape == (6,) + chi_1.shape, mu1.shape
     # chi / eta / w pass-through
-    np.testing.assert_array_equal(mu1[..., IIPDF_CHI], chi_1)
-    np.testing.assert_array_equal(mu2[..., IIPDF_CHI], chi_2)
-    np.testing.assert_array_equal(mu1[..., IIPDF_ETA], np.zeros_like(chi_1))
-    np.testing.assert_array_equal(sig1[..., IIPDF_ETA], se1)
-    np.testing.assert_array_equal(mu1[..., IIPDF_W], w_1)
-    np.testing.assert_array_equal(sig2[..., IIPDF_W], sw2)
+    np.testing.assert_array_equal(mu1[IIPDF_CHI, ...], chi_1)
+    np.testing.assert_array_equal(mu2[IIPDF_CHI, ...], chi_2)
+    np.testing.assert_array_equal(mu1[IIPDF_ETA, ...], np.zeros_like(chi_1))
+    np.testing.assert_array_equal(sig1[IIPDF_ETA, ...], se1)
+    np.testing.assert_array_equal(mu1[IIPDF_W, ...], w_1)
+    np.testing.assert_array_equal(sig2[IIPDF_W, ...], sw2)
     # Ncn (varying): mu = Ncnm, sigma = sqrt(ratio)*Ncnm, ratio = Ncnp2_on_Ncnm2
-    np.testing.assert_allclose(mu1[..., IIPDF_NCN], Ncnm, rtol=0, atol=0)
-    np.testing.assert_allclose(sig1[..., IIPDF_NCN], np.sqrt(Ncnp2_on_Ncnm2) * Ncnm, rtol=1e-14)
-    np.testing.assert_allclose(s2m2_1[..., IIPDF_NCN], Ncnp2_on_Ncnm2, rtol=1e-14)
+    np.testing.assert_allclose(mu1[IIPDF_NCN, ...], Ncnm, rtol=0, atol=0)
+    np.testing.assert_allclose(sig1[IIPDF_NCN, ...], np.sqrt(Ncnp2_on_Ncnm2) * Ncnm, rtol=1e-14)
+    np.testing.assert_allclose(s2m2_1[IIPDF_NCN, ...], Ncnp2_on_Ncnm2, rtol=1e-14)
     # hydrometeor columns == standalone calc_comp_mu_sigma_hm
     for j, (hmm, hmp2, ratio, tol) in enumerate(
             [(rrm, hmp2_rr, rr_ratio, _HM_TOL), (Nrm, hmp2_Nr, Nr_ratio, Nr_tol)]):
@@ -160,17 +160,17 @@ def test_compute_mean_stdev_columns():
             hmm, hmp2, np.full_like(rrm, ratio), mf, pf, pf1, pf2, tol, _PFTOL,
             thl_1, thl_2, omicron, zeta)
         iv = IIPDF_NCN + 1 + j
-        np.testing.assert_allclose(mu1[..., iv], m1, rtol=0, atol=0)
-        np.testing.assert_allclose(sig2[..., iv], s2, rtol=0, atol=0)
-        np.testing.assert_allclose(s2m2_1[..., iv], r1, rtol=0, atol=0)
+        np.testing.assert_allclose(mu1[iv, ...], m1, rtol=0, atol=0)
+        np.testing.assert_allclose(sig2[iv, ...], s2, rtol=0, atol=0)
+        np.testing.assert_allclose(s2m2_1[iv, ...], r1, rtol=0, atol=0)
 
     # --- Constant Ncn (l_const_Nc_in_cloud=True): sigma_Ncn = 0 ---
     mu1c, _, sig1c, _, _, _, s2m2_1c, _ = call_jax(compute_mean_stdev,
         chi_1, chi_2, sc1, sc2, se1, se2, Ncnm, 0.0, True,
         [(rrm, hmp2_rr, rr_ratio, _HM_TOL), (Nrm, hmp2_Nr, Nr_ratio, Nr_tol)],
         thl_1, thl_2, mf, pf, pf1, pf2, _PFTOL, omicron, zeta)
-    np.testing.assert_array_equal(sig1c[..., IIPDF_NCN], np.zeros_like(chi_1))
-    np.testing.assert_array_equal(s2m2_1c[..., IIPDF_NCN], np.zeros_like(chi_1))
+    np.testing.assert_array_equal(sig1c[IIPDF_NCN, ...], np.zeros_like(chi_1))
+    np.testing.assert_array_equal(s2m2_1c[IIPDF_NCN, ...], np.zeros_like(chi_1))
     print("  compute_mean_stdev: chi/eta/w pass-through, Ncn (const+varying), hydromet==calc_comp  PASS")
 
 
@@ -182,7 +182,7 @@ def test_norm_transform_matches_L2N():
     Nr_tol = _HM_TOL / ((4.0 / 3.0) * np.pi * 1000.0 * (5.0e-3) ** 3)
     hmp2_rr = ((rr_ratio + 1.0) / pf - 1.0) * rrm ** 2
     hmp2_Nr = ((Nr_ratio + 1.0) / pf - 1.0) * Nrm ** 2
-    Ncnm = np.array([[1.0e8, 2.0e8]]); ratio_Ncn = 0.36
+    Ncnm = (np.array([[1.0e8, 2.0e8]])).T; ratio_Ncn = 0.36
     args = call_jax(compute_mean_stdev,
         chi_1, chi_2, sc1, sc2, se1, se2, Ncnm, ratio_Ncn, False,
         [(rrm, hmp2_rr, rr_ratio, _HM_TOL), (Nrm, hmp2_Nr, Nr_ratio, Nr_tol)],
@@ -192,12 +192,12 @@ def test_norm_transform_matches_L2N():
         mu1, mu2, sig1, sig2, s2m2_1, s2m2_2, Ncnm, hm1, hm2, [_HM_TOL, Nr_tol], False)
     # chi/eta/w unchanged
     for iv in (IIPDF_CHI, IIPDF_ETA, IIPDF_W):
-        np.testing.assert_array_equal(mu1_n[..., iv], mu1[..., iv])
-        np.testing.assert_array_equal(sig1_n[..., iv], sig1[..., iv])
+        np.testing.assert_array_equal(mu1_n[iv, ...], mu1[iv, ...])
+        np.testing.assert_array_equal(sig1_n[iv, ...], sig1[iv, ...])
     # Ncn + hydrometeors: mean_L2N / stdev_L2N of the linear moments
     for iv in (IIPDF_NCN, IIPDF_NCN + 1, IIPDF_NCN + 2):
-        exp_mu = mean_L2N(np.maximum(np.abs(mu1[..., iv]), 1e-30), s2m2_1[..., iv])
-        exp_sig = stdev_L2N(s2m2_1[..., iv])
-        np.testing.assert_allclose(mu1_n[..., iv], exp_mu, rtol=0, atol=0)
-        np.testing.assert_allclose(sig1_n[..., iv], exp_sig, rtol=0, atol=0)
+        exp_mu = mean_L2N(np.maximum(np.abs(mu1[iv, ...]), 1e-30), s2m2_1[iv, ...])
+        exp_sig = stdev_L2N(s2m2_1[iv, ...])
+        np.testing.assert_allclose(mu1_n[iv, ...], exp_mu, rtol=0, atol=0)
+        np.testing.assert_allclose(sig1_n[iv, ...], exp_sig, rtol=0, atol=0)
     print("  norm_transform_mean_stdev: chi/eta/w unchanged, Ncn+hydromet == mean_L2N/stdev_L2N  PASS")

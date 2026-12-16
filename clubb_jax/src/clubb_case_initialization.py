@@ -86,15 +86,15 @@ def _initialize_em_profile(runtype: str, gr, um: np.ndarray):
     """Mirror initialize_clubb() case-based em setup from Fortran."""
     runtype = str(runtype).strip()
     zm = gr.zm
-    ngrdcol, nzm = zm.shape
-    em = np.full((ngrdcol, nzm), em_min, dtype=np.float64)
+    nzm, ngrdcol = zm.shape
+    em = np.full((nzm, ngrdcol), em_min, dtype=np.float64)
     um_out = um.copy()
 
     def _set_cloud_top_profile(cloud_top: float, em_max_val: float):
         e = np.where(zm < cloud_top, em_max_val, em_min)
         if nzm > 1:
-            e[:, 0] = e[:, 1]
-        e[:, -1] = em_min
+            e[0, :] = e[1, :]
+        e[-1, :] = em_min
         return e
 
     em_min_cases = {"bomex", "ekman", "atex_long", "arm"}
@@ -118,7 +118,7 @@ def _initialize_em_profile(runtype: str, gr, um: np.ndarray):
 
     if runtype in em_one_topmin_cases:
         em[:, :] = 1.0
-        em[:, -1] = em_min
+        em[-1, :] = em_min
     elif runtype in em_min_cases:
         em[:, :] = em_min
     elif runtype == "atex":
@@ -132,21 +132,21 @@ def _initialize_em_profile(runtype: str, gr, um: np.ndarray):
     elif runtype == "jun25_altocu":
         em[:, :] = 0.01
         if nzm > 1:
-            em[:, 0] = em[:, 1]
-        em[:, -1] = em_min
+            em[0, :] = em[1, :]
+        em[-1, :] = em_min
     elif runtype in em_point1_topmin_cases:
         em[:, :] = 0.1
-        em[:, -1] = em_min
+        em[-1, :] = em_min
     elif runtype == "gabls2":
         cloud_top = 800.0
         em = np.where(zm < cloud_top, 0.5 * (1.0 - (zm / cloud_top)), em_min)
         if nzm > 1:
-            em[:, 0] = em[:, 1]
-        em[:, -1] = em_min
+            em[0, :] = em[1, :]
+        em[-1, :] = em_min
     elif runtype == "gabls3_night":
         em[:, :] = 1.0
     elif runtype == "coriolis_test":
-        depth = (zm[:, -1] - zm[:, 0])[:, None]
+        depth = (zm[-1, :] - zm[0, :])[None, :]
         em = np.sin(np.pi * zm / depth) * (w_tol**2) * 6.0
 
     return em, um_out
@@ -168,7 +168,7 @@ def _initialize_turbulence_state(runtype: str, gr, dt_main: float,
         up2 = (3.0 / 3.0) * em + w_tol_sqd
         vp2 = (2.0 / 3.0) * em + w_tol_sqd
         em = em + 1.5 * w_tol_sqd
-        upwp = 0.5 * dt_main * fcor_y[:, None] * (up2 - wp2)
+        upwp = 0.5 * dt_main * fcor_y[None, :] * (up2 - wp2)
 
     return em, wp2, up2, vp2, upwp, um_adj
 
@@ -443,7 +443,7 @@ def init_clubb_case(namelist_path: str) -> dict:
                 f"zt grid file {zt_grid_path} has {zt_levels.size} levels; "
                 f"expected nzmax-1={expected}."
             )
-        thermodynamic_heights = np.tile(zt_levels[None, :], (ngrdcol, 1))
+        thermodynamic_heights = np.tile(zt_levels[:, None], (1, ngrdcol))
     elif grid_type == 3:
         if zt_grid_fname:
             raise ValueError("grid_type=3 requires zt_grid_fname to be empty.")
@@ -458,7 +458,7 @@ def init_clubb_case(namelist_path: str) -> dict:
                 f"zm grid file {zm_grid_path} has {zm_levels.size} levels; "
                 f"expected nzmax={expected}."
             )
-        momentum_heights = np.tile(zm_levels[None, :], (ngrdcol, 1))
+        momentum_heights = np.tile(zm_levels[:, None], (1, ngrdcol))
     else:
         raise ValueError(f"Unsupported grid_type: {grid_type}")
 
@@ -622,11 +622,11 @@ def init_clubb_case(namelist_path: str) -> dict:
     # The value of rtm at the surface is output from the sounding, as long as
     # the initial sounding extends to the model surface. Otherwise rtm_sfc is
     # negative, so use rtm at the lowest level.
-    rv_sfc = np.where(rtm_sfc < 0.0, rtm[:, 0], rtm_sfc)
+    rv_sfc = np.where(rtm_sfc < 0.0, rtm[0, :], rtm_sfc)
     pd_sfc = p_sfc / (1.0 + ep2 * rv_sfc)
 
     p_dry_zm = p_in_Pa_zm / (1.0 + ep2 * rv_zm)
-    p_dry_zm[:, 0] = pd_sfc
+    p_dry_zm[0, :] = pd_sfc
     exner_dry_zm = (p_dry_zm / p0)**kappa
     th_dry_zm = thm_zm * (1.0 + ep2 * rv_zm)**kappa
     rho_dry_zm = p_dry_zm / (Rd * th_dry_zm * exner_dry_zm)
@@ -638,15 +638,15 @@ def init_clubb_case(namelist_path: str) -> dict:
     # ── 7. Subsidence / vertical wind ───────────────────────────────────
     if subs_type == 'omega[Pa/s]':
         wm_zt = -wm_zt / (grav * rho)
-        wm_zt[:, -1] = 0.0
+        wm_zt[-1, :] = 0.0
 
     wm_zm = np.array(zt2zm(nzm=nzm, nzt=nzt, ngrdcol=ngrdcol, gr=gr, azt=wm_zt), copy=True)
-    wm_zm[:, 0] = 0.0
-    wm_zm[:, -1] = 0.0
+    wm_zm[0, :] = 0.0
+    wm_zm[-1, :] = 0.0
 
     # ── 8. Initialize PDF and tunable parameters ────────────────────────
     clubb_params_all = init_clubb_params(total_param_sets, filename=namelist_path)
-    clubb_params = clubb_params_all[:ngrdcol]
+    clubb_params = clubb_params_all[:, :ngrdcol]
     pdf_params = init_pdf_params_py(nzt, ngrdcol)
     pdf_params_zm = init_pdf_params_py(nzm, ngrdcol)   # NB: Fortran uses nzm for pdf_params_zm
     pdf_implicit_coefs_terms = init_pdf_implicit_coefs_terms_api(nzt, ngrdcol, sclr_dim)
@@ -690,15 +690,15 @@ def init_clubb_case(namelist_path: str) -> dict:
         um_ref = um.copy()
         vm_ref = vm.copy()
     else:
-        um_ref = np.zeros((ngrdcol, nzt))
-        vm_ref = np.zeros((ngrdcol, nzt))
-    thlm_ref = np.zeros((ngrdcol, nzt))
-    rtm_ref = np.zeros((ngrdcol, nzt))
+        um_ref = np.zeros((nzt, ngrdcol))
+        vm_ref = np.zeros((nzt, ngrdcol))
+    thlm_ref = np.zeros((nzt, ngrdcol))
+    rtm_ref = np.zeros((nzt, ngrdcol))
 
     # Cloud properties
     nc0_in_cloud = float(cfg.get('nc0_in_cloud', Nc0_in_cloud))
     Nc_in_cloud = nc0_in_cloud / rho
-    cloud_frac = np.zeros((ngrdcol, nzt))
+    cloud_frac = np.zeros((nzt, ngrdcol))
     Ncm = np.where(rcm > 0, Nc_in_cloud, Nc_in_cloud * cloud_frac_min)
 
     # Resolve standalone output names once, before microphysics initialization
@@ -743,56 +743,53 @@ def init_clubb_case(namelist_path: str) -> dict:
     # permutation arrays are carried through compiled sampling calls.
     sampling_state = LatinHypercubeArrays(
         jnp.zeros(
-            (
-                parameters_microphys.lh_num_samples * parameters_microphys.lh_sequence_length,
-                pdf_dim + 2,
-            ),
+            (pdf_dim + 2, parameters_microphys.lh_num_samples * parameters_microphys.lh_sequence_length),
             dtype=jnp.int32,
         ),
         jnp.array(0, dtype=jnp.int32),
     )
-    # Keep a padded trailing extent for zero-species arrays because JAX kernels
-    # cannot index a physically empty axis. The logical *_dim values remain authoritative.
+    # Reserve one index on the species axis so kernels can trace zero-species cases.
+    # The logical *_dim values give the number of active species.
     hm_dim_transport = max(hydromet_dim, 1)
     l_mix_rat_hm = hm_metadata.l_mix_rat_hm if hydromet_dim else np.zeros((hm_dim_transport,), dtype=bool)
-    wphydrometp = np.zeros((ngrdcol, nzm, hm_dim_transport))
-    wp2hmp = np.zeros((ngrdcol, nzt, hm_dim_transport))
-    rtphmp_zt = np.zeros((ngrdcol, nzt, hm_dim_transport))
-    thlphmp_zt = np.zeros((ngrdcol, nzt, hm_dim_transport))
+    wphydrometp = np.zeros((hm_dim_transport, nzm, ngrdcol))
+    wp2hmp = np.zeros((hm_dim_transport, nzt, ngrdcol))
+    rtphmp_zt = np.zeros((hm_dim_transport, nzt, ngrdcol))
+    thlphmp_zt = np.zeros((hm_dim_transport, nzt, ngrdcol))
 
     sc_dim_transport = max(sclr_dim, 1)
     edsc_dim_transport = max(edsclr_dim, 1)
     sclr_tol = np.array(cfg.get('sclr_tol_nl', [])[:sclr_dim], dtype=np.float64)
     if len(sclr_tol) < sclr_dim:
         sclr_tol = np.pad(sclr_tol, (0, sclr_dim - len(sclr_tol)), constant_values=1e-8)
-    sclrm = np.zeros((ngrdcol, nzt, sc_dim_transport))
-    sclrp2 = np.zeros((ngrdcol, nzm, sc_dim_transport))
+    sclrm = np.zeros((sc_dim_transport, nzt, ngrdcol))
+    sclrp2 = np.zeros((sc_dim_transport, nzm, ngrdcol))
     if sclr_dim > 0:
-        sclrp2[:, :, :sclr_dim] = sclr_tol[:sclr_dim].reshape(1, 1, sclr_dim) ** 2
-    sclrp3 = np.zeros((ngrdcol, nzt, sc_dim_transport))
-    sclrprtp = np.zeros((ngrdcol, nzm, sc_dim_transport))
-    sclrpthlp = np.zeros((ngrdcol, nzm, sc_dim_transport))
-    sclrpthvp = np.zeros((ngrdcol, nzm, sc_dim_transport))
-    wpsclrp = np.zeros((ngrdcol, nzm, sc_dim_transport))
-    sclrm_forcing = jnp.zeros((ngrdcol, nzt, sc_dim_transport))
-    wpsclrp_sfc = jnp.zeros((ngrdcol, sc_dim_transport))
+        sclrp2[:sclr_dim, :, :] = sclr_tol[:sclr_dim, None, None] ** 2
+    sclrp3 = np.zeros((sc_dim_transport, nzt, ngrdcol))
+    sclrprtp = np.zeros((sc_dim_transport, nzm, ngrdcol))
+    sclrpthlp = np.zeros((sc_dim_transport, nzm, ngrdcol))
+    sclrpthvp = np.zeros((sc_dim_transport, nzm, ngrdcol))
+    wpsclrp = np.zeros((sc_dim_transport, nzm, ngrdcol))
+    sclrm_forcing = jnp.zeros((sc_dim_transport, nzt, ngrdcol))
+    wpsclrp_sfc = jnp.zeros((sc_dim_transport, ngrdcol))
 
-    edsclrm = np.zeros((ngrdcol, nzt, edsc_dim_transport))
-    edsclrm_forcing = jnp.zeros((ngrdcol, nzt, edsc_dim_transport))
-    wpedsclrp_sfc = jnp.zeros((ngrdcol, edsc_dim_transport))
+    edsclrm = np.zeros((edsc_dim_transport, nzt, ngrdcol))
+    edsclrm_forcing = jnp.zeros((edsc_dim_transport, nzt, ngrdcol))
+    wpedsclrp_sfc = jnp.zeros((edsc_dim_transport, ngrdcol))
 
     # Initialize scalar means from dedicated scalar sounding files.
     if sclr_dim > 0:
-        sclrm[:, :, :sclr_dim] = sclrm_snd
+        sclrm[:sclr_dim, :, :] = sclrm_snd
 
     if edsclr_dim > 0:
-        edsclrm[:, :, :edsclr_dim] = edsclrm_snd
+        edsclrm[:edsclr_dim, :, :] = edsclrm_snd
 
     # Testing of passive scalars (initialize_clubb_variables).
     if iisclr_thl > 0:
-        sclrm[:, :, iisclr_thl - 1] = thlm
+        sclrm[iisclr_thl - 1, :, :] = thlm
     if iiedsclr_thl > 0:
-        edsclrm[:, :, iiedsclr_thl - 1] = thlm
+        edsclrm[iiedsclr_thl - 1, :, :] = thlm
 
     # ── 11. Time controls ───────────────────────────────────────────────
     time_initial = float(cfg['time_initial'])
@@ -849,8 +846,8 @@ def init_clubb_case(namelist_path: str) -> dict:
             nzt=nzt,
             nzm=nzm,
             ngrdcol=ngrdcol,
-            zt=np.asarray(gr.zt[0, :]),
-            zm=np.asarray(gr.zm[0, :]),
+            zt=np.asarray(gr.zt[:, 0]),
+            zm=np.asarray(gr.zm[:, 0]),
             stats_tsamp=float(cfg['stats_tsamp']),
             stats_tout=float(cfg['stats_tout']),
             dt_main=dt_main,
@@ -885,7 +882,7 @@ def init_clubb_case(namelist_path: str) -> dict:
         # Setup 2D output of all subcolumns (if enabled). The source API also
         # defines SILHS coordinates when both sample-output flags are false.
         stats_writer, err_info = latin_hypercube_output_init_api(
-            nzt, gr.zt[0, :], pdf_dim, num_samples, hm_metadata,  # In
+            nzt, gr.zt[:, 0], pdf_dim, num_samples, hm_metadata,  # In
             stats_writer, err_info,                             # InOut
         )
         if err_info.is_fatal():
@@ -958,39 +955,39 @@ def init_clubb_case(namelist_path: str) -> dict:
         sclr_tol=sclr_tol,
         l_mix_rat_hm=l_mix_rat_hm,
         clubb_params=clubb_params,
-        # Prognostic zt (ngrdcol, nzt)
+        # Prognostic fields on thermodynamic levels (nzt, ngrdcol)
         um=um, vm=vm, thlm=thlm, rtm=rtm,
-        up3=np.zeros((ngrdcol, nzt)), vp3=np.zeros((ngrdcol, nzt)),
-        rtp3=np.zeros((ngrdcol, nzt)), thlp3=np.zeros((ngrdcol, nzt)),
-        wp3=np.zeros((ngrdcol, nzt)),
+        up3=np.zeros((nzt, ngrdcol)), vp3=np.zeros((nzt, ngrdcol)),
+        rtp3=np.zeros((nzt, ngrdcol)), thlp3=np.zeros((nzt, ngrdcol)),
+        wp3=np.zeros((nzt, ngrdcol)),
         p_in_Pa=p_in_Pa, exner=exner, rcm=rcm,
         cloud_frac=cloud_frac,
-        wp2thvp=np.zeros((ngrdcol, nzt)), wp2up=np.zeros((ngrdcol, nzt)),
-        wp2rtp=np.zeros((ngrdcol, nzt)), wp2thlp=np.zeros((ngrdcol, nzt)),
-        wpup2=np.zeros((ngrdcol, nzt)), wpvp2=np.zeros((ngrdcol, nzt)),
-        ice_supersat_frac=np.zeros((ngrdcol, nzt)),
-        um_pert=np.zeros((ngrdcol, nzt)), vm_pert=np.zeros((ngrdcol, nzt)),
-        # Prognostic zm (ngrdcol, nzm)
-        upwp=upwp, vpwp=np.zeros((ngrdcol, nzm)),
+        wp2thvp=np.zeros((nzt, ngrdcol)), wp2up=np.zeros((nzt, ngrdcol)),
+        wp2rtp=np.zeros((nzt, ngrdcol)), wp2thlp=np.zeros((nzt, ngrdcol)),
+        wpup2=np.zeros((nzt, ngrdcol)), wpvp2=np.zeros((nzt, ngrdcol)),
+        ice_supersat_frac=np.zeros((nzt, ngrdcol)),
+        um_pert=np.zeros((nzt, ngrdcol)), vm_pert=np.zeros((nzt, ngrdcol)),
+        # Prognostic fields on momentum levels (nzm, ngrdcol)
+        upwp=upwp, vpwp=np.zeros((nzm, ngrdcol)),
         up2=up2, vp2=vp2,
-        wprtp=np.zeros((ngrdcol, nzm)), wpthlp=np.zeros((ngrdcol, nzm)),
-        rtp2=np.full((ngrdcol, nzm), rt_tol**2),
-        thlp2=np.full((ngrdcol, nzm), thl_tol**2),
-        rtpthlp=np.zeros((ngrdcol, nzm)),
+        wprtp=np.zeros((nzm, ngrdcol)), wpthlp=np.zeros((nzm, ngrdcol)),
+        rtp2=np.full((nzm, ngrdcol), rt_tol**2),
+        thlp2=np.full((nzm, ngrdcol), thl_tol**2),
+        rtpthlp=np.zeros((nzm, ngrdcol)),
         wp2=wp2,
-        wpthvp=np.zeros((ngrdcol, nzm)), rtpthvp=np.zeros((ngrdcol, nzm)),
-        thlpthvp=np.zeros((ngrdcol, nzm)),
-        uprcp=np.zeros((ngrdcol, nzm)), vprcp=np.zeros((ngrdcol, nzm)),
-        rc_coef_zm=np.zeros((ngrdcol, nzm)),
-        wp4=np.zeros((ngrdcol, nzm)),
-        wp2up2=np.zeros((ngrdcol, nzm)), wp2vp2=np.zeros((ngrdcol, nzm)),
-        upwp_pert=np.zeros((ngrdcol, nzm)), vpwp_pert=np.zeros((ngrdcol, nzm)),
+        wpthvp=np.zeros((nzm, ngrdcol)), rtpthvp=np.zeros((nzm, ngrdcol)),
+        thlpthvp=np.zeros((nzm, ngrdcol)),
+        uprcp=np.zeros((nzm, ngrdcol)), vprcp=np.zeros((nzm, ngrdcol)),
+        rc_coef_zm=np.zeros((nzm, ngrdcol)),
+        wp4=np.zeros((nzm, ngrdcol)),
+        wp2up2=np.zeros((nzm, ngrdcol)), wp2vp2=np.zeros((nzm, ngrdcol)),
+        upwp_pert=np.zeros((nzm, ngrdcol)), vpwp_pert=np.zeros((nzm, ngrdcol)),
         # Forcing arrays
-        thlm_forcing=np.zeros((ngrdcol, nzt)), rtm_forcing=np.zeros((ngrdcol, nzt)),
-        um_forcing=np.zeros((ngrdcol, nzt)), vm_forcing=np.zeros((ngrdcol, nzt)),
-        wprtp_forcing=np.zeros((ngrdcol, nzm)), wpthlp_forcing=np.zeros((ngrdcol, nzm)),
-        rtp2_forcing=np.zeros((ngrdcol, nzm)), thlp2_forcing=np.zeros((ngrdcol, nzm)),
-        rtpthlp_forcing=np.zeros((ngrdcol, nzm)),
+        thlm_forcing=np.zeros((nzt, ngrdcol)), rtm_forcing=np.zeros((nzt, ngrdcol)),
+        um_forcing=np.zeros((nzt, ngrdcol)), vm_forcing=np.zeros((nzt, ngrdcol)),
+        wprtp_forcing=np.zeros((nzm, ngrdcol)), wpthlp_forcing=np.zeros((nzm, ngrdcol)),
+        rtp2_forcing=np.zeros((nzm, ngrdcol)), thlp2_forcing=np.zeros((nzm, ngrdcol)),
+        rtpthlp_forcing=np.zeros((nzm, ngrdcol)),
         # Meteorological profiles
         wm_zt=wm_zt, wm_zm=wm_zm,
         rho=rho, rho_zm=rho_zm,
@@ -999,21 +996,21 @@ def init_clubb_case(namelist_path: str) -> dict:
         invrs_rho_ds_zt=invrs_rho_ds_zt, invrs_rho_ds_zm=invrs_rho_ds_zm,
         thv_ds_zt=thv_ds_zt, thv_ds_zm=thv_ds_zm,
         thvm=thvm,
-        radht=np.zeros((ngrdcol, nzt)),
+        radht=np.zeros((nzt, ngrdcol)),
         # The source restart reader restores radht only. Fluxes and separate
         # heating caches retain these zeros until the next radiation update.
-        radht_SW=np.zeros((ngrdcol, nzt)),
-        radht_LW=np.zeros((ngrdcol, nzt)),
-        Frad=np.zeros((ngrdcol, nzm)),
-        Frad_SW=np.zeros((ngrdcol, nzm)),
-        Frad_LW=np.zeros((ngrdcol, nzm)),
-        Frad_SW_up=np.zeros((ngrdcol, nzm)),
-        Frad_LW_up=np.zeros((ngrdcol, nzm)),
-        Frad_SW_down=np.zeros((ngrdcol, nzm)),
-        Frad_LW_down=np.zeros((ngrdcol, nzm)),
-        rcm_mc=np.zeros((ngrdcol, nzt)),
-        thlm_mc=np.zeros((ngrdcol, nzt)),
-        rfrzm=np.zeros((ngrdcol, nzt)),
+        radht_SW=np.zeros((nzt, ngrdcol)),
+        radht_LW=np.zeros((nzt, ngrdcol)),
+        Frad=np.zeros((nzm, ngrdcol)),
+        Frad_SW=np.zeros((nzm, ngrdcol)),
+        Frad_LW=np.zeros((nzm, ngrdcol)),
+        Frad_SW_up=np.zeros((nzm, ngrdcol)),
+        Frad_LW_up=np.zeros((nzm, ngrdcol)),
+        Frad_SW_down=np.zeros((nzm, ngrdcol)),
+        Frad_LW_down=np.zeros((nzm, ngrdcol)),
+        rcm_mc=np.zeros((nzt, ngrdcol)),
+        thlm_mc=np.zeros((nzt, ngrdcol)),
+        rfrzm=np.zeros((nzt, ngrdcol)),
         # Reference profiles
         um_ref=um_ref, vm_ref=vm_ref,
         thlm_ref=thlm_ref, rtm_ref=rtm_ref,
@@ -1021,27 +1018,27 @@ def init_clubb_case(namelist_path: str) -> dict:
         # Hydromet
         wphydrometp=wphydrometp,
         wp2hmp=wp2hmp, rtphmp_zt=rtphmp_zt, thlphmp_zt=thlphmp_zt,
-        hydromet=np.zeros((ngrdcol, nzt, hydromet_dim)),
+        hydromet=np.zeros((hydromet_dim, nzt, ngrdcol)),
         hm_metadata=hm_metadata, pdf_dim=pdf_dim,
         silhs_config_flags=silhs_config_flags, vert_decorr_coef=vert_decorr_coef,
         sampling_state=sampling_state,
         corr_array_n_cloud=corr_array_n_cloud, corr_array_n_below=corr_array_n_below,
-        hydrometp2=jnp.zeros((ngrdcol, nzm, hydromet_dim)),
-        K_hm=jnp.zeros((ngrdcol, nzm, hydromet_dim)),
-        hydromet_vel_zt=jnp.zeros((ngrdcol, nzt, hydromet_dim)),
-        Nccnm=jnp.zeros((ngrdcol, nzt)),
-        rvm_mc=jnp.zeros((ngrdcol, nzt)),
-        wprtp_mc=jnp.zeros((ngrdcol, nzm)), wpthlp_mc=jnp.zeros((ngrdcol, nzm)),
-        rtp2_mc=jnp.zeros((ngrdcol, nzm)), thlp2_mc=jnp.zeros((ngrdcol, nzm)),
-        rtpthlp_mc=jnp.zeros((ngrdcol, nzm)),
-        X_nl_all_levs=np.zeros((ngrdcol, num_samples, nzt, pdf_dim)),
-        X_mixt_comp_all_levs=np.zeros((ngrdcol, num_samples, nzt), dtype=np.int32),
-        lh_rt_clipped=np.zeros((ngrdcol, num_samples, nzt)),
-        lh_thl_clipped=np.zeros((ngrdcol, num_samples, nzt)),
-        lh_rc_clipped=np.zeros((ngrdcol, num_samples, nzt)),
-        lh_rv_clipped=np.zeros((ngrdcol, num_samples, nzt)),
-        lh_Nc_clipped=np.zeros((ngrdcol, num_samples, nzt)),
-        lh_sample_point_weights=np.zeros((ngrdcol, num_samples, nzt)),
+        hydrometp2=jnp.zeros((hydromet_dim, nzm, ngrdcol)),
+        K_hm=jnp.zeros((hydromet_dim, nzm, ngrdcol)),
+        hydromet_vel_zt=jnp.zeros((hydromet_dim, nzt, ngrdcol)),
+        Nccnm=jnp.zeros((nzt, ngrdcol)),
+        rvm_mc=jnp.zeros((nzt, ngrdcol)),
+        wprtp_mc=jnp.zeros((nzm, ngrdcol)), wpthlp_mc=jnp.zeros((nzm, ngrdcol)),
+        rtp2_mc=jnp.zeros((nzm, ngrdcol)), thlp2_mc=jnp.zeros((nzm, ngrdcol)),
+        rtpthlp_mc=jnp.zeros((nzm, ngrdcol)),
+        X_nl_all_levs=np.zeros((pdf_dim, nzt, num_samples, ngrdcol)),
+        X_mixt_comp_all_levs=np.zeros((nzt, num_samples, ngrdcol), dtype=np.int32),
+        lh_rt_clipped=np.zeros((nzt, num_samples, ngrdcol)),
+        lh_thl_clipped=np.zeros((nzt, num_samples, ngrdcol)),
+        lh_rc_clipped=np.zeros((nzt, num_samples, ngrdcol)),
+        lh_rv_clipped=np.zeros((nzt, num_samples, ngrdcol)),
+        lh_Nc_clipped=np.zeros((nzt, num_samples, ngrdcol)),
+        lh_sample_point_weights=np.zeros((nzt, num_samples, ngrdcol)),
         # Scalars
         sclrm=sclrm, sclrp2=sclrp2, sclrp3=sclrp3,
         sclrprtp=sclrprtp, sclrpthlp=sclrpthlp, sclrpthvp=sclrpthvp,
@@ -1059,7 +1056,7 @@ def init_clubb_case(namelist_path: str) -> dict:
         sens_ht=float(cfg.get('sens_ht', 0.0)),
         latent_ht=float(cfg.get('latent_ht', 0.0)),
         # Output / diagnostic
-        thlprcp=np.zeros((ngrdcol, nzm)),
+        thlprcp=np.zeros((nzm, ngrdcol)),
     )
 
     from clubb_jax.src.CLUBB_core.hydromet_pdf_parameter_module import init_precip_fracs
@@ -1095,9 +1092,9 @@ def init_clubb_case(namelist_path: str) -> dict:
         input_netcdf.clubb_year = state['year']
         input_fields.l_soil_veg = radiation_parameters.l_soil_veg
         for name in ('em', 'tau_zm', 'Kh_zm', 'sigma_sqd_w'):
-            state[name] = jnp.zeros((ngrdcol, nzm))
+            state[name] = jnp.zeros((nzm, ngrdcol))
         for name in ('tau_zt', 'Kh_zt', 'sigma_sqd_w_zt'):
-            state[name] = jnp.zeros((ngrdcol, nzt))
+            state[name] = jnp.zeros((nzt, ngrdcol))
 
         try:
             (
@@ -1223,7 +1220,7 @@ def set_case_initial_conditions(
 
     Args:
         state: initialized driver fields and resources [InOut].
-        clubb_params_in: optional replacement (ngrdcol, nparams) matrix [In].
+        clubb_params_in: optional replacement (nparams, ngrdcol) matrix [In].
         batch_num: optional one-based logical runtime batch selector [In].
     """
     timer_start("set_case_initial_conditions")
@@ -1246,13 +1243,13 @@ def set_case_initial_conditions(
     if clubb_params_in is not None:
         if clubb_params_in.shape != initial_state['clubb_params'].shape:
             raise ValueError(
-                'clubb_params_in must match the initialized (ngrdcol,nparams) shape'
+                'clubb_params_in must match the initialized (nparams,ngrdcol) shape'
             )
         clubb_params = clubb_params_in
     elif batch_num is not None:
         batch_start = (batch_num - 1) * state['ngrdcol']
         batch_end = batch_start + state['ngrdcol']
-        clubb_params = initial_state['clubb_params_all'][batch_start:batch_end, :]
+        clubb_params = initial_state['clubb_params_all'][:, batch_start:batch_end]
     else:
         clubb_params = state['clubb_params']
 
@@ -1883,10 +1880,10 @@ def restart_clubb(
     if l_read_error:
         raise ValueError("Failed to read rtpthlp_mc for CLUBB restart")
 
-    wpthlp_sfc = wpthlp[:, 0]
-    wprtp_sfc = wprtp[:, 0]
-    upwp_sfc = upwp[:, 0]
-    vpwp_sfc = vpwp[:, 0]
+    wpthlp_sfc = wpthlp[0, :]
+    wprtp_sfc = wprtp[0, :]
+    upwp_sfc = upwp[0, :]
+    vpwp_sfc = vpwp[0, :]
 
     return (
         um, upwp, vm, vpwp, up2, vp2, rtm,

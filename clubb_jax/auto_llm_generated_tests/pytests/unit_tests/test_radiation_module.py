@@ -66,7 +66,7 @@ def test_radiation_schedule_can_toggle_between_calls(radiation_state):
         else:
             np.testing.assert_array_equal(state["radht"], previous)
         bank, slot = state["_jax_stats"].name_to_slot["radht"]
-        np.testing.assert_array_equal(state["_jax_stats"].nsamples[bank][slot], step)
+        np.testing.assert_array_equal(state["_jax_stats"].nsamples[bank][:, :, slot], step)
         previous = np.asarray(state["radht"]).copy()
 
 
@@ -102,9 +102,9 @@ def test_radiation_schedule_preserves_outputs_and_stats(radiation_state, l_rad_i
     for name, levels in (("radht", state["nzt"]), ("Frad", state["nzm"])):
         stats = state["_jax_stats"]
         bank, slot = stats.name_to_slot[name]
-        np.testing.assert_array_equal(stats.nsamples[bank][slot], int(l_sample))
+        np.testing.assert_array_equal(stats.nsamples[bank][:, :, slot], int(l_sample))
         np.testing.assert_array_equal(
-            stats.buffers[bank][slot], state[name] if l_sample else np.zeros((state["ngrdcol"], levels)),
+            stats.buffers[bank][:, :, slot], state[name] if l_sample else np.zeros((levels, state["ngrdcol"])),
         )
 
 
@@ -120,8 +120,8 @@ def test_soil_updates_use_incoming_fluxes_on_every_step(radiation_state, l_rad_i
         state[name] = jnp.full_like(state[name], value)
     before = {name: state[name] for name in SOIL_FIELDS}
     _, *expected = advance_soil_veg(
-        state["ngrdcol"], state["dt_main"], state["rho_zm"][:, 0],
-        state["Frad_SW_up"][:, 0], state["Frad_SW_down"][:, 0], state["Frad_LW_down"][:, 0],
+        state["ngrdcol"], state["dt_main"], state["rho_zm"][0, :],
+        state["Frad_SW_up"][..., 0, :], state["Frad_SW_down"][..., 0, :], state["Frad_LW_down"][..., 0, :],
         state["wpthlp_sfc"], state["wprtp_sfc"], state["p_sfc"], state["_jax_stats"],
         *(state[name] for name in SOIL_FIELDS),
     )

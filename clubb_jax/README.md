@@ -32,8 +32,9 @@ The [JAX maintenance skill](../.agents/skills/clubb-jax-maintenance/SKILL.md)
 owns the development workflow and source-correspondence checks.
 
 Numerical kernels expect JAX arrays for array-valued arguments. Convert NumPy arrays
-or Python sequences with `jnp.asarray(value)` before calling a kernel. Array
-axes retain the Fortran order: ordinary profiles use `(column, level)`.
+or Python sequences with `jnp.asarray(value)` before calling a kernel. Ordinary profiles use
+`(level, column)`, scalar fields use `(scalar, level, column)`, and tunable
+parameters use `(parameter, column)`. Each level holds all columns together.
 Initialization, file readers, constant construction and intentional precision
 casts retain their conversions.
 
@@ -63,8 +64,11 @@ run needs can substantially reduce its runtime. The default is
 `standard`, which provides broad output coverage.
 
 ```bash
-# Faster: retain a small set of important multi-column fields.
-./run_scripts/run_scm.py -jax -stats multi_col_stats arm
+# Retain 15 state and turbulence fields.
+./run_scripts/run_scm.py -jax -stats minimal_stats arm
+
+# Use the same 46 fields as the main Jenkins comparison.
+./run_scripts/run_scm.py -jax -stats essential_stats arm
 
 # Fastest: run without collecting or writing statistics.
 ./run_scripts/run_scm.py -jax -stats none arm
@@ -73,8 +77,9 @@ run needs can substantially reduce its runtime. The default is
 ./run_scripts/run_scm.py -jax -stats all arm
 ```
 
-`multi_col_stats` retains 15 central state and turbulence fields and is
-substantially faster than the default. `none` has the lowest overhead but
+`essential_stats` adds winds, scalars, mixing, microphysics, SILHS and
+radiation diagnostics to the fields in `minimal_stats`.
+`none` has the lowest overhead but
 produces no statistics output, so it is useful for timing rather than validating
 model results. `all` gives maximal output coverage at the highest cost.
 
@@ -86,7 +91,7 @@ more permissive, so use it only when a partial run is sufficient:
 
 ```bash
 ./run_scripts/run_scm.py -jax \
-  -stats multi_col_stats -debug 0 -max_iters 120 arm
+  -stats minimal_stats -debug 0 -max_iters 120 arm
 ```
 
 ### Precision
@@ -106,6 +111,12 @@ precision by about as much as the single-precision Fortran build does, but
 cases with KK microphysics, such as `dycoms2_rf02_do`, currently fail with
 NaNs. [`clubb_precision.py`](src/CLUBB_core/clubb_precision.py) describes
 which code keeps a fixed precision.
+
+Set `CLUBB_JAX_VERTICAL_UNROLL` before starting a model process to choose how
+many successive levels the compiler sees together in a vertical recurrence.
+All backends default to 1. Use a positive integer for a fixed number of
+levels or `full` for the entire loop. Larger values can reduce kernel
+launches and increase compilation time and memory use.
 
 ### Reusable case processes
 
@@ -324,7 +335,9 @@ report under `output/tests/jax_driver_test_results/`.
 
 ### Comparison Options
 
-The harness defaults to `standard`. Single-dash `run_scm.py` options
+The harness defaults to `standard`. Jenkins passes `-stats essential_stats`
+for the curated cases and P3 with SILHS. The varying-flag comparisons and
+the mutation test use `-stats minimal_stats`. Single-dash `run_scm.py` options
 such as `-stats`, `-debug`, `-max_iters`, and `-dt_main` are forwarded to both
 model runs, so JAX and Fortran use the same settings.
 As with a normal run, reducing the statistics registry or debug level can make
@@ -343,7 +356,7 @@ example, this runs two shortened cases in parallel with faster model settings:
 ```bash
 ./human_reviewed_tests/run_jax_vs_fortran_cases.py \
   -cases arm bomex -workers 2 \
-  -stats multi_col_stats -debug 0 -max_iters 120
+  -stats minimal_stats -debug 0 -max_iters 120
 ```
 
 `-bindiff_threshold` changes the numerical difference threshold and
@@ -358,11 +371,14 @@ Tests in this directory are sorted by review status:
 reviewed, and [`auto_llm_generated_tests/`](auto_llm_generated_tests/) holds
 agent-written tests that have not been reviewed yet.
 
+The `clubb_jax` Jenkins job runs the Fortran declaration check and the
+following pytest suites in its `Unit Tests` stage. Each suite reports
+results separately.
+
 The human-reviewed
 [`test_file_name_parity.py`](human_reviewed_tests/test_file_name_parity.py)
 checks that every file under `clubb_jax/src/` mirrors a same-named Fortran file
-under `src/`; it lists each mismatch and has its own "File-name parity" stage
-in the `clubb_jax` Jenkins job. It needs only pytest from the JAX environment:
+under `src/` and lists each mismatch. It needs only pytest from the JAX environment.
 
 ```bash
 python3 clubb_jax/run_jax.py -profile=cpu -init_env
@@ -374,7 +390,7 @@ The human-reviewed
 compares `fill_holes_vertical` with the Fortran routine for every
 `fill_holes_type`, on constructed hole scenarios and random fields, and
 checks `fill_holes_wp2_from_horz_tke` the same way. It needs
-the Python API build and has its own "JAX vs Fortran hole filling" stage:
+the Python API build.
 
 ```bash
 ./compile.py -debug -python
@@ -382,8 +398,8 @@ bash human_reviewed_tests/run_pytests.sh -jax_f2py_human_reviewed
 ```
 
 Generated focused checks live in `auto_llm_generated_tests/pytests/unit_tests/`.
-The `clubb_jax` Jenkins stage "Auto-LLM-generated JAX pytests" runs them in the
-JAX environment, without Python API or F2PY bindings. Independent analytic/NumPy references and focused runtime,
+Jenkins runs them in the JAX environment without Python API or F2PY bindings.
+Independent analytic/NumPy references and focused runtime,
 conservation, derivative and error-path checks complement the separate
 Fortran executable comparisons.
 From the repo root:
@@ -543,9 +559,10 @@ every JAX column. It does not compare every field or saved record.
 runs `clubb_jax.src.clubb_standalone_loss` in the managed JAX runtime. This
 small front end mirrors `src/clubb_standalone_loss.F90` and calls the loss
 implementation directly; runtime setup remains in `run_jax.py`. For repeated
-calls, import `clubb_jax.src.clubb_loss_driver` directly. Its five arrays have shape
-(window, field, candidate). Runtime batches reuse initialized state and
-compiled shapes.
+calls, import `clubb_jax.src.clubb_loss_driver` directly. Supply tunable parameters as `(parameter, candidate)`. The four profile metrics
+use `(candidate, field, window)`, and case loss has one value per candidate.
+A requested Jacobian adds the selected-parameter axis first. Runtime batches
+reuse the initialized state and compiled shapes.
 
 Run `python3 human_reviewed_tests/run_loss_output_consistency.py bomex -jax -fields thlm wp2`
 for saved-profile and independently recomputed metric checks. Jenkins adds this

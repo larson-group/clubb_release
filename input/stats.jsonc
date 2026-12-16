@@ -1155,7 +1155,14 @@
       "bv_freq_sqd", "bv_freq_sqd_smth", "invrs_tau_zm", "invrs_tau_xp2_zm", "invrs_tau_wp2_zm",
       "invrs_tau_wpxp_zm", "invrs_tau_wp3_zm", "invrs_tau_no_N2_zm", "Ri_zm"
     ],
-    "multi_col_stats": [
+    "essential_stats": [
+      "thlm", "rtm", "rcm", "cloud_frac", "wpthlp", "wprtp", "wp2", "wp3", "thlp2", "rtp2",
+      "rtpthlp", "upwp", "vpwp", "up2", "vp2", "um", "vm", "lh_rcm", "lh_Nrm",
+      "sclrm", "edsclrm", "wpsclrp", "sclrp2", "sclrprtp", "sclrpthlp", "sclrpthvp",
+      "cloud_cover", "ice_supersat_frac", "rcm_in_layer", "wpthvp", "Kh_zm", "Kh_zt", "Lscale", "invrs_tau_zm",
+      "Ncm", "Nc_in_cloud", "rrm", "Nrm", "rim", "Nim", "rsm", "Nsm", "rgm", "Ngm", "precip_rate_sfc", "radht"
+    ],
+    "minimal_stats": [
       "wpthlp", "wprtp", "wp2", "thlp2", "rtp2", "rtpthlp", "upwp", "vpwp", "up2", "vp2", "wp3", "rcm",
       "cloud_frac", "rtm", "thlm"
     ],

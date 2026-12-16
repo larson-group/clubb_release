@@ -103,7 +103,7 @@ def test_set_scalar_surface_fluxes_updates_surface_arrays_only():
         moisture,
     )
 
-    np.testing.assert_array_equal(state["wpsclrp_sfc"], np.column_stack((heat, moisture)))
+    np.testing.assert_array_equal(state["wpsclrp_sfc"], np.stack((heat, moisture)))
     np.testing.assert_array_equal(state["wpedsclrp_sfc"], np.zeros((2, 2)))
     np.testing.assert_array_equal(state["wpsclrp"], np.full((2, 4, 2), 7.0))
 

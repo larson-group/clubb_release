@@ -70,8 +70,8 @@ def test_real_silhs_loss_penalizes_only_failed_microphysics_column(tmp_path, mon
                 patch.setattr(driver, name, fail_column)
                 result = loss.clubb_get_loss_for_params(params)
             for values, healthy, penalty in zip(result, expected, loss.set_invalid_field_metric_outputs()):
-                np.testing.assert_array_equal(values[..., 0], penalty)
-                np.testing.assert_array_equal(values[..., 1], healthy[..., 1])
+                np.testing.assert_array_equal(values[0], penalty)
+                np.testing.assert_array_equal(values[1], healthy[1])
     finally:
         loss.finalize_clubb_loss()
         error_code._debug_level = original_debug_level

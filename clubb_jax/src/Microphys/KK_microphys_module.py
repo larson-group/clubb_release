@@ -203,8 +203,8 @@ def KK_local_microphys_core(
     from clubb_jax.src.CLUBB_core.constants_clubb import Nc_tol
 
     # Set up mean fields and microphysics tendency adjustment flags.
-    rrm = hydromet[..., hm_metadata.iirr]
-    Nrm = hydromet[..., hm_metadata.iiNr]
+    rrm = hydromet[hm_metadata.iirr, ...]
+    Nrm = hydromet[hm_metadata.iiNr, ...]
     l_src_adj_enabled = l_evap_adj_enabled = l_clip_positive_sed = True
 
     # KK has no cloud-number tendency; retain the zero output required by the
@@ -250,12 +250,12 @@ def KK_local_microphys_core(
     )
 
     # Zero microphysics tendencies and mean volume radius at the model top.
-    rrm_mc, Nrm_mc = rrm_mc.at[:, -1].set(0.0), Nrm_mc.at[:, -1].set(0.0)
-    KK_mean_vol_rad = KK_mean_vol_rad.at[:, -1].set(0.0)
+    rrm_mc, Nrm_mc = rrm_mc.at[-1, :].set(0.0), Nrm_mc.at[-1, :].set(0.0)
+    KK_mean_vol_rad = KK_mean_vol_rad.at[-1, :].set(0.0)
     rvm_mc, rcm_mc, thlm_mc = (
-        rvm_mc.at[:, -1].set(0.0),
-        rcm_mc.at[:, -1].set(0.0),
-        thlm_mc.at[:, -1].set(0.0),
+        rvm_mc.at[-1, :].set(0.0),
+        rcm_mc.at[-1, :].set(0.0),
+        thlm_mc.at[-1, :].set(0.0),
     )
 
     # Find cloud top, calculate fall velocities, and pack the hydrometeor arrays.
@@ -395,8 +395,8 @@ def KK_upscaled_microphys(
     )
     from clubb_jax.src.Microphys.advance_microphys_module import get_cloud_top_level
 
-    rrm = hydromet[..., hm_metadata.iirr]
-    Nrm = hydromet[..., hm_metadata.iiNr]
+    rrm = hydromet[hm_metadata.iirr, ...]
+    Nrm = hydromet[hm_metadata.iiNr, ...]
     l_src_adj_enabled = l_evap_adj_enabled = True
     # Setup mixture fraction.
     mixt_frac = pdf_params.mixt_frac
@@ -405,78 +405,78 @@ def KK_upscaled_microphys(
         thlm, exner, p_in_Pa, rho, saturation_formula
     )
     # Unpack mu_x_i and sigma_x_i into Means and Standard Deviations.
-    mu_w_1 = mu_x_1_n[..., hm_metadata.iiPDF_w]
-    mu_w_2 = mu_x_2_n[..., hm_metadata.iiPDF_w]
-    mu_chi_1 = mu_x_1_n[..., hm_metadata.iiPDF_chi]
-    mu_chi_2 = mu_x_2_n[..., hm_metadata.iiPDF_chi]
-    mu_eta_1 = mu_x_1_n[..., hm_metadata.iiPDF_eta]
-    mu_eta_2 = mu_x_2_n[..., hm_metadata.iiPDF_eta]
-    mu_rr_1_n = mu_x_1_n[..., hm_metadata.iiPDF_rr]
-    mu_rr_2_n = mu_x_2_n[..., hm_metadata.iiPDF_rr]
-    mu_Nr_1_n = mu_x_1_n[..., hm_metadata.iiPDF_Nr]
-    mu_Nr_2_n = mu_x_2_n[..., hm_metadata.iiPDF_Nr]
-    mu_Ncn_1_n = mu_x_1_n[..., hm_metadata.iiPDF_Ncn]
-    mu_Ncn_2_n = mu_x_2_n[..., hm_metadata.iiPDF_Ncn]
-    sigma_w_1 = sigma_x_1_n[..., hm_metadata.iiPDF_w]
-    sigma_w_2 = sigma_x_2_n[..., hm_metadata.iiPDF_w]
-    sigma_chi_1 = sigma_x_1_n[..., hm_metadata.iiPDF_chi]
-    sigma_chi_2 = sigma_x_2_n[..., hm_metadata.iiPDF_chi]
-    sigma_eta_1 = sigma_x_1_n[..., hm_metadata.iiPDF_eta]
-    sigma_eta_2 = sigma_x_2_n[..., hm_metadata.iiPDF_eta]
-    sigma_rr_1_n = sigma_x_1_n[..., hm_metadata.iiPDF_rr]
-    sigma_rr_2_n = sigma_x_2_n[..., hm_metadata.iiPDF_rr]
-    sigma_Nr_1_n = sigma_x_1_n[..., hm_metadata.iiPDF_Nr]
-    sigma_Nr_2_n = sigma_x_2_n[..., hm_metadata.iiPDF_Nr]
-    sigma_Ncn_1_n = sigma_x_1_n[..., hm_metadata.iiPDF_Ncn]
-    sigma_Ncn_2_n = sigma_x_2_n[..., hm_metadata.iiPDF_Ncn]
+    mu_w_1 = mu_x_1_n[hm_metadata.iiPDF_w, ...]
+    mu_w_2 = mu_x_2_n[hm_metadata.iiPDF_w, ...]
+    mu_chi_1 = mu_x_1_n[hm_metadata.iiPDF_chi, ...]
+    mu_chi_2 = mu_x_2_n[hm_metadata.iiPDF_chi, ...]
+    mu_eta_1 = mu_x_1_n[hm_metadata.iiPDF_eta, ...]
+    mu_eta_2 = mu_x_2_n[hm_metadata.iiPDF_eta, ...]
+    mu_rr_1_n = mu_x_1_n[hm_metadata.iiPDF_rr, ...]
+    mu_rr_2_n = mu_x_2_n[hm_metadata.iiPDF_rr, ...]
+    mu_Nr_1_n = mu_x_1_n[hm_metadata.iiPDF_Nr, ...]
+    mu_Nr_2_n = mu_x_2_n[hm_metadata.iiPDF_Nr, ...]
+    mu_Ncn_1_n = mu_x_1_n[hm_metadata.iiPDF_Ncn, ...]
+    mu_Ncn_2_n = mu_x_2_n[hm_metadata.iiPDF_Ncn, ...]
+    sigma_w_1 = sigma_x_1_n[hm_metadata.iiPDF_w, ...]
+    sigma_w_2 = sigma_x_2_n[hm_metadata.iiPDF_w, ...]
+    sigma_chi_1 = sigma_x_1_n[hm_metadata.iiPDF_chi, ...]
+    sigma_chi_2 = sigma_x_2_n[hm_metadata.iiPDF_chi, ...]
+    sigma_eta_1 = sigma_x_1_n[hm_metadata.iiPDF_eta, ...]
+    sigma_eta_2 = sigma_x_2_n[hm_metadata.iiPDF_eta, ...]
+    sigma_rr_1_n = sigma_x_1_n[hm_metadata.iiPDF_rr, ...]
+    sigma_rr_2_n = sigma_x_2_n[hm_metadata.iiPDF_rr, ...]
+    sigma_Nr_1_n = sigma_x_1_n[hm_metadata.iiPDF_Nr, ...]
+    sigma_Nr_2_n = sigma_x_2_n[hm_metadata.iiPDF_Nr, ...]
+    sigma_Ncn_1_n = sigma_x_1_n[hm_metadata.iiPDF_Ncn, ...]
+    sigma_Ncn_2_n = sigma_x_2_n[hm_metadata.iiPDF_Ncn, ...]
 
     # Unpack in-precipitation moments from hydromet_pdf_params.
-    mu_rr_1 = hydromet_pdf_params.mu_hm_1[..., hm_metadata.iirr]
-    mu_rr_2 = hydromet_pdf_params.mu_hm_2[..., hm_metadata.iirr]
-    mu_Nr_1 = hydromet_pdf_params.mu_hm_1[..., hm_metadata.iiNr]
-    mu_Nr_2 = hydromet_pdf_params.mu_hm_2[..., hm_metadata.iiNr]
+    mu_rr_1 = hydromet_pdf_params.mu_hm_1[hm_metadata.iirr, ...]
+    mu_rr_2 = hydromet_pdf_params.mu_hm_2[hm_metadata.iirr, ...]
+    mu_Nr_1 = hydromet_pdf_params.mu_hm_1[hm_metadata.iiNr, ...]
+    mu_Nr_2 = hydromet_pdf_params.mu_hm_2[hm_metadata.iiNr, ...]
     mu_Ncn_1 = hydromet_pdf_params.mu_Ncn_1
     mu_Ncn_2 = hydromet_pdf_params.mu_Ncn_2
-    sigma_rr_1 = hydromet_pdf_params.sigma_hm_1[..., hm_metadata.iirr]
-    sigma_rr_2 = hydromet_pdf_params.sigma_hm_2[..., hm_metadata.iirr]
-    sigma_Nr_1 = hydromet_pdf_params.sigma_hm_1[..., hm_metadata.iiNr]
-    sigma_Nr_2 = hydromet_pdf_params.sigma_hm_2[..., hm_metadata.iiNr]
+    sigma_rr_1 = hydromet_pdf_params.sigma_hm_1[hm_metadata.iirr, ...]
+    sigma_rr_2 = hydromet_pdf_params.sigma_hm_2[hm_metadata.iirr, ...]
+    sigma_Nr_1 = hydromet_pdf_params.sigma_hm_1[hm_metadata.iiNr, ...]
+    sigma_Nr_2 = hydromet_pdf_params.sigma_hm_2[hm_metadata.iiNr, ...]
     sigma_Ncn_1 = hydromet_pdf_params.sigma_Ncn_1
     sigma_Ncn_2 = hydromet_pdf_params.sigma_Ncn_2
 
     # Component overall means include each component precipitation fraction.
-    rr_1 = hydromet_pdf_params.hm_1[..., hm_metadata.iirr]
-    rr_2 = hydromet_pdf_params.hm_2[..., hm_metadata.iirr]
-    Nr_1 = hydromet_pdf_params.hm_1[..., hm_metadata.iiNr]
-    Nr_2 = hydromet_pdf_params.hm_2[..., hm_metadata.iiNr]
+    rr_1 = hydromet_pdf_params.hm_1[hm_metadata.iirr, ...]
+    rr_2 = hydromet_pdf_params.hm_2[hm_metadata.iirr, ...]
+    Nr_1 = hydromet_pdf_params.hm_1[hm_metadata.iiNr, ...]
+    Nr_2 = hydromet_pdf_params.hm_2[hm_metadata.iiNr, ...]
 
     # Unpack corr_array_1_n into correlations (1st PDF component).
-    corr_chi_eta_1 = corr_array_1_n[..., hm_metadata.iiPDF_eta, hm_metadata.iiPDF_chi]
-    corr_w_chi_1 = corr_array_1_n[..., hm_metadata.iiPDF_w, hm_metadata.iiPDF_chi]
-    corr_chi_rr_1_n = corr_array_1_n[..., hm_metadata.iiPDF_rr, hm_metadata.iiPDF_chi]
-    corr_chi_Nr_1_n = corr_array_1_n[..., hm_metadata.iiPDF_Nr, hm_metadata.iiPDF_chi]
-    corr_chi_Ncn_1_n = corr_array_1_n[..., hm_metadata.iiPDF_Ncn, hm_metadata.iiPDF_chi]
-    corr_eta_rr_1_n = corr_array_1_n[..., hm_metadata.iiPDF_rr, hm_metadata.iiPDF_eta]
-    corr_eta_Nr_1_n = corr_array_1_n[..., hm_metadata.iiPDF_Nr, hm_metadata.iiPDF_eta]
-    corr_eta_Ncn_1_n = corr_array_1_n[..., hm_metadata.iiPDF_Ncn, hm_metadata.iiPDF_eta]
-    corr_w_rr_1_n = corr_array_1_n[..., hm_metadata.iiPDF_rr, hm_metadata.iiPDF_w]
-    corr_w_Nr_1_n = corr_array_1_n[..., hm_metadata.iiPDF_Nr, hm_metadata.iiPDF_w]
-    corr_w_Ncn_1_n = corr_array_1_n[..., hm_metadata.iiPDF_Ncn, hm_metadata.iiPDF_w]
-    corr_rr_Nr_1_n = corr_array_1_n[..., hm_metadata.iiPDF_Nr, hm_metadata.iiPDF_rr]
+    corr_chi_eta_1 = corr_array_1_n[hm_metadata.iiPDF_chi, hm_metadata.iiPDF_eta, ...]
+    corr_w_chi_1 = corr_array_1_n[hm_metadata.iiPDF_chi, hm_metadata.iiPDF_w, ...]
+    corr_chi_rr_1_n = corr_array_1_n[hm_metadata.iiPDF_chi, hm_metadata.iiPDF_rr, ...]
+    corr_chi_Nr_1_n = corr_array_1_n[hm_metadata.iiPDF_chi, hm_metadata.iiPDF_Nr, ...]
+    corr_chi_Ncn_1_n = corr_array_1_n[hm_metadata.iiPDF_chi, hm_metadata.iiPDF_Ncn, ...]
+    corr_eta_rr_1_n = corr_array_1_n[hm_metadata.iiPDF_eta, hm_metadata.iiPDF_rr, ...]
+    corr_eta_Nr_1_n = corr_array_1_n[hm_metadata.iiPDF_eta, hm_metadata.iiPDF_Nr, ...]
+    corr_eta_Ncn_1_n = corr_array_1_n[hm_metadata.iiPDF_eta, hm_metadata.iiPDF_Ncn, ...]
+    corr_w_rr_1_n = corr_array_1_n[hm_metadata.iiPDF_w, hm_metadata.iiPDF_rr, ...]
+    corr_w_Nr_1_n = corr_array_1_n[hm_metadata.iiPDF_w, hm_metadata.iiPDF_Nr, ...]
+    corr_w_Ncn_1_n = corr_array_1_n[hm_metadata.iiPDF_w, hm_metadata.iiPDF_Ncn, ...]
+    corr_rr_Nr_1_n = corr_array_1_n[hm_metadata.iiPDF_rr, hm_metadata.iiPDF_Nr, ...]
 
     # Unpack corr_array_2_n into correlations (2nd PDF component).
-    corr_chi_eta_2 = corr_array_2_n[..., hm_metadata.iiPDF_eta, hm_metadata.iiPDF_chi]
-    corr_w_chi_2 = corr_array_2_n[..., hm_metadata.iiPDF_w, hm_metadata.iiPDF_chi]
-    corr_chi_rr_2_n = corr_array_2_n[..., hm_metadata.iiPDF_rr, hm_metadata.iiPDF_chi]
-    corr_chi_Nr_2_n = corr_array_2_n[..., hm_metadata.iiPDF_Nr, hm_metadata.iiPDF_chi]
-    corr_chi_Ncn_2_n = corr_array_2_n[..., hm_metadata.iiPDF_Ncn, hm_metadata.iiPDF_chi]
-    corr_eta_rr_2_n = corr_array_2_n[..., hm_metadata.iiPDF_rr, hm_metadata.iiPDF_eta]
-    corr_eta_Nr_2_n = corr_array_2_n[..., hm_metadata.iiPDF_Nr, hm_metadata.iiPDF_eta]
-    corr_eta_Ncn_2_n = corr_array_2_n[..., hm_metadata.iiPDF_Ncn, hm_metadata.iiPDF_eta]
-    corr_w_rr_2_n = corr_array_2_n[..., hm_metadata.iiPDF_rr, hm_metadata.iiPDF_w]
-    corr_w_Nr_2_n = corr_array_2_n[..., hm_metadata.iiPDF_Nr, hm_metadata.iiPDF_w]
-    corr_w_Ncn_2_n = corr_array_2_n[..., hm_metadata.iiPDF_Ncn, hm_metadata.iiPDF_w]
-    corr_rr_Nr_2_n = corr_array_2_n[..., hm_metadata.iiPDF_Nr, hm_metadata.iiPDF_rr]
+    corr_chi_eta_2 = corr_array_2_n[hm_metadata.iiPDF_chi, hm_metadata.iiPDF_eta, ...]
+    corr_w_chi_2 = corr_array_2_n[hm_metadata.iiPDF_chi, hm_metadata.iiPDF_w, ...]
+    corr_chi_rr_2_n = corr_array_2_n[hm_metadata.iiPDF_chi, hm_metadata.iiPDF_rr, ...]
+    corr_chi_Nr_2_n = corr_array_2_n[hm_metadata.iiPDF_chi, hm_metadata.iiPDF_Nr, ...]
+    corr_chi_Ncn_2_n = corr_array_2_n[hm_metadata.iiPDF_chi, hm_metadata.iiPDF_Ncn, ...]
+    corr_eta_rr_2_n = corr_array_2_n[hm_metadata.iiPDF_eta, hm_metadata.iiPDF_rr, ...]
+    corr_eta_Nr_2_n = corr_array_2_n[hm_metadata.iiPDF_eta, hm_metadata.iiPDF_Nr, ...]
+    corr_eta_Ncn_2_n = corr_array_2_n[hm_metadata.iiPDF_eta, hm_metadata.iiPDF_Ncn, ...]
+    corr_w_rr_2_n = corr_array_2_n[hm_metadata.iiPDF_w, hm_metadata.iiPDF_rr, ...]
+    corr_w_Nr_2_n = corr_array_2_n[hm_metadata.iiPDF_w, hm_metadata.iiPDF_Nr, ...]
+    corr_w_Ncn_2_n = corr_array_2_n[hm_metadata.iiPDF_w, hm_metadata.iiPDF_Ncn, ...]
+    corr_rr_Nr_2_n = corr_array_2_n[hm_metadata.iiPDF_rr, hm_metadata.iiPDF_Nr, ...]
 
     precip_frac_1 = precip_fracs.precip_frac_1
     precip_frac_2 = precip_fracs.precip_frac_2
@@ -659,24 +659,24 @@ def KK_upscaled_microphys(
     # Interpolate source terms to momentum levels and impose zero tendencies
     # at both boundaries; disabled variance/covariance sources remain zero.
     if parameters_microphys.l_var_covar_src:
-        wprtp_mc = zt2zm(nzm, nzt, gr.ngrdcol, gr, wprtp_mc_zt).at[:, 0].set(0.0).at[:, -1].set(0.0)
+        wprtp_mc = zt2zm(nzm, nzt, gr.ngrdcol, gr, wprtp_mc_zt).at[0, :].set(0.0).at[-1, :].set(0.0)
         wpthlp_mc = (
-            zt2zm(nzm, nzt, gr.ngrdcol, gr, wpthlp_mc_zt).at[:, 0].set(0.0).at[:, -1].set(0.0)
+            zt2zm(nzm, nzt, gr.ngrdcol, gr, wpthlp_mc_zt).at[0, :].set(0.0).at[-1, :].set(0.0)
         )
-        rtp2_mc = zt2zm(nzm, nzt, gr.ngrdcol, gr, rtp2_mc_zt).at[:, 0].set(0.0).at[:, -1].set(0.0)
-        thlp2_mc = zt2zm(nzm, nzt, gr.ngrdcol, gr, thlp2_mc_zt).at[:, 0].set(0.0).at[:, -1].set(0.0)
+        rtp2_mc = zt2zm(nzm, nzt, gr.ngrdcol, gr, rtp2_mc_zt).at[0, :].set(0.0).at[-1, :].set(0.0)
+        thlp2_mc = zt2zm(nzm, nzt, gr.ngrdcol, gr, thlp2_mc_zt).at[0, :].set(0.0).at[-1, :].set(0.0)
         rtpthlp_mc = (
-            zt2zm(nzm, nzt, gr.ngrdcol, gr, rtpthlp_mc_zt).at[:, 0].set(0.0).at[:, -1].set(0.0)
+            zt2zm(nzm, nzt, gr.ngrdcol, gr, rtpthlp_mc_zt).at[0, :].set(0.0).at[-1, :].set(0.0)
         )
     else:
-        wprtp_mc = wpthlp_mc = rtp2_mc = thlp2_mc = rtpthlp_mc = jnp.zeros((gr.ngrdcol, nzm))
+        wprtp_mc = wpthlp_mc = rtp2_mc = thlp2_mc = rtpthlp_mc = jnp.zeros((nzm, gr.ngrdcol))
     # Boundary conditions for microphysics tendencies.
-    rrm_mc = rrm_mc.at[:, -1].set(0.0)
-    Nrm_mc = Nrm_mc.at[:, -1].set(0.0)
-    KK_mean_vol_rad = KK_mean_vol_rad.at[:, -1].set(0.0)
-    rvm_mc = rvm_mc.at[:, -1].set(0.0)
-    rcm_mc = rcm_mc.at[:, -1].set(0.0)
-    thlm_mc = thlm_mc.at[:, -1].set(0.0)
+    rrm_mc = rrm_mc.at[-1, :].set(0.0)
+    Nrm_mc = Nrm_mc.at[-1, :].set(0.0)
+    KK_mean_vol_rad = KK_mean_vol_rad.at[-1, :].set(0.0)
+    rvm_mc = rvm_mc.at[-1, :].set(0.0)
+    rcm_mc = rcm_mc.at[-1, :].set(0.0)
+    thlm_mc = thlm_mc.at[-1, :].set(0.0)
     cloud_top_level = get_cloud_top_level(
         nzt, ngrdcol, rcm, hydromet,     # In
         hydromet_dim, hm_metadata.iiri,  # In
@@ -685,23 +685,23 @@ def KK_upscaled_microphys(
     Vrr, VNr = KK_upscaled_sedimentation(ngrdcol, nzt, cloud_top_level, KK_mean_vol_rad, l_clip_positive_sed)
     hydromet_mc = jnp.zeros_like(hydromet)
     hydromet_vel = jnp.zeros_like(hydromet)
-    hydromet_mc = hydromet_mc.at[..., hm_metadata.iirr].set(rrm_mc)
-    hydromet_mc = hydromet_mc.at[..., hm_metadata.iiNr].set(Nrm_mc)
-    hydromet_vel = hydromet_vel.at[..., hm_metadata.iirr].set(Vrr)
-    hydromet_vel = hydromet_vel.at[..., hm_metadata.iiNr].set(VNr)
+    hydromet_mc = hydromet_mc.at[hm_metadata.iirr, ...].set(rrm_mc)
+    hydromet_mc = hydromet_mc.at[hm_metadata.iiNr, ...].set(Nrm_mc)
+    hydromet_vel = hydromet_vel.at[hm_metadata.iirr, ...].set(Vrr)
+    hydromet_vel = hydromet_vel.at[hm_metadata.iiNr, ...].set(VNr)
     # Turbulent sedimentation above cloud top and through the model top is zero.
-    above = (jnp.arange(nzt)[None, :] > cloud_top_level[:, None]) & (cloud_top_level[:, None] > 0)
+    above = (jnp.arange(nzt)[:, None] > cloud_top_level[None, :]) & (cloud_top_level[None, :] > 0)
     hydromet_vel_covar_zt_impc = jnp.stack(
-        (sedimentation["Vrrprrp_impc"], sedimentation["VNrpNrp_impc"]), axis=-1
+        (sedimentation["Vrrprrp_impc"], sedimentation["VNrpNrp_impc"]), axis=0
     )
     hydromet_vel_covar_zt_expc = jnp.stack(
-        (sedimentation["Vrrprrp_expc"], sedimentation["VNrpNrp_expc"]), axis=-1
+        (sedimentation["Vrrprrp_expc"], sedimentation["VNrpNrp_expc"]), axis=0
     )
     hydromet_vel_covar_zt_impc = (
-        jnp.where(above[..., None], 0.0, hydromet_vel_covar_zt_impc).at[:, -1, :].set(0.0)
+        jnp.where(above[None, ...], 0.0, hydromet_vel_covar_zt_impc).at[:, -1, :].set(0.0)
     )
     hydromet_vel_covar_zt_expc = (
-        jnp.where(above[..., None], 0.0, hydromet_vel_covar_zt_expc).at[:, -1, :].set(0.0)
+        jnp.where(above[None, ...], 0.0, hydromet_vel_covar_zt_expc).at[:, -1, :].set(0.0)
     )
     stats = stats.update(
         "Vrrprrp_expcalc",
@@ -710,8 +710,8 @@ def KK_upscaled_microphys(
             nzt,
             gr.ngrdcol,
             gr,
-            hydromet_vel_covar_zt_impc[..., hm_metadata.iirr] * rrm
-            + hydromet_vel_covar_zt_expc[..., hm_metadata.iirr],
+            hydromet_vel_covar_zt_impc[hm_metadata.iirr, ...] * rrm
+            + hydromet_vel_covar_zt_expc[hm_metadata.iirr, ...],
         ),
     )
     stats = stats.update(
@@ -721,8 +721,8 @@ def KK_upscaled_microphys(
             nzt,
             gr.ngrdcol,
             gr,
-            hydromet_vel_covar_zt_impc[..., hm_metadata.iiNr] * Nrm
-            + hydromet_vel_covar_zt_expc[..., hm_metadata.iiNr],
+            hydromet_vel_covar_zt_impc[hm_metadata.iiNr, ...] * Nrm
+            + hydromet_vel_covar_zt_expc[hm_metadata.iiNr, ...],
         ),
     )
     stats = stats.update("rrm_src_adj", adj_terms[0])
@@ -933,12 +933,12 @@ def KK_upscaled_sedimentation(
     if l_clip_positive_sed:
         Vrr = jnp.minimum(Vrr, 0.0)
         VNr = jnp.minimum(VNr, 0.0)
-        above = (jnp.arange(nzt)[None, :] > cloud_top_level[:, None]) & (
-            cloud_top_level[:, None] > 0
+        above = (jnp.arange(nzt)[:, None] > cloud_top_level[None, :]) & (
+            cloud_top_level[None, :] > 0
         )
         Vrr = jnp.where(above, 0.0, Vrr)
         VNr = jnp.where(above, 0.0, VNr)
-    return Vrr.at[:, -1].set(0.0), VNr.at[:, -1].set(0.0)
+    return Vrr.at[-1, :].set(0.0), VNr.at[-1, :].set(0.0)
 
 
 # -----------------------------------------------------------------------------
@@ -960,10 +960,10 @@ def KK_microphys_output(
     """
 
     # Populate rain mass/number slots; other species retain zero outputs.
-    hydromet_mc = jnp.zeros(rrm_mc.shape + (hydromet_dim,))
+    hydromet_mc = jnp.zeros((hydromet_dim, *rrm_mc.shape))
     hydromet_vel = jnp.zeros_like(hydromet_mc)
-    hydromet_mc = hydromet_mc.at[..., hm_metadata.iirr].set(rrm_mc)
-    hydromet_mc = hydromet_mc.at[..., hm_metadata.iiNr].set(Nrm_mc)
-    hydromet_vel = hydromet_vel.at[..., hm_metadata.iirr].set(Vrr)
-    hydromet_vel = hydromet_vel.at[..., hm_metadata.iiNr].set(VNr)
+    hydromet_mc = hydromet_mc.at[hm_metadata.iirr, ...].set(rrm_mc)
+    hydromet_mc = hydromet_mc.at[hm_metadata.iiNr, ...].set(Nrm_mc)
+    hydromet_vel = hydromet_vel.at[hm_metadata.iirr, ...].set(Vrr)
+    hydromet_vel = hydromet_vel.at[hm_metadata.iiNr, ...].set(VNr)
     return hydromet_mc, hydromet_vel

@@ -22,7 +22,7 @@ def test_transcription():
     rng = np.random.default_rng(3)
     worst = 0.0
     for _ in range(50):
-        Skx = rng.uniform(-3, 3, (NG, NZ))
+        Skx = rng.uniform(-3, 3, (NZ, NG))
         g = calc_F_x_zeta_x_setter(Skx, _SLOPE, _STDEV_FACTOR, _LAMBDA)
         r = _ref(Skx, _SLOPE, _STDEV_FACTOR, _LAMBDA)
         for gi, ri in zip(g, r):

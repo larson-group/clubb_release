@@ -20,9 +20,8 @@ Description:
 Porting deviations:
 - Fortran numbers the tunable parameters from 1 because it indexes
   ``clubb_params(ngrdcol, nparams)`` with 1-based array subscripts.  The JAX
-  ``clubb_params`` array has shape ``(ngrdcol, nparams)`` with no padding
-  column, so these constants are the corresponding zero-based Python column
-  indices.
+  ``clubb_params`` array has shape ``(nparams, ngrdcol)``. These constants
+  index its first axis starting at zero.
 
 IMPORTANT:
   If you change the order of these parameters, you will need to

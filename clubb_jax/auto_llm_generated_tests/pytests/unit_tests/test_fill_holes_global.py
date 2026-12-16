@@ -21,11 +21,11 @@ _NZ = 10
 
 
 def _setup(rng):
-    rho_dz = rng.uniform(0.5, 2.0, (1, _NZ))
-    field = rng.uniform(0.5, 3.0, (1, _NZ))     # mean well above threshold so there is mass to fill
-    field[0, 2] = -0.4                          # holes (sub-threshold)
-    field[0, 5] = 0.05
-    field[0, 8] = -0.1
+    rho_dz = rng.uniform(0.5, 2.0, (_NZ, 1))
+    field = rng.uniform(0.5, 3.0, (_NZ, 1))     # mean well above threshold so there is mass to fill
+    field[2, 0] = -0.4                          # holes (sub-threshold)
+    field[5, 0] = 0.05
+    field[8, 0] = -0.1
     return field, rho_dz
 
 
@@ -38,11 +38,11 @@ def test_mass_conservation_and_no_holes():
         _NZ, 1, thr, lo, hi, jnp.ones_like(field), jnp.asarray(rho_dz), jnp.asarray(field),
     ))
     # (1) ρ·dz-weighted mass conserved over [lo, hi]
-    m_in = np.sum(field[0, lo:hi + 1] * rho_dz[0, lo:hi + 1])
-    m_out = np.sum(out[0, lo:hi + 1] * rho_dz[0, lo:hi + 1])
+    m_in = np.sum(field[..., lo:hi + 1, 0] * rho_dz[..., lo:hi + 1, 0])
+    m_out = np.sum(out[lo:hi + 1, 0] * rho_dz[..., lo:hi + 1, 0])
     assert abs(m_in - m_out) / (abs(m_in) + 1e-300) < 1e-13, f"mass not conserved: {m_in} vs {m_out}"
     # (2) no holes remain in range (weighted mean is above threshold -> all raised to >= threshold)
-    assert np.all(out[0, lo:hi + 1] >= thr - 1e-12), f"holes remain: {out[0, lo:hi+1].min()}"
+    assert np.all(out[lo:hi + 1, 0] >= thr - 1e-12), f"holes remain: {out[lo:hi+1, 0].min()}"
     # (3) outside [lo, hi] untouched
-    assert out[0, 0] == field[0, 0] and out[0, 9] == field[0, 9], "out-of-range field modified"
+    assert out[0, 0] == field[..., 0, 0] and out[9, 0] == field[..., 9, 0], "out-of-range field modified"
     print(f"  mass-conserving (Δ {abs(m_in-m_out):.1e}); no holes ≥thr in [{lo},{hi}]; out-of-range untouched  PASS")

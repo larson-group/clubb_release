@@ -95,13 +95,17 @@ from __future__ import annotations
 from functools import partial
 
 import jax
-
 import jax.numpy as jnp
+
+from clubb_jax.src import VERTICAL_UNROLL
 
 
 @partial(jax.jit, static_argnames=("ndim", "ngrdcol"))
 def penta_lu_solve_single_rhs_multiple_lhs(ndim: int, ngrdcol: int, lhs, rhs):
-    """Written for single RHS and multiple LHS.
+    """Solve one right-hand side per column.
+
+    JAX stores the matrix as (level, column, band) and the right-hand side and
+    solution as (level, column).
 
     Fortran declarations (penta_lu_solve_single_rhs_multiple_lhs in src/CLUBB_core/penta_lu_solver.F90):
 
@@ -126,12 +130,11 @@ def penta_lu_solve_single_rhs_multiple_lhs(ndim: int, ngrdcol: int, lhs, rhs):
 
     # Matrices to solve, stored using band diagonal vectors
     # -2 is the uppermost band, 2 is the lower most band, 0 is diagonal
-    upper_2_band = lhs[0].T
-    upper_1_band = lhs[1].T
-    diag_band = lhs[2].T
-    lower_1_band = lhs[3].T
-    lower_2_band = lhs[4].T
-    rhs_t = rhs.T
+    upper_2_band = jnp.pad(lhs[:-2, :, 0], ((0, 2), (0, 0)))
+    upper_1_band = jnp.pad(lhs[:-1, :, 1], ((0, 1), (0, 0)))
+    diag_band = lhs[:, :, 2]
+    lower_1_band = lhs[:, :, 3]
+    lower_2_band = lhs[:, :, 4]
 
     # ----------------------- Begin Code -----------------------
 
@@ -144,14 +147,7 @@ def penta_lu_solve_single_rhs_multiple_lhs(ndim: int, ngrdcol: int, lhs, rhs):
     # Second U band
     upper_2_0 = lower_diag_invrs_0 * upper_2_band[0]
 
-    # First L band
-    lower_1_0 = jnp.zeros_like(lower_diag_invrs_0)
-
-    # Second L band
-    lower_2_0 = jnp.zeros_like(lower_diag_invrs_0)
-
     lower_1_1 = lower_1_band[1]
-    lower_2_1 = jnp.zeros_like(lower_diag_invrs_0)
     lower_diag_invrs_1 = 1.0 / (
         diag_band[1] - lower_1_1 * upper_1_0
     )
@@ -160,9 +156,15 @@ def penta_lu_solve_single_rhs_multiple_lhs(ndim: int, ngrdcol: int, lhs, rhs):
     )
     upper_2_1 = lower_diag_invrs_1 * upper_2_band[1]
 
-    def lu_step(carry, x):
-        upper_1_km1, upper_1_km2, upper_2_km1, upper_2_km2 = carry
-        upper_2_lhs, upper_1_lhs, diag_lhs, lower_1_lhs, lower_2_lhs = x
+    soln_0 = lower_diag_invrs_0 * rhs[0]
+    soln_1 = lower_diag_invrs_1 * (rhs[1] - lower_1_1 * soln_0)
+
+    # Carry the two preceding rows through factorization and forward substitution.
+    # Only the U bands and the partial solution are needed by the backward sweep.
+    def lu_and_forward(carry, x):
+        """Factor row k and substitute its right-hand side using the two preceding rows."""
+        upper_1_km1, upper_1_km2, upper_2_km1, upper_2_km2, soln_km2, soln_km1 = carry
+        upper_2_lhs, upper_1_lhs, diag_lhs, lower_1_lhs, lower_2_lhs, rhs_k = x
         lower_2_k = lower_2_lhs
         lower_1_k = lower_1_lhs - lower_2_k * upper_1_km2
         lower_diag_invrs_k = 1.0 / (
@@ -174,83 +176,25 @@ def penta_lu_solve_single_rhs_multiple_lhs(ndim: int, ngrdcol: int, lhs, rhs):
             upper_1_lhs - lower_1_k * upper_2_km1
         )
         upper_2_k = lower_diag_invrs_k * upper_2_lhs
-        return (
-            upper_1_k,
-            upper_1_km1,
-            upper_2_k,
-            upper_2_km1,
-        ), (
-            lower_diag_invrs_k,
-            lower_1_k,
-            lower_2_k,
-            upper_1_k,
-            upper_2_k,
-        )
-
-    _, (
-        lower_diag_invrs_rest,
-        lower_1_rest,
-        lower_2_rest,
-        upper_1_rest,
-        upper_2_rest,
-    ) = jax.lax.scan(
-        lu_step,
-        (upper_1_1, upper_1_0, upper_2_1, upper_2_0),
-        (
-            upper_2_band[2:],
-            upper_1_band[2:],
-            diag_band[2:],
-            lower_1_band[2:],
-            lower_2_band[2:],
-        ),
-    )
-
-    lower_diag_invrs = jnp.concatenate(
-        [
-            lower_diag_invrs_0[None],
-            lower_diag_invrs_1[None],
-            lower_diag_invrs_rest,
-        ],
-        axis=0,
-    )
-    lower_1 = jnp.concatenate(
-        [lower_1_0[None], lower_1_1[None], lower_1_rest],
-        axis=0,
-    )
-    lower_2 = jnp.concatenate(
-        [lower_2_0[None], lower_2_1[None], lower_2_rest],
-        axis=0,
-    )
-    upper_1 = jnp.concatenate(
-        [upper_1_0[None], upper_1_1[None], upper_1_rest],
-        axis=0,
-    )
-    upper_2 = jnp.concatenate(
-        [upper_2_0[None], upper_2_1[None], upper_2_rest],
-        axis=0,
-    )
-
-    soln_0 = lower_diag_invrs[0] * rhs_t[0]
-    soln_1 = lower_diag_invrs[1] * (rhs_t[1] - lower_1[1] * soln_0)
-
-    def forward_substitution(carry, x):
-        soln_km2, soln_km1 = carry
-        rhs_k, lower_diag_invrs_k, lower_1_k, lower_2_k = x
         soln_k = lower_diag_invrs_k * (
             rhs_k - lower_2_k * soln_km2 - lower_1_k * soln_km1
         )
-        return (soln_km1, soln_k), soln_k
+        return (
+            upper_1_k, upper_1_km1, upper_2_k, upper_2_km1, soln_km1, soln_k,
+        ), (upper_1_k, upper_2_k, soln_k)
 
-    _, soln_rest = jax.lax.scan(
-        forward_substitution,
-        (soln_0, soln_1),
-        (rhs_t[2:], lower_diag_invrs[2:], lower_1[2:], lower_2[2:]),
+    _, (upper_1_rest, upper_2_rest, soln_rest) = jax.lax.scan(
+        lu_and_forward,
+        (upper_1_1, upper_1_0, upper_2_1, upper_2_0, soln_0, soln_1),
+        (upper_2_band[2:], upper_1_band[2:], diag_band[2:],
+         lower_1_band[2:], lower_2_band[2:], rhs[2:]),
+        unroll=VERTICAL_UNROLL,
     )
+
+    upper_1 = jnp.concatenate([upper_1_0[None], upper_1_1[None], upper_1_rest], axis=0)
+    upper_2 = jnp.concatenate([upper_2_0[None], upper_2_1[None], upper_2_rest], axis=0)
     soln = jnp.concatenate([soln_0[None], soln_1[None], soln_rest], axis=0)
-
-    soln_ndim_minus_1 = (
-        soln[ndim - 2] - upper_1[ndim - 2] * soln[ndim - 1]
-    )
+    soln_ndim_minus_1 = soln[ndim - 2] - upper_1[ndim - 2] * soln[ndim - 1]
 
     def backward_substitution(carry, x):
         soln_kp1, soln_kp2 = carry
@@ -258,30 +202,35 @@ def penta_lu_solve_single_rhs_multiple_lhs(ndim: int, ngrdcol: int, lhs, rhs):
         soln_k = soln_k_old - upper_1_k * soln_kp1 - upper_2_k * soln_kp2
         return (soln_k, soln_kp1), soln_k
 
-    _, soln_reversed = jax.lax.scan(
+    _, soln_first = jax.lax.scan(
         backward_substitution,
         (soln_ndim_minus_1, soln[ndim - 1]),
         (
-            soln[: ndim - 2][::-1],
-            upper_1[: ndim - 2][::-1],
-            upper_2[: ndim - 2][::-1],
+            soln[: ndim - 2],
+            upper_1[: ndim - 2],
+            upper_2[: ndim - 2],
         ),
+        reverse=True,
+        unroll=VERTICAL_UNROLL,
     )
     return jnp.concatenate(
         [
-            soln_reversed[::-1],
+            soln_first,
             soln_ndim_minus_1[None],
             soln[ndim - 1 : ndim],
         ],
         axis=0,
-    ).T
+    )
 
 
 @partial(jax.jit, static_argnames=("ndim", "nrhs", "ngrdcol"))
 def penta_lu_solve_multiple_rhs_lhs(
     ndim: int, nrhs: int, ngrdcol: int, lhs, rhs
 ):
-    """Written for multiple RHS and multiple LHS.
+    """Solve multiple right-hand sides per column.
+
+    JAX stores the matrix as (level, column, band) and the right-hand sides and
+    solutions as (right-hand side, level, column).
 
     Returns:
         soln
@@ -310,12 +259,12 @@ def penta_lu_solve_multiple_rhs_lhs(
 
     # Matrices to solve, stored using band diagonal vectors
     # -2 is the uppermost band, 2 is the lower most band, 0 is diagonal
-    upper_2_band = lhs[0].T
-    upper_1_band = lhs[1].T
-    diag_band = lhs[2].T
-    lower_1_band = lhs[3].T
-    lower_2_band = lhs[4].T
-    rhs_t = jnp.transpose(rhs, (1, 0, 2))
+    upper_2_band = jnp.pad(lhs[:-2, :, 0], ((0, 2), (0, 0)))
+    upper_1_band = jnp.pad(lhs[:-1, :, 1], ((0, 1), (0, 0)))
+    diag_band = lhs[:, :, 2]
+    lower_1_band = lhs[:, :, 3]
+    lower_2_band = lhs[:, :, 4]
+    rhs_by_level = jnp.swapaxes(rhs, 0, 1)
 
     # ----------------------- Begin Code -----------------------
 
@@ -328,14 +277,7 @@ def penta_lu_solve_multiple_rhs_lhs(
     # Second U band
     upper_2_0 = lower_diag_invrs_0 * upper_2_band[0]
 
-    # First L band
-    lower_1_0 = jnp.zeros_like(lower_diag_invrs_0)
-
-    # Second L band
-    lower_2_0 = jnp.zeros_like(lower_diag_invrs_0)
-
     lower_1_1 = lower_1_band[1]
-    lower_2_1 = jnp.zeros_like(lower_diag_invrs_0)
     lower_diag_invrs_1 = 1.0 / (
         diag_band[1] - lower_1_1 * upper_1_0
     )
@@ -344,9 +286,15 @@ def penta_lu_solve_multiple_rhs_lhs(
     )
     upper_2_1 = lower_diag_invrs_1 * upper_2_band[1]
 
-    def lu_step(carry, x):
-        upper_1_km1, upper_1_km2, upper_2_km1, upper_2_km2 = carry
-        upper_2_lhs, upper_1_lhs, diag_lhs, lower_1_lhs, lower_2_lhs = x
+    soln_0 = lower_diag_invrs_0 * rhs_by_level[0]
+    soln_1 = lower_diag_invrs_1 * (rhs_by_level[1] - lower_1_1 * soln_0)
+
+    # Carry the two preceding rows through factorization and forward substitution.
+    # Only the U bands and the partial solution are needed by the backward sweep.
+    def lu_and_forward(carry, x):
+        """Factor row k and substitute its right-hand side using the two preceding rows."""
+        upper_1_km1, upper_1_km2, upper_2_km1, upper_2_km2, soln_km2, soln_km1 = carry
+        upper_2_lhs, upper_1_lhs, diag_lhs, lower_1_lhs, lower_2_lhs, rhs_k = x
         lower_2_k = lower_2_lhs
         lower_1_k = lower_1_lhs - lower_2_k * upper_1_km2
         lower_diag_invrs_k = 1.0 / (
@@ -358,123 +306,66 @@ def penta_lu_solve_multiple_rhs_lhs(
             upper_1_lhs - lower_1_k * upper_2_km1
         )
         upper_2_k = lower_diag_invrs_k * upper_2_lhs
+        soln_k = lower_diag_invrs_k * (
+            rhs_k - lower_2_k * soln_km2 - lower_1_k * soln_km1
+        )
         return (
-            upper_1_k,
-            upper_1_km1,
-            upper_2_k,
-            upper_2_km1,
-        ), (
-            lower_diag_invrs_k,
-            lower_1_k,
-            lower_2_k,
-            upper_1_k,
-            upper_2_k,
-        )
+            upper_1_k, upper_1_km1, upper_2_k, upper_2_km1, soln_km1, soln_k,
+        ), (upper_1_k, upper_2_k, soln_k)
 
-    _, (
-        lower_diag_invrs_rest,
-        lower_1_rest,
-        lower_2_rest,
-        upper_1_rest,
-        upper_2_rest,
-    ) = jax.lax.scan(
-        lu_step,
-        (upper_1_1, upper_1_0, upper_2_1, upper_2_0),
-        (
-            upper_2_band[2:],
-            upper_1_band[2:],
-            diag_band[2:],
-            lower_1_band[2:],
-            lower_2_band[2:],
-        ),
+    _, (upper_1_rest, upper_2_rest, soln_rest) = jax.lax.scan(
+        lu_and_forward,
+        (upper_1_1, upper_1_0, upper_2_1, upper_2_0, soln_0, soln_1),
+        (upper_2_band[2:], upper_1_band[2:], diag_band[2:],
+         lower_1_band[2:], lower_2_band[2:], rhs_by_level[2:]),
+        unroll=VERTICAL_UNROLL,
     )
 
-    lower_diag_invrs = jnp.concatenate(
-        [
-            lower_diag_invrs_0[None],
-            lower_diag_invrs_1[None],
-            lower_diag_invrs_rest,
-        ],
-        axis=0,
-    )
-    lower_1 = jnp.concatenate(
-        [lower_1_0[None], lower_1_1[None], lower_1_rest],
-        axis=0,
-    )
-    lower_2 = jnp.concatenate(
-        [lower_2_0[None], lower_2_1[None], lower_2_rest],
-        axis=0,
-    )
-    upper_1 = jnp.concatenate(
-        [upper_1_0[None], upper_1_1[None], upper_1_rest],
-        axis=0,
-    )
-    upper_2 = jnp.concatenate(
-        [upper_2_0[None], upper_2_1[None], upper_2_rest],
-        axis=0,
-    )
-
-    soln_0 = lower_diag_invrs[0, :, None] * rhs_t[0]
-    soln_1 = lower_diag_invrs[1, :, None] * (
-        rhs_t[1] - lower_1[1, :, None] * soln_0
-    )
-
-    def forward_substitution(carry, x):
-        soln_km2, soln_km1 = carry
-        rhs_k, lower_diag_invrs_k, lower_1_k, lower_2_k = x
-        soln_k = lower_diag_invrs_k[:, None] * (
-            rhs_k
-            - lower_2_k[:, None] * soln_km2
-            - lower_1_k[:, None] * soln_km1
-        )
-        return (soln_km1, soln_k), soln_k
-
-    _, soln_rest = jax.lax.scan(
-        forward_substitution,
-        (soln_0, soln_1),
-        (rhs_t[2:], lower_diag_invrs[2:], lower_1[2:], lower_2[2:]),
-    )
+    upper_1 = jnp.concatenate([upper_1_0[None], upper_1_1[None], upper_1_rest], axis=0)
+    upper_2 = jnp.concatenate([upper_2_0[None], upper_2_1[None], upper_2_rest], axis=0)
     soln = jnp.concatenate([soln_0[None], soln_1[None], soln_rest], axis=0)
-
-    soln_ndim_minus_1 = (
-        soln[ndim - 2] - upper_1[ndim - 2, :, None] * soln[ndim - 1]
-    )
+    soln_ndim_minus_1 = soln[ndim - 2] - upper_1[ndim - 2] * soln[ndim - 1]
 
     def backward_substitution(carry, x):
         soln_kp1, soln_kp2 = carry
         soln_k_old, upper_1_k, upper_2_k = x
         soln_k = (
             soln_k_old
-            - upper_1_k[:, None] * soln_kp1
-            - upper_2_k[:, None] * soln_kp2
+            - upper_1_k * soln_kp1
+            - upper_2_k * soln_kp2
         )
         return (soln_k, soln_kp1), soln_k
 
-    _, soln_reversed = jax.lax.scan(
+    _, soln_first = jax.lax.scan(
         backward_substitution,
         (soln_ndim_minus_1, soln[ndim - 1]),
         (
-            soln[: ndim - 2][::-1],
-            upper_1[: ndim - 2][::-1],
-            upper_2[: ndim - 2][::-1],
+            soln[: ndim - 2],
+            upper_1[: ndim - 2],
+            upper_2[: ndim - 2],
         ),
+        reverse=True,
+        unroll=VERTICAL_UNROLL,
     )
-    soln = jnp.transpose(
+    soln = jnp.swapaxes(
         jnp.concatenate(
             [
-                soln_reversed[::-1],
+                soln_first,
                 soln_ndim_minus_1[None],
                 soln[ndim - 1 : ndim],
             ],
             axis=0,
         ),
-        (1, 0, 2),
+        0, 1,
     )
     return soln
 
 
 def penta_lu_solve(ndim: int, ngrdcol: int, lhs, rhs):
-    """Written for single RHS and multiple LHS.
+    """Solve a banded system per column for a rank-two or rank-three RHS.
+
+    The matrix has axes (level, column, band). The solution uses the same
+    axes as the RHS, with an optional leading right-hand-side dimension.
 
     Fortran declarations (penta_lu_solve_single_rhs_multiple_lhs in src/CLUBB_core/penta_lu_solver.F90):
 
@@ -499,6 +390,6 @@ def penta_lu_solve(ndim: int, ngrdcol: int, lhs, rhs):
         return penta_lu_solve_single_rhs_multiple_lhs(ndim, ngrdcol, lhs, rhs)
     if rhs.ndim == 3:
         return penta_lu_solve_multiple_rhs_lhs(
-            ndim, rhs.shape[2], ngrdcol, lhs, rhs
+            ndim, rhs.shape[0], ngrdcol, lhs, rhs
         )
     raise ValueError("rhs must be rank-2 or rank-3 for penta_lu_solve")

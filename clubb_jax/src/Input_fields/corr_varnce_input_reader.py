@@ -38,14 +38,12 @@ def read_correlation_matrix(
     corr_array_n = np.eye(pdf_dim)
 
     # Start at the second named column and use its values above the diagonal
-    # to populate the lower triangle. Ignore variables absent from metadata.
+    # to populate the upper triangle. Ignore variables absent from metadata.
     for i in range(1, len(names)):
         var_index1 = get_corr_var_index(names[i], hm_metadata)
         if var_index1 >= 0:
             for j in range(i):
                 var_index2 = get_corr_var_index(names[j], hm_metadata)
                 if var_index2 >= 0:
-                    corr_array_n[max(var_index1, var_index2), min(var_index1, var_index2)] = values[
-                        j, i
-                    ]
+                    corr_array_n[min(var_index1, var_index2), max(var_index1, var_index2)] = values[j, i]
     return corr_array_n

@@ -26,11 +26,11 @@ def test_precip_fracs_init_and_zero():
     pf = init_precip_fracs(nzt, ngrdcol)
     assert pf.ngrdcol == ngrdcol and pf.nzt == nzt
     for f in (pf.precip_frac, pf.precip_frac_1, pf.precip_frac_2):
-        assert f.shape == (ngrdcol, nzt) and np.all(np.asarray(f) == 0.0)
+        assert f.shape == (nzt, ngrdcol) and np.all(np.asarray(f) == 0.0)
     # Round-trip: zero a non-zero copy.
     import dataclasses
     import jax.numpy as jnp
-    dirty = dataclasses.replace(pf, precip_frac=jnp.ones((ngrdcol, nzt)))
+    dirty = dataclasses.replace(pf, precip_frac=jnp.ones((nzt, ngrdcol)))
     cleaned = zero_precip_fracs(dirty)
     assert cleaned.ngrdcol == ngrdcol and cleaned.nzt == nzt
     assert np.all(np.asarray(cleaned.precip_frac) == 0.0), "zero_precip_fracs failed to zero"

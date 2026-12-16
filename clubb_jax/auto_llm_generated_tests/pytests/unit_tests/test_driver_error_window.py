@@ -26,8 +26,8 @@ def test_driver_error_checks_follow_debug_level(monkeypatch, debug_level, iinit)
     for key in ('rtm_forcing', 'rcm_mc', 'rvm_mc', 'thlm_mc'):
         state[key] = jnp.zeros((1, 1))
     for field in ('wprtp', 'wpthlp', 'rtp2', 'thlp2', 'rtpthlp'):
-        state[field + '_forcing'] = jnp.zeros((1, 2))
-        state[field + '_mc'] = jnp.zeros((1, 2))
+        state[field + '_forcing'] = jnp.zeros((2, 1))
+        state[field + '_mc'] = jnp.zeros((2, 1))
     monkeypatch.setattr(driver, 'calculate_thvm', lambda **kwargs: kwargs['thlm'])
     monkeypatch.setattr(driver, '_prescribe_forcings', lambda state, time: None)
     monkeypatch.setattr(driver, '_advance_clubb_core', lambda state: None)

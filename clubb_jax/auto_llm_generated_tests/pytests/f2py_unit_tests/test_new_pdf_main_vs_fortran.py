@@ -1,6 +1,7 @@
 """Check the JAX new_pdf_driver port (new_pdf_main.F90) against Fortran."""
 
-from clubb_jax.auto_llm_generated_tests.pytests.array_inputs import call_jax
+from clubb_jax.auto_llm_generated_tests.pytests.f2py_unit_test_helpers import call_jax_from_fortran_arrays
+from clubb_jax.auto_llm_generated_tests.pytests.f2py_unit_test_helpers import call_jax_from_fortran_arrays as call_jax
 
 import numpy as np
 
@@ -39,12 +40,12 @@ def test_driver_f2py():
                                    pdf_implicit_coefs_terms=init_pdf_implicit(nz, ng, 0))
         f_coefs = get_fortran_implicit_coefs()
         g = call_jax(new_pdf_driver, wm, rtm, thlm, wp2, rtp2, thlp2, Skw, wprtp, wpthlp, rtpthlp, params, Skrt, Skthl,
-                           init_pdf_implicit_coefs_terms_api(nz, ng, 0))
+                           call_jax_from_fortran_arrays(init_pdf_implicit_coefs_terms_api, nz, ng, 0))
         pairs = list(zip(_DRIVER_OUTPUTS, f, (g[k] for k in _DRIVER_OUTPUTS)))
         for name in f_coefs._fields:
             ref = getattr(f_coefs, name)
             if ref is not None and np.asarray(ref).ndim == 2:
-                pairs.append((name, ref, getattr(g["pdf_implicit_coefs_terms"], name)))
+                pairs.append((name, ref, getattr(g["pdf_implicit_coefs_terms"], name).T))
         for name, fi, gi in pairs:
             worst[name] = max(worst.get(name, 0.0), max_abs_diff(name, gi, fi))
     bad = {k: v for k, v in worst.items() if not v < 1e-11}

@@ -213,17 +213,17 @@ def calc_sfc_varnce(
             )
         )
     )
-    wpthlp_path = wpthlp[:, level_idx]
-    height_path = gr.zm[:, level_idx] - sfc_elevation[:, None]
+    wpthlp_path = wpthlp[level_idx, :]
+    height_path = gr.zm[level_idx, :] - sfc_elevation[None, :]
     not_positive_layer = jnp.logical_not(
         (wpthlp_path > zero) & (height_path < 1000.0)
     )
-    has_stop_level = jnp.any(not_positive_layer, axis=1)
-    stop_level_pos = jnp.argmax(not_positive_layer, axis=1)
+    has_stop_level = jnp.any(not_positive_layer, axis=-2)
+    stop_level_pos = jnp.argmax(not_positive_layer, axis=-2)
     stop_level_pos = jnp.where(
         has_stop_level,
         stop_level_pos,
-        level_idx.shape[0] - 1,
+        level_idx.shape[-1] - 1,
     )
 
     # Find thickness of layer near surface with positive heat flux.
@@ -231,11 +231,11 @@ def calc_sfc_varnce(
     # When sfc heat flux is negative, set depth to 1 m.
     # When sfc heat flux is positive, march up sounding until wpthlp 1st becomes negative.
     depth_pos_wpthlp = jnp.where(
-        wpthlp[:, gr.k_lb_zm] <= zero,
+        wpthlp[gr.k_lb_zm, :] <= zero,
         one,
         jnp.maximum(
             one,
-            height_path[jnp.arange(ngrdcol), stop_level_pos],
+            height_path[stop_level_pos, jnp.arange(ngrdcol)],
         ),
     )
 
@@ -260,18 +260,18 @@ def calc_sfc_varnce(
             wstar = (
                 one / T0
                 * grav
-                * jnp.maximum(wpthlp[:, gr.k_lb_zm], zero)
+                * jnp.maximum(wpthlp[gr.k_lb_zm, :], zero)
                 * z_const
             ) ** one_third
         else:
             wstar = (
                 one / T0
                 * grav
-                * jnp.maximum(wpthlp[:, gr.k_lb_zm], zero)
+                * jnp.maximum(wpthlp[gr.k_lb_zm, :], zero)
                 * 0.2
                 * depth_pos_wpthlp
             ) ** one_third
-        wstar = jnp.where(wpthlp[:, gr.k_lb_zm] > zero, wstar, zero)
+        wstar = jnp.where(wpthlp[gr.k_lb_zm, :] > zero, wstar, zero)
 
         # Surface friction velocity following Andre et al. 1978
         if not l_vary_convect_depth:
@@ -292,17 +292,17 @@ def calc_sfc_varnce(
         # Brian Griffin; February 2, 2008.
 
         if not l_vary_convect_depth:
-            thlp2_sfc = 0.4 * a_const * (wpthlp[:, gr.k_lb_zm] / uf) ** 2
+            thlp2_sfc = 0.4 * a_const * (wpthlp[gr.k_lb_zm, :] / uf) ** 2
             rtp2_sfc = 0.4 * a_const * (wprtp_sfc / uf) ** 2
             rtpthlp_sfc = (
                 0.2
                 * a_const
-                * (wpthlp[:, gr.k_lb_zm] / uf)
+                * (wpthlp[gr.k_lb_zm, :] / uf)
                 * (wprtp_sfc / uf)
             )
         else:
             thlp2_sfc = (
-                (wpthlp[:, gr.k_lb_zm] / uf) ** 2
+                (wpthlp[gr.k_lb_zm, :] / uf) ** 2
                 / (max_mag_correlation_flux ** 2 * a_const)
             )
             rtp2_sfc = (
@@ -327,14 +327,14 @@ def calc_sfc_varnce(
             jnp.maximum(
                 wprtp_sfc ** 2
                 / (rtp2_sfc * max_mag_correlation_flux ** 2),
-                wpthlp[:, gr.k_lb_zm] ** 2
+                wpthlp[gr.k_lb_zm, :] ** 2
                 / (thlp2_sfc * max_mag_correlation_flux ** 2),
             ),
         )
 
         splat_wp2 = (
-            tau_zm[:, gr.k_lb_zm]
-            * lhs_splat_wp2[:, gr.k_lb_zm]
+            tau_zm[gr.k_lb_zm, :]
+            * lhs_splat_wp2[gr.k_lb_zm, :]
             * wp2_sfc
         )
         splatting_drives_wp2_small = (
@@ -382,14 +382,14 @@ def calc_sfc_varnce(
                     0.4
                     * a_const
                     * (wprtp_sfc / uf)
-                    * (wpsclrp_sfc[:, sclr] / uf)
+                    * (wpsclrp_sfc[sclr, :] / uf)
                 )
             else:
                 sclrprtp_sfc = (
                     0.2
                     * a_const
                     * (wprtp_sfc / uf)
-                    * (wpsclrp_sfc[:, sclr] / uf)
+                    * (wpsclrp_sfc[sclr, :] / uf)
                 )
 
             if int(sclr_idx.iisclr_thl) == sclr + 1:
@@ -397,26 +397,26 @@ def calc_sfc_varnce(
                 sclrpthlp_sfc = (
                     0.4
                     * a_const
-                    * (wpthlp[:, gr.k_lb_zm] / uf)
-                    * (wpsclrp_sfc[:, sclr] / uf)
+                    * (wpthlp[gr.k_lb_zm, :] / uf)
+                    * (wpsclrp_sfc[sclr, :] / uf)
                 )
             else:
                 sclrpthlp_sfc = (
                     0.2
                     * a_const
-                    * (wpthlp[:, gr.k_lb_zm] / uf)
-                    * (wpsclrp_sfc[:, sclr] / uf)
+                    * (wpthlp[gr.k_lb_zm, :] / uf)
+                    * (wpsclrp_sfc[sclr, :] / uf)
                 )
 
             sclrp2_sfc = (
                 sclr_var_coef
                 * a_const
-                * (wpsclrp_sfc[:, sclr] / uf) ** 2
+                * (wpsclrp_sfc[sclr, :] / uf) ** 2
             )
 
-            sclrprtp = sclrprtp.at[:, gr.k_lb_zm, sclr].set(sclrprtp_sfc)
-            sclrpthlp = sclrpthlp.at[:, gr.k_lb_zm, sclr].set(sclrpthlp_sfc)
-            sclrp2 = sclrp2.at[:, gr.k_lb_zm, sclr].set(sclrp2_sfc)
+            sclrprtp = sclrprtp.at[sclr, gr.k_lb_zm, :].set(sclrprtp_sfc)
+            sclrpthlp = sclrpthlp.at[sclr, gr.k_lb_zm, :].set(sclrpthlp_sfc)
+            sclrp2 = sclrp2.at[sclr, gr.k_lb_zm, :].set(sclrp2_sfc)
 
             # End Vince Larson's change.
 
@@ -424,8 +424,8 @@ def calc_sfc_varnce(
     wp2_sfc = jnp.minimum(wp2_sfc, wp2_max)
 
     not_at_surface = (
-        jnp.abs(gr.zm[:, gr.k_lb_zm] - sfc_elevation)
-        > jnp.abs(gr.zm[:, gr.k_lb_zm] + sfc_elevation) * eps / 2
+        jnp.abs(gr.zm[gr.k_lb_zm, :] - sfc_elevation)
+        > jnp.abs(gr.zm[gr.k_lb_zm, :] + sfc_elevation) * eps / 2
     )
 
     # Variances for cases where the lowest level is not at the surface.
@@ -437,22 +437,22 @@ def calc_sfc_varnce(
     rtp2_sfc = jnp.where(not_at_surface, rt_tol ** 2, rtp2_sfc)
     rtpthlp_sfc = jnp.where(not_at_surface, zero, rtpthlp_sfc)
 
-    wp2 = wp2.at[:, gr.k_lb_zm].set(wp2_sfc)
-    up2 = up2.at[:, gr.k_lb_zm].set(up2_sfc)
-    vp2 = vp2.at[:, gr.k_lb_zm].set(vp2_sfc)
-    thlp2 = thlp2.at[:, gr.k_lb_zm].set(thlp2_sfc)
-    rtp2 = rtp2.at[:, gr.k_lb_zm].set(rtp2_sfc)
-    rtpthlp = rtpthlp.at[:, gr.k_lb_zm].set(rtpthlp_sfc)
+    wp2 = wp2.at[gr.k_lb_zm, :].set(wp2_sfc)
+    up2 = up2.at[gr.k_lb_zm, :].set(up2_sfc)
+    vp2 = vp2.at[gr.k_lb_zm, :].set(vp2_sfc)
+    thlp2 = thlp2.at[gr.k_lb_zm, :].set(thlp2_sfc)
+    rtp2 = rtp2.at[gr.k_lb_zm, :].set(rtp2_sfc)
+    rtpthlp = rtpthlp.at[gr.k_lb_zm, :].set(rtpthlp_sfc)
 
     for sclr in range(sclr_dim):
-        sclrp2 = sclrp2.at[:, gr.k_lb_zm, sclr].set(
-            jnp.where(not_at_surface, zero, sclrp2[:, gr.k_lb_zm, sclr])
+        sclrp2 = sclrp2.at[sclr, gr.k_lb_zm, :].set(
+            jnp.where(not_at_surface, zero, sclrp2[sclr, gr.k_lb_zm, :])
         )
-        sclrprtp = sclrprtp.at[:, gr.k_lb_zm, sclr].set(
-            jnp.where(not_at_surface, zero, sclrprtp[:, gr.k_lb_zm, sclr])
+        sclrprtp = sclrprtp.at[sclr, gr.k_lb_zm, :].set(
+            jnp.where(not_at_surface, zero, sclrprtp[sclr, gr.k_lb_zm, :])
         )
-        sclrpthlp = sclrpthlp.at[:, gr.k_lb_zm, sclr].set(
-            jnp.where(not_at_surface, zero, sclrpthlp[:, gr.k_lb_zm, sclr])
+        sclrpthlp = sclrpthlp.at[sclr, gr.k_lb_zm, :].set(
+            jnp.where(not_at_surface, zero, sclrpthlp[sclr, gr.k_lb_zm, :])
         )
 
     def accumulate_stats(stats):
@@ -470,20 +470,20 @@ def calc_sfc_varnce(
 
     if clubb_at_least_debug_level(2):
         nan_mask = (
-            jnp.isnan(wp2[:, gr.k_lb_zm])
-            | jnp.isnan(up2[:, gr.k_lb_zm])
-            | jnp.isnan(vp2[:, gr.k_lb_zm])
-            | jnp.isnan(thlp2[:, gr.k_lb_zm])
-            | jnp.isnan(rtp2[:, gr.k_lb_zm])
-            | jnp.isnan(rtpthlp[:, gr.k_lb_zm])
+            jnp.isnan(wp2[gr.k_lb_zm, :])
+            | jnp.isnan(up2[gr.k_lb_zm, :])
+            | jnp.isnan(vp2[gr.k_lb_zm, :])
+            | jnp.isnan(thlp2[gr.k_lb_zm, :])
+            | jnp.isnan(rtp2[gr.k_lb_zm, :])
+            | jnp.isnan(rtpthlp[gr.k_lb_zm, :])
         )
 
         for sclr in range(sclr_dim):
             nan_mask = (
                 nan_mask
-                | jnp.isnan(sclrp2[:, gr.k_lb_zm, sclr])
-                | jnp.isnan(sclrprtp[:, gr.k_lb_zm, sclr])
-                | jnp.isnan(sclrpthlp[:, gr.k_lb_zm, sclr])
+                | jnp.isnan(sclrp2[sclr, gr.k_lb_zm, :])
+                | jnp.isnan(sclrprtp[sclr, gr.k_lb_zm, :])
+                | jnp.isnan(sclrpthlp[sclr, gr.k_lb_zm, :])
             )
 
         err_info = err_info.set_fatal(nan_mask)
@@ -502,8 +502,8 @@ def calc_sfc_varnce(
             for i in range(ngrdcol):
                 k = gr.k_lb_zm
                 sfc_varnce_check(
-                    sclr_dim, wp2[i,k], up2[i,k], vp2[i,k], thlp2[i,k],
-                    rtp2[i,k], rtpthlp[i,k], sclrp2[i,k], sclrprtp[i,k], sclrpthlp[i,k],
+                    sclr_dim, wp2[k, i], up2[k, i], vp2[k, i], thlp2[k, i],
+                    rtp2[k, i], rtpthlp[k, i], sclrp2[..., k, i], sclrprtp[..., k, i], sclrpthlp[..., k, i],
                 )
                 if err_info.err_code[i] == CLUBB_FATAL_ERROR:
                     print(err_info.column_error_header_host(i), file=sys.stderr)

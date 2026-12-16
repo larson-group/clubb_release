@@ -29,24 +29,24 @@ ASYM_ICE_SW = np.array([0.8678, 0.8640, 0.8653, 0.8615, 0.9526, 0.8293])
 def bugs_swr(ts, amu0, slr, alvdf, alndf, alvdr, alndr, ppl, dp, tt, rmix,
              cwrho, cirho, o3mix, pp, umco2, umch4, umn2o):
     """SW radiative fluxes + surface net radiation. (ncol,) scalars: ts, amu0 (cos zenith), slr
-    (daylight frac), alvdf/alndf/alvdr/alndr (visible/near-IR diffuse/direct surface albedo). (ncol,
-    nlm): ppl/dp/tt/rmix/cwrho/cirho/o3mix; pp=(ncol,nlm+1). Returns (fdsw, fusw, fdswcl, fuswcl,
+    (daylight frac), alvdf/alndf/alvdr/alndr (visible/near-IR diffuse/direct surface albedo). (nlm,
+    ncol): ppl/dp/tt/rmix/cwrho/cirho/o3mix; pp=(nlm+1,ncol). Returns (fdsw, fusw, fdswcl, fuswcl,
     radvbc, radvbccl, radvdc, radvdccl, radnbc, radnbccl, radndc, radndccl)."""
     a = jnp.asarray
     ts, amu0, slr = a(ts), a(amu0), a(slr)
     ppl, dp, tt, rmix = a(ppl), a(dp), a(tt), a(rmix)
     cwrho, cirho, o3mix, pp = a(cwrho), a(cirho), a(o3mix), a(pp)
-    ncol, nlm = tt.shape
-    rew = jnp.full((ncol, nlm), 10.0); rei = jnp.full((ncol, nlm), 30.0)
+    nlm, ncol = tt.shape
+    rew = jnp.full((nlm, ncol), 10.0); rei = jnp.full((nlm, ncol), 30.0)
     ttem = jnp.minimum(_TMAX, tt)
     # surface albedos: band 1 = visible, bands 2-6 = near-IR
-    asdir = jnp.stack([a(alvdr)] + [a(alndr)] * 5, axis=1)   # (ncol, 6)
-    asdif = jnp.stack([a(alvdf)] + [a(alndf)] * 5, axis=1)
+    asdir = jnp.stack([a(alvdr)] + [a(alndr)] * 5, axis=0)   # (6, ncol)
+    asdif = jnp.stack([a(alvdf)] + [a(alndf)] * 5, axis=0)
     pkd, ip1, ip2 = pscale(ppl, STANPS)
 
-    fdsw = jnp.zeros((ncol, nlm + 1)); fusw = jnp.zeros((ncol, nlm + 1))
-    fdswcl = jnp.zeros((ncol, nlm + 1)); fuswcl = jnp.zeros((ncol, nlm + 1))
-    z = jnp.zeros((ncol, nlm)); one = jnp.ones((ncol, nlm))
+    fdsw = jnp.zeros((nlm + 1, ncol)); fusw = jnp.zeros((nlm + 1, ncol))
+    fdswcl = jnp.zeros((nlm + 1, ncol)); fuswcl = jnp.zeros((nlm + 1, ncol))
+    z = jnp.zeros((nlm, ncol)); one = jnp.ones((nlm, ncol))
     rad = {k: jnp.zeros(ncol) for k in ('vbc', 'vbccl', 'vdc', 'vdccl', 'nbc', 'nbccl', 'ndc', 'ndccl')}
 
     for ib in range(1, _MBS + 1):                       # Fortran SW bands 1..6
@@ -66,14 +66,14 @@ def bugs_swr(ts, amu0, slr, alvdf, alndf, alvdr, alndr, ppl, dp, tt, rmix,
             fdsw = fdsw + (fdgdir + fdgdif) * hk; fusw = fusw + fugdif * hk
             fdswcl = fdswcl + (fdgcldir + fdgcldif) * hk; fuswcl = fuswcl + fugcldif * hk
             if ib == 1:                                 # visible
-                rad['vbc'] = rad['vbc'] + fdgdir[:, nlm] * hk
-                rad['vbccl'] = rad['vbccl'] + fdgcldir[:, nlm] * hk
-                rad['vdc'] = rad['vdc'] + fdgdif[:, nlm] * hk
-                rad['vdccl'] = rad['vdccl'] + fdgcldif[:, nlm] * hk
+                rad['vbc'] = rad['vbc'] + fdgdir[nlm] * hk
+                rad['vbccl'] = rad['vbccl'] + fdgcldir[nlm] * hk
+                rad['vdc'] = rad['vdc'] + fdgdif[nlm] * hk
+                rad['vdccl'] = rad['vdccl'] + fdgcldif[nlm] * hk
             else:                                       # near-IR (bands 2-6)
-                rad['nbc'] = rad['nbc'] + fdgdir[:, nlm] * hk
-                rad['nbccl'] = rad['nbccl'] + fdgcldir[:, nlm] * hk
-                rad['ndc'] = rad['ndc'] + fdgdif[:, nlm] * hk
-                rad['ndccl'] = rad['ndccl'] + fdgcldif[:, nlm] * hk
+                rad['nbc'] = rad['nbc'] + fdgdir[nlm] * hk
+                rad['nbccl'] = rad['nbccl'] + fdgcldir[nlm] * hk
+                rad['ndc'] = rad['ndc'] + fdgdif[nlm] * hk
+                rad['ndccl'] = rad['ndccl'] + fdgcldif[nlm] * hk
     return (fdsw, fusw, fdswcl, fuswcl, rad['vbc'], rad['vbccl'], rad['vdc'], rad['vdccl'],
             rad['nbc'], rad['nbccl'], rad['ndc'], rad['ndccl'])

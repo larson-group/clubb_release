@@ -244,7 +244,7 @@ def lin_interp_between_grids(ngrdcol, size_interpolate, size_current,
 
     if clubb_at_least_debug_level(0):
         jax.lax.cond(
-            jnp.any(jnp.diff(current_altitudes) <= 0),
+            jnp.any(jnp.diff(current_altitudes, axis=0) <= 0),
             lambda _: jax.debug.callback(
                 lambda: print(
                     "current_altitudes must be sorted for lin_interp_between_grids.",
@@ -254,8 +254,8 @@ def lin_interp_between_grids(ngrdcol, size_interpolate, size_current,
             lambda _: None, operand=None,
         )
         jax.lax.cond(
-            jnp.any(jnp.min(interpolate_altitudes, axis=1) < current_altitudes[:, 0])
-            | jnp.any(jnp.max(interpolate_altitudes, axis=1) > current_altitudes[:, -1]),
+            jnp.any(jnp.min(interpolate_altitudes, axis=-2) < current_altitudes[0, :])
+            | jnp.any(jnp.max(interpolate_altitudes, axis=-2) > current_altitudes[-1, :]),
             lambda _: jax.debug.callback(
                 lambda: print(
                     "lin_interp_between_grids: Value is out of range. Extrapolating...",
@@ -264,16 +264,16 @@ def lin_interp_between_grids(ngrdcol, size_interpolate, size_current,
             ),
             lambda _: None, operand=None,
         )
-    interp = jax.vmap(jnp.interp)(interpolate_altitudes, current_altitudes, current_values)
+    interp = jax.vmap(jnp.interp, in_axes=-1, out_axes=-1)(interpolate_altitudes, current_altitudes, current_values)
 
     # find nearest zt level of gr_current for zt(i) of gr_interpolate grid
     # if there is no gr_current zt level above or below the gr_interpolate grid level,
     # then the gr_current value of the closest level is taken
-    abs_delta = jnp.abs(interpolate_altitudes[:, :, None] - current_altitudes[:, None, :])
+    abs_delta = jnp.abs(interpolate_altitudes[None, :, :] - current_altitudes[:, None, :])
     nearby = abs_delta < tol
-    nearest = jnp.argmax(nearby, axis=2)
-    exact = jnp.any(nearby, axis=2)
-    near_values = jnp.take_along_axis(current_values, nearest, axis=1)
+    nearest = jnp.argmax(nearby, axis=-3)
+    exact = jnp.any(nearby, axis=-3)
+    near_values = jnp.take_along_axis(current_values, nearest, axis=-2)
     lin_interp_between_grids = jnp.where(exact, near_values, interp)
     return lin_interp_between_grids
 
@@ -312,23 +312,23 @@ def zlinterp(ngrdcol, dim_out, dim_src, grid_out, grid_src, var_src, nout=None):
         integer, intent(in), optional :: nout(ngrdcol) ! Active output levels in each column
     """
     if dim_src < 2:
-        return jnp.zeros((ngrdcol, dim_out), dtype=var_src.dtype)
+        return jnp.zeros((dim_out, ngrdcol), dtype=var_src.dtype)
 
     # searchsorted requires one sorted vector; batching belongs inside this routine.
-    upper = jax.vmap(lambda source, target: jnp.searchsorted(source, target, side="left"))(
+    upper = jax.vmap(lambda source, target: jnp.searchsorted(source, target, side="left"), in_axes=-1, out_axes=-1)(
         grid_src, grid_out,
     )
     upper = jnp.clip(upper, 1, dim_src - 1)
     lower = upper - 1
-    z_hi = jnp.take_along_axis(grid_src, upper, axis=1)
-    z_lo = jnp.take_along_axis(grid_src, lower, axis=1)
-    value_hi = jnp.take_along_axis(var_src, upper, axis=1)
-    value_lo = jnp.take_along_axis(var_src, lower, axis=1)
+    z_hi = jnp.take_along_axis(grid_src, upper, axis=-2)
+    z_lo = jnp.take_along_axis(grid_src, lower, axis=-2)
+    value_hi = jnp.take_along_axis(var_src, upper, axis=-2)
+    value_lo = jnp.take_along_axis(var_src, lower, axis=-2)
     last_out = jnp.full((ngrdcol,), dim_out) if nout is None else nout
-    active = jnp.arange(dim_out)[None, :] < last_out[:, None]
-    above_source = active & (grid_out > grid_src[:, -1:])
-    active &= jnp.cumsum(above_source, axis=1) == 0
-    active &= grid_out >= grid_src[:, :1]
+    active = jnp.arange(dim_out)[:, None] < last_out[None, :]
+    above_source = active & (grid_out > grid_src[-1:, :])
+    active &= jnp.cumsum(above_source, axis=-2) == 0
+    active &= grid_out >= grid_src[:1, :]
     delta_z = jnp.where(active, grid_out - z_lo, 0.0)
     interval = jnp.where(active, z_hi - z_lo, 1.0)
     value_hi = jnp.where(active, value_hi, 0.0)

@@ -104,7 +104,7 @@ def test_benchmark_raw_values_interpolation_and_first_column(
         # The t=0 record and second column are excluded. Raw zero is valid;
         # scale_factor/add_offset are ignored, as with nf90_get_var.
         np.testing.assert_array_equal(
-            request.fields[0].truth_profile, np.array([[2.0, 4.0, 10.0]]) / divisor,
+            request.fields[0].truth_profile, np.array([[2.0], [4.0], [10.0]]) / divisor,
         )
     finally:
         writer.finalize()
@@ -115,8 +115,8 @@ def test_loss_file_batches_keep_configured_column_slices(tmp_path, monkeypatch):
     parameter_file.write_text('&clubb_params_nl\n/\n')
     params = jnp.asarray(init_clubb_params(4, str(parameter_file)))
     state = {
-        'ngrdcol': 2, 'stats_output_path': 'stats.nc', 'clubb_params': params[:2],
-        '_initial_state': {'clubb_params': params[:2]},
+        'ngrdcol': 2, 'stats_output_path': 'stats.nc', 'clubb_params': params[:, :2],
+        '_initial_state': {'clubb_params': params[:, :2]},
         'err_info': ErrInfo.initialized(2), '_jax_stats': None,
     }
     request = loss.loss_request_type(
@@ -134,14 +134,14 @@ def test_loss_file_batches_keep_configured_column_slices(tmp_path, monkeypatch):
     monkeypatch.setattr(loss, 'advance_clubb_to_end', lambda *args, **kwargs: None)
     monkeypatch.setattr(
         loss, 'calculate_field_loss',
-        lambda *args: tuple(jnp.zeros((1, 2)) for _ in range(4)),
+        lambda *args: tuple(jnp.zeros((2, 1)) for _ in range(4)),
     )
     result = loss.clubb_get_loss_for_params(params)
     assert batches == [1, 2]
-    assert all(values.shape == (1, 1, 4) for values in result[:4])
+    assert all(values.shape == (4, 1, 1) for values in result[:4])
     assert result[4].shape == (4,)
     with pytest.raises(ValueError, match='in-memory statistics'):
-        loss.clubb_get_loss_for_params(params[:3])
+        loss.clubb_get_loss_for_params(params[:, :3])
 
 
 @pytest.mark.parametrize('indexed_parser', [False, True])
@@ -177,6 +177,24 @@ def test_loss_entry_point_accepts_help_without_initializing_model(monkeypatch, o
     monkeypatch.setattr(clubb_standalone_loss, 'clubb_get_loss', unexpected_run)
     monkeypatch.setattr(sys, 'argv', ['loss_driver', option])
     assert clubb_standalone_loss.main() == 0
+
+
+def test_standalone_table_groups_candidate_scores_by_field_and_window(monkeypatch, capsys):
+    """Print all three candidate scores for each field in both averaging windows."""
+    from clubb_jax.src import clubb_standalone_loss
+
+    metrics = np.arange(12, dtype=float).reshape(3, 2, 2)
+    result = (["thlm", "wp2"], metrics, metrics + 100, metrics + 200, metrics + 300,
+              np.array([1., 2., 3.]))
+    monkeypatch.setattr(clubb_standalone_loss, "clubb_get_loss", lambda _: result)
+    monkeypatch.setattr(sys, "argv", ["clubb_standalone_loss", "test.in"])
+    assert clubb_standalone_loss.main() == 6
+    rows = [line.split() for line in capsys.readouterr().out.splitlines()]
+    assert rows[0][2:5] == ["rmse_col1", "rmse_col2", "rmse_col3"]
+    for row, (field, window) in zip(rows[1:-1], [(0, 0), (1, 0), (0, 1), (1, 1)], strict=True):
+        assert row[:2] == [result[0][field], f"window{window + 1}"]
+        np.testing.assert_array_equal(np.asarray(row[2:-1], dtype=float),
+                                      np.concatenate([metric[:, field, window] for metric in result[1:5]]))
 
 
 def test_loss_rejects_restart_before_initialization(tmp_path, monkeypatch):

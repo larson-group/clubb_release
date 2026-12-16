@@ -57,7 +57,7 @@ def Skx_func(nz: int, ngrdcol: int, xp2, xp3, x_tol: float, clubb_params):
     """
     del nz, ngrdcol
     # ---- Begin Code ----
-    Skx_denom_tol = clubb_params[:, iSkw_denom_coef, None] * x_tol ** 2
+    Skx_denom_tol = clubb_params[None, iSkw_denom_coef, :] * x_tol ** 2
 
     # Calculation of skewness to help reduce the sensitivity of this value to
     # small values of xp2.
@@ -92,11 +92,11 @@ def compute_gamma_Skw(nz: int, ngrdcol: int, Skw, clubb_params, l_gamma_Skw: boo
     del nz, ngrdcol
 
     # First gamma(Skw) coefficient [-]
-    gamma_coef = clubb_params[:, igamma_coef, None]
+    gamma_coef = clubb_params[None, igamma_coef, :]
     # Second gamma(Skw) coefficient [-]
-    gamma_coefb = clubb_params[:, igamma_coefb, None]
+    gamma_coefb = clubb_params[None, igamma_coefb, :]
     # Third gamma(Skw) coefficient [-]
-    gamma_coefc = clubb_params[:, igamma_coefc, None]
+    gamma_coefc = clubb_params[None, igamma_coefc, :]
 
     #----------------------------- Begin Code ------------------------------
     if l_gamma_Skw:
@@ -180,7 +180,7 @@ def LG_2005_ansatz(
 
     # Larson and Golaz (2005) eq. 33
     Skx = nrmlzd_Skw * nrmlzd_corr_wx * (
-        beta[:, None] + (one - beta[:, None]) * nrmlzd_corr_wx ** 2
+        beta[None, :] + (one - beta[None, :]) * nrmlzd_corr_wx ** 2
     )
     return Skx
 
@@ -228,15 +228,15 @@ def xp3_LG_2005_ansatz(
           xp3    ! <x'^3> (thermodynamic levels)    [(x units)^3]
     """
     del ngrdcol
-    Skx_denom_tol = clubb_params[:, iSkw_denom_coef, None] * x_tol ** 2
-    beta = clubb_params[:, ibeta]
+    Skx_denom_tol = clubb_params[None, iSkw_denom_coef, :] * x_tol ** 2
+    beta = clubb_params[ibeta, :]
 
     #-------------------------- Begin Code --------------------------
 
     # Calculate skewness of x using the ansatz of LG05.
     Skx_zt = LG_2005_ansatz(
         nzt,
-        clubb_params.shape[0],
+        clubb_params.shape[-1],
         Skw_zt,
         wpxp_zt,
         wp2_zt,

@@ -4,7 +4,8 @@ advance_xp3_simplified is private in the Fortran module, so it is checked
 through advance_xp3, which calls it for rtp3, thlp3 and each scalar.
 """
 
-from clubb_jax.auto_llm_generated_tests.pytests.array_inputs import call_jax
+from clubb_jax.auto_llm_generated_tests.pytests.f2py_unit_test_helpers import call_jax_from_fortran_arrays
+from clubb_jax.auto_llm_generated_tests.pytests.f2py_unit_test_helpers import call_jax_from_fortran_arrays as call_jax
 
 from input.scripts.create_case_namelist import create_case_namelist_file
 
@@ -66,10 +67,10 @@ def _inputs(rng, ng, nzm, nzt, sclr_dim):
 def test_f2py_oracle():
     """advance_xp3 (steady-state rtp3/thlp3/sclrp3 and diagnosed up3/vp3) matches Fortran."""
     jgr, fgr = setup_matching_grids(_NG, _DZ, _ZTOP)
-    ng, nzm = jgr.zm.shape
+    nzm, ng = jgr.zm.shape
     nzt = nzm - 1
     sclr_dim = _SCLR_TOL.size
-    clubb_params = np.asarray(init_clubb_params(ng, filename=_TUNABLE_PARAMS))
+    clubb_params = np.asarray(call_jax_from_fortran_arrays(init_clubb_params, ng, filename=_TUNABLE_PARAMS))
     rng = np.random.default_rng(12)
     for l_lmm_stepping in (False, True):
         worst = {}

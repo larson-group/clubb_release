@@ -46,7 +46,7 @@ def nov11_altocu_rtm_adjust(ngrdcol, gr, time, time_initial, dt, rtm):
     rtm = jnp.where(
         (time >= time_initial + 3600.0)
         & (time < time_initial + 3600.0 + dt)
-        & (gr.zt > 2900.0 + gr.zm[:, 0:1]),
+        & (gr.zt > 2900.0 + gr.zm[0:1, :]),
         0.89 * rtm,
         rtm,
     )

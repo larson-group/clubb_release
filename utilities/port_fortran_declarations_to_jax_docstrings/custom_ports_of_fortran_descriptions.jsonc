@@ -6,7 +6,7 @@
 {
   "time_dependent_input": {
     "initialize_t_dependent_forcings": {
-      "append": "JAX batches fields and model columns with vmap around the compiled\nread_to_grid routine. The result stays on the device with axes\n(column, level, variable, time). The dycore-only l_add_dycore_grid argument\nis omitted as described in the module support note."
+      "append": "JAX batches fields and model columns with vmap around the compiled\nread_to_grid routine. The result stays on the device with axes\n(time, variable, level, column). The dycore-only l_add_dycore_grid argument\nis omitted as described in the module support note."
     },
     "apply_time_dependent_forcings_from_array": {
       "append": "JAX uses masked array updates for the Fortran per-column validity\nchecks. OpenACC data regions and host/device updates are unnecessary."
@@ -33,6 +33,10 @@
     "smooth_max": {
       "replace": [
         [
+          "two column-by-level fields",
+          "two fields on the (level, column) grid"
+        ],
+        [
           "For more details, see the interface in this file.",
           "This single JAX function covers all Fortran versions of the smooth_max\ninterface (array and scalar inputs broadcast); the declarations below\nare those of smooth_max_arrays."
         ]
@@ -40,6 +44,10 @@
     },
     "smooth_min": {
       "replace": [
+        [
+          "two column-by-level fields",
+          "two fields on the (level, column) grid"
+        ],
         [
           "For more details, see the interface in this file.",
           "This single JAX function covers all Fortran versions of the smooth_min\ninterface (array and scalar inputs broadcast); the declarations below\nare those of smooth_min_arrays."
@@ -164,7 +172,7 @@
   },
   "mixing_length": {
     "compute_coherent_mixing_length": {
-      "append": "JAX adaptation:\n  Fixed-length scans and masks include the first layer at mean coherence\n  <= 0.01, then freeze that launch, even within a partially active block.\n  Each carry holds parcel thl/rt, previous buoyancy/work/barrier, live masks,\n  raw travel distances, crossing/arrival sums, and a group-activity flag.\n  CPU batches of at least five columns default to eight-launch groups for\n  forward speed; smaller batches and GPUs evaluate all launches together.\n  The COHERENT_* module constants set this layout.\n\n  Grouped scans skip inactive layers and blocks. Ungrouped scans check only\n  block boundaries to avoid per-layer synchronization. Forward working state\n  is O(columns*levels); checkpoints trade recomputation for a smaller reverse\n  tape. CPU aggregation follows the source recurrence; GPU prefix sums and\n  launch grouping change floating-point addition order."
+      "append": "JAX adaptation:\n  Fixed-length scans and masks include the first layer at mean coherence\n  <= 0.01, then freeze that launch, even within a partially active block.\n  Each carry holds parcel thl/rt, previous buoyancy/work/barrier, live masks,\n  raw travel distances, crossing/arrival sums, and a group-activity flag.\n  CPU batches of at least five columns use groups of eight launch levels.\n  Other batches evaluate the first offset across all launches. If the\n  surviving launches fit within 16 adjacent levels, subsequent offsets\n  use that interval. Wider spans retain the full set of launch levels.\n  The COHERENT_* module constants set the group and offset widths.\n\n  Grouped scans skip inactive layers and blocks. The full-grid path checks\n  activity at offset-block boundaries. The forward working state grows\n  linearly with columns and levels. Reverse differentiation recomputes\n  checkpointed blocks. CPU aggregation follows the source recurrence.\n  GPU prefix sums and launch grouping change floating-point addition order."
     },
     "compute_mixing_length": {
       "drop": [
@@ -225,7 +233,7 @@
       "append": "The Fortran routine has an optional MKL vectorized path; the JAX function\nuses array expressions directly and needs no MKL packing and unpacking."
     },
     "calc_turb_adv_range": {
-      "append": "Fortran keeps both grid-direction loops inside this routine; the JAX\nfunction delegates them to private helpers so that the lax.while_loop\ncarries stay small and static."
+      "append": "The JAX search advances all destination levels together. Each parcel\nfollows the Fortran order of grid crossings."
     },
     "monotonic_turbulent_flux_limit": {
       "replace": [
@@ -304,7 +312,7 @@
       "append": "Where the in-precip. mean is below tolerance, Fortran sets the normal-space\nmean to -huge as an \"absent\" marker; the JAX function uses a finite floor\n(mean_L2N of |mu| floored to 1e-30), which keeps the vanishing weight in\nthe integrals that use it while leaving gradients finite."
     },
     "pack_hydromet_pdf_params": {
-      "append": "Fortran packs an (ngrdcol, nzt) array of derived types; the JAX object\nstores those per-cell fields as leading array dimensions on each field of\none HydrometPdfParameter pytree."
+      "append": "The HydrometPdfParameter pytree holds one array per field. Each field\nends in (nzt, ngrdcol), with any species or correlation axes first."
     }
   },
   "sponge_layer_damping": {

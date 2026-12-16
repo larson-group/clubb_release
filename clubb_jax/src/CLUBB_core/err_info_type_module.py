@@ -105,7 +105,7 @@ class ErrInfo(NamedTuple):
             if mask.ndim == 0:
                 mask = jnp.broadcast_to(mask, err_code.shape)
             else:
-                mask = jnp.reshape(mask, err_code.shape)
+                mask = jnp.reshape(mask, err_code.shape, order='F')
             err_code = jnp.where(mask, CLUBB_FATAL_ERROR, err_code)
 
         return self._replace(err_code=err_code)

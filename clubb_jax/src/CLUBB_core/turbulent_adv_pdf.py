@@ -355,59 +355,59 @@ def xpyp_term_ta_pdf_lhs(
     # Set lower boundary array to 0.
     if not l_upwind_xpyp_turbulent_adv:
         # Centered discretization.
-        fac = invrs_rho_ds_zm[:, 1:-1] * gr.invrs_dzm[:, 1:-1]
-        rho_coef_k = rho_ds_zt[:, 1:] * coef_wpxpyp_implicit[:, 1:]
-        rho_coef_km1 = rho_ds_zt[:, :-1] * coef_wpxpyp_implicit[:, :-1]
+        fac = invrs_rho_ds_zm[1:-1, :] * gr.invrs_dzm[1:-1, :]
+        rho_coef_k = rho_ds_zt[1:, :] * coef_wpxpyp_implicit[1:, :]
+        rho_coef_km1 = rho_ds_zt[:-1, :] * coef_wpxpyp_implicit[:-1, :]
 
         # Momentum superdiagonal: [ x xpyp(k+1,<t+1>) ]
-        super_int = fac * rho_coef_k * gr.weights_zm2zt[:, 1:, 0]
+        super_int = fac * rho_coef_k * gr.weights_zm2zt[0, 1:, :]
 
         # Momentum main diagonal: [ x xpyp(k,<t+1>) ]
         main_int = fac * (
-            rho_coef_k * gr.weights_zm2zt[:, 1:, 1]
-            - rho_coef_km1 * gr.weights_zm2zt[:, :-1, 0]
+            rho_coef_k * gr.weights_zm2zt[1, 1:, :]
+            - rho_coef_km1 * gr.weights_zm2zt[0, :-1, :]
         )
 
         # Momentum subdiagonal: [ x xpyp(k-1,<t+1>) ]
-        sub_int = -fac * rho_coef_km1 * gr.weights_zm2zt[:, :-1, 1]
+        sub_int = -fac * rho_coef_km1 * gr.weights_zm2zt[1, :-1, :]
     else:
         # "Upwind" discretization.
-        irho = invrs_rho_ds_zm[:, 1:-1]
-        grid_sgn = gr.grid_dir * sgn_turbulent_vel[:, 1:-1]
+        irho = invrs_rho_ds_zm[1:-1, :]
+        grid_sgn = gr.grid_dir * sgn_turbulent_vel[1:-1, :]
 
         # The "wind" is blowing upward for an ascending grid or the "wind" is
         # blowing downward for a descending grid.
         main_up = (
-            irho * gr.invrs_dzt[:, :-1]
-            * rho_ds_zm[:, 1:-1] * coef_wpxpyp_implicit_zm[:, 1:-1]
+            irho * gr.invrs_dzt[:-1, :]
+            * rho_ds_zm[1:-1, :] * coef_wpxpyp_implicit_zm[1:-1, :]
         )
         sub_up = (
-            -irho * gr.invrs_dzt[:, :-1]
-            * rho_ds_zm[:, :-2] * coef_wpxpyp_implicit_zm[:, :-2]
+            -irho * gr.invrs_dzt[:-1, :]
+            * rho_ds_zm[:-2, :] * coef_wpxpyp_implicit_zm[:-2, :]
         )
 
         # The "wind" is blowing downward for an ascending grid or the "wind" is
         # blowing upward for a descending grid.
         super_down = (
-            irho * gr.invrs_dzt[:, 1:]
-            * rho_ds_zm[:, 2:] * coef_wpxpyp_implicit_zm[:, 2:]
+            irho * gr.invrs_dzt[1:, :]
+            * rho_ds_zm[2:, :] * coef_wpxpyp_implicit_zm[2:, :]
         )
         main_down = (
-            -irho * gr.invrs_dzt[:, 1:]
-            * rho_ds_zm[:, 1:-1] * coef_wpxpyp_implicit_zm[:, 1:-1]
+            -irho * gr.invrs_dzt[1:, :]
+            * rho_ds_zm[1:-1, :] * coef_wpxpyp_implicit_zm[1:-1, :]
         )
-        zeros_int = jnp.zeros((ngrdcol, nzm - 2))
+        zeros_int = jnp.zeros((nzm - 2, ngrdcol))
 
         super_int = jnp.where(grid_sgn > 0.0, zeros_int, super_down)
         main_int = jnp.where(grid_sgn > 0.0, main_up, main_down)
         sub_int = jnp.where(grid_sgn > 0.0, sub_up, zeros_int)
 
     # Set upper boundary array to 0.
-    zeros_bnd = jnp.zeros((ngrdcol, 1))
-    superdiag = jnp.concatenate([zeros_bnd, super_int, zeros_bnd], axis=1)
-    maindiag = jnp.concatenate([zeros_bnd, main_int, zeros_bnd], axis=1)
-    subdiag = jnp.concatenate([zeros_bnd, sub_int, zeros_bnd], axis=1)
-    return jnp.stack([superdiag, maindiag, subdiag], axis=0)
+    zeros_bnd = jnp.zeros((1, ngrdcol))
+    superdiag = jnp.concatenate([zeros_bnd, super_int, zeros_bnd], axis=-2)
+    maindiag = jnp.concatenate([zeros_bnd, main_int, zeros_bnd], axis=-2)
+    subdiag = jnp.concatenate([zeros_bnd, sub_int, zeros_bnd], axis=-2)
+    return jnp.stack([superdiag, maindiag, subdiag], axis=-1)
 
 
 @partial(jax.jit, static_argnames=("nzm", "nzt", "ngrdcol"))
@@ -458,29 +458,29 @@ def xpyp_term_ta_pdf_lhs_godunov(
     # Set lower boundary array to 0.
     # Godunov-like upwind discretization.
     gd = gr.grid_dir
-    zero = jnp.zeros((ngrdcol, nzm - 2))
-    coef_k = coef_wpxpyp_implicit[:, 1:]
-    coef_km1 = coef_wpxpyp_implicit[:, :-1]
-    fac = invrs_rho_ds_zm[:, 1:-1] * gr.invrs_dzm[:, 1:-1] * gd
+    zero = jnp.zeros((nzm - 2, ngrdcol))
+    coef_k = coef_wpxpyp_implicit[1:, :]
+    coef_km1 = coef_wpxpyp_implicit[:-1, :]
+    fac = invrs_rho_ds_zm[1:-1, :] * gr.invrs_dzm[1:-1, :] * gd
 
     # Momentum superdiagonal: [ x xpyp(k+1,<t+1>) ]
-    super_int = fac * rho_ds_zm[:, 2:] * jnp.minimum(zero, gd * coef_k)
+    super_int = fac * rho_ds_zm[2:, :] * jnp.minimum(zero, gd * coef_k)
 
     # Momentum main diagonal: [ x xpyp(k,<t+1>) ]
     main_int = (
-        fac * rho_ds_zm[:, 1:-1]
+        fac * rho_ds_zm[1:-1, :]
         * (jnp.maximum(zero, gd * coef_k) - jnp.minimum(zero, gd * coef_km1))
     )
 
     # Momentum subdiagonal: [ x xpyp(k-1,<t+1>) ]
-    sub_int = -fac * rho_ds_zm[:, :-2] * jnp.maximum(zero, gd * coef_km1)
+    sub_int = -fac * rho_ds_zm[:-2, :] * jnp.maximum(zero, gd * coef_km1)
 
     # Set upper boundary array to 0.
-    zeros_bnd = jnp.zeros((ngrdcol, 1))
-    superdiag = jnp.concatenate([zeros_bnd, super_int, zeros_bnd], axis=1)
-    maindiag = jnp.concatenate([zeros_bnd, main_int, zeros_bnd], axis=1)
-    subdiag = jnp.concatenate([zeros_bnd, sub_int, zeros_bnd], axis=1)
-    return jnp.stack([superdiag, maindiag, subdiag], axis=0)
+    zeros_bnd = jnp.zeros((1, ngrdcol))
+    superdiag = jnp.concatenate([zeros_bnd, super_int, zeros_bnd], axis=-2)
+    maindiag = jnp.concatenate([zeros_bnd, main_int, zeros_bnd], axis=-2)
+    subdiag = jnp.concatenate([zeros_bnd, sub_int, zeros_bnd], axis=-2)
+    return jnp.stack([superdiag, maindiag, subdiag], axis=-1)
 
 
 @partial(
@@ -778,40 +778,40 @@ def xpyp_term_ta_pdf_rhs(
     if not l_upwind_xpyp_turbulent_adv:
         # Centered discretization.
         rhs_int = (
-            -invrs_rho_ds_zm[:, 1:-1] * gr.invrs_dzm[:, 1:-1]
+            -invrs_rho_ds_zm[1:-1, :] * gr.invrs_dzm[1:-1, :]
             * (
-                rho_ds_zt[:, 1:] * term_wpxpyp_explicit[:, 1:]
-                - rho_ds_zt[:, :-1] * term_wpxpyp_explicit[:, :-1]
+                rho_ds_zt[1:, :] * term_wpxpyp_explicit[1:, :]
+                - rho_ds_zt[:-1, :] * term_wpxpyp_explicit[:-1, :]
             )
         )
     else:
         # "Upwind" discretization.
-        grid_sgn = gr.grid_dir * sgn_turbulent_vel[:, 1:-1]
+        grid_sgn = gr.grid_dir * sgn_turbulent_vel[1:-1, :]
 
         # The "wind" is blowing upward for an ascending grid or the "wind" is
         # blowing downward for a descending grid.
         rhs_up = (
-            -invrs_rho_ds_zm[:, 1:-1] * gr.invrs_dzt[:, :-1]
+            -invrs_rho_ds_zm[1:-1, :] * gr.invrs_dzt[:-1, :]
             * (
-                rho_ds_zm[:, 1:-1] * term_wpxpyp_explicit_zm[:, 1:-1]
-                - rho_ds_zm[:, :-2] * term_wpxpyp_explicit_zm[:, :-2]
+                rho_ds_zm[1:-1, :] * term_wpxpyp_explicit_zm[1:-1, :]
+                - rho_ds_zm[:-2, :] * term_wpxpyp_explicit_zm[:-2, :]
             )
         )
 
         # The "wind" is blowing downward for an ascending grid or the "wind" is
         # blowing upward for a descending grid.
         rhs_down = (
-            -invrs_rho_ds_zm[:, 1:-1] * gr.invrs_dzt[:, 1:]
+            -invrs_rho_ds_zm[1:-1, :] * gr.invrs_dzt[1:, :]
             * (
-                rho_ds_zm[:, 2:] * term_wpxpyp_explicit_zm[:, 2:]
-                - rho_ds_zm[:, 1:-1] * term_wpxpyp_explicit_zm[:, 1:-1]
+                rho_ds_zm[2:, :] * term_wpxpyp_explicit_zm[2:, :]
+                - rho_ds_zm[1:-1, :] * term_wpxpyp_explicit_zm[1:-1, :]
             )
         )
         rhs_int = jnp.where(grid_sgn > 0.0, rhs_up, rhs_down)
 
     # Set upper boundary value to 0.
-    zeros_bnd = jnp.zeros((ngrdcol, 1))
-    return jnp.concatenate([zeros_bnd, rhs_int, zeros_bnd], axis=1)
+    zeros_bnd = jnp.zeros((1, ngrdcol))
+    return jnp.concatenate([zeros_bnd, rhs_int, zeros_bnd], axis=-2)
 
 
 @partial(jax.jit, static_argnames=("nzm", "nzt", "ngrdcol"))
@@ -861,23 +861,23 @@ def xpyp_term_ta_pdf_rhs_godunov(
     """
     # Set lower boundary value to 0.
     gd = gr.grid_dir
-    zero = jnp.zeros((ngrdcol, nzm - 2))
-    sgn_k = sgn_turbulent_vel[:, 1:]
-    sgn_km1 = sgn_turbulent_vel[:, :-1]
-    term_k = term_wpxpyp_explicit_zm[:, 1:-1]
+    zero = jnp.zeros((nzm - 2, ngrdcol))
+    sgn_k = sgn_turbulent_vel[1:, :]
+    sgn_km1 = sgn_turbulent_vel[:-1, :]
+    term_k = term_wpxpyp_explicit_zm[1:-1, :]
 
     rhs_int = (
-        -invrs_rho_ds_zm[:, 1:-1] * gr.invrs_dzm[:, 1:-1] * gd
+        -invrs_rho_ds_zm[1:-1, :] * gr.invrs_dzm[1:-1, :] * gd
         * (
             jnp.minimum(zero, gd * sgn_k)
-            * rho_ds_zm[:, 2:] * term_wpxpyp_explicit_zm[:, 2:]
-            + jnp.maximum(zero, gd * sgn_k) * rho_ds_zm[:, 1:-1] * term_k
-            - jnp.minimum(zero, gd * sgn_km1) * rho_ds_zm[:, 1:-1] * term_k
+            * rho_ds_zm[2:, :] * term_wpxpyp_explicit_zm[2:, :]
+            + jnp.maximum(zero, gd * sgn_k) * rho_ds_zm[1:-1, :] * term_k
+            - jnp.minimum(zero, gd * sgn_km1) * rho_ds_zm[1:-1, :] * term_k
             - jnp.maximum(zero, gd * sgn_km1)
-            * rho_ds_zm[:, :-2] * term_wpxpyp_explicit_zm[:, :-2]
+            * rho_ds_zm[:-2, :] * term_wpxpyp_explicit_zm[:-2, :]
         )
     )
 
     # Set upper boundary value to 0.
-    zeros_bnd = jnp.zeros((ngrdcol, 1))
-    return jnp.concatenate([zeros_bnd, rhs_int, zeros_bnd], axis=1)
+    zeros_bnd = jnp.zeros((1, ngrdcol))
+    return jnp.concatenate([zeros_bnd, rhs_int, zeros_bnd], axis=-2)

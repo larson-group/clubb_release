@@ -35,16 +35,16 @@ def calc_xpwp(Km_zm, xm, invrs_dzm):
     Km_zm = jnp.asarray(Km_zm, dtype=jnp.float64)
     xm = jnp.asarray(xm, dtype=jnp.float64)
     invrs_dzm = jnp.asarray(invrs_dzm, dtype=jnp.float64)
-    nzm = Km_zm.shape[-1]
-    ngrdcol = 1 if Km_zm.ndim == 1 else Km_zm.shape[0]
+    nzm = Km_zm.shape[0]
+    ngrdcol = 1 if Km_zm.ndim == 1 else Km_zm.shape[-1]
     # Supply the existing kernel's grid field; the test adapter does no flux arithmetic.
     gr = setup_grid(ngrdcol, 1.0, 0.0, float(nzm - 1))
-    gr = gr._replace(invrs_dzm=jnp.broadcast_to(invrs_dzm, (ngrdcol, nzm)))
-    return _calc_xpwp(nzm, xm.shape[-1], ngrdcol, gr, Km_zm, xm)
+    gr = gr._replace(invrs_dzm=jnp.broadcast_to(invrs_dzm, (nzm, ngrdcol)))
+    return _calc_xpwp(nzm, xm.shape[0], ngrdcol, gr, Km_zm, xm)
 
 
 def test_smooth_min_closed_form():
-    a = np.array([[1.0, 5.0, -2.0]])
+    a = (np.array([[1.0, 5.0, -2.0]])).T
     coef = 1e-3
     out = np.asarray(smooth_min(a, 3.0, coef))
     ref = 0.5 * ((a + 3.0) - np.sqrt((a - 3.0) ** 2 + coef ** 2))
@@ -55,14 +55,14 @@ def test_smooth_min_closed_form():
 
 def test_calc_xpwp_identity():
     jgr = setup_grid(ngrdcol=1, deltaz=_DZ, zm_init=0.0, zm_top=_ZTOP, grid_type=1)
-    nzm = jgr.zm.shape[1]; nzt = nzm - 1
+    nzm = jgr.zm.shape[-2]; nzt = nzm - 1
     rng = np.random.default_rng(3)
-    Km = np.abs(rng.standard_normal((1, nzm))) + 0.1
-    xm = rng.standard_normal((1, nzt))
+    Km = np.abs(rng.standard_normal((nzm, 1))) + 0.1
+    xm = rng.standard_normal((nzt, 1))
     invrs_dzm = np.asarray(jgr.invrs_dzm)
     out = np.asarray(calc_xpwp(Km, xm, invrs_dzm))
     for k in range(1, nzm - 1):
-        expect = Km[0, k] * invrs_dzm[0, k] * (xm[0, k] - xm[0, k - 1])
-        assert abs(out[0, k] - expect) < 1e-13, f"xpwp identity failed at k={k}"
-    assert out[0, 0] == 0.0 and out[0, nzm - 1] == 0.0, "boundary levels must be zero"
+        expect = Km[k, 0] * invrs_dzm[k, 0] * (xm[k, 0] - xm[k - 1, 0])
+        assert abs(out[k, 0] - expect) < 1e-13, f"xpwp identity failed at k={k}"
+    assert out[0, 0] == 0.0 and out[nzm - 1, 0] == 0.0, "boundary levels must be zero"
     print("  calc_xpwp: down-gradient identity on interior + zero boundaries  PASS")

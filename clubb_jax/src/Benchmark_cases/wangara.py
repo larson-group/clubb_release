@@ -19,31 +19,31 @@ def wangara_tndcy(ngrdcol, gr, sclr_dim, edsclr_dim, sclr_idx):
         Model results'' Golaz, et al. (2002)
         JAS, Vol. 59, pp. 3552--3571.
     """
-    wm_zm = jnp.zeros((ngrdcol, gr.nzm), dtype=gr.zt.dtype)
+    wm_zm = jnp.zeros((gr.nzm, ngrdcol), dtype=gr.zt.dtype)
 
     # No large-scale subsidence for now
-    wm_zt = jnp.zeros((ngrdcol, gr.nzt), dtype=gr.zt.dtype)
+    wm_zt = jnp.zeros((gr.nzt, ngrdcol), dtype=gr.zt.dtype)
 
     # No large-scale water tendency or cooling
-    rtm_forcing = jnp.zeros((ngrdcol, gr.nzt), dtype=gr.zt.dtype)
-    thlm_forcing = jnp.zeros((ngrdcol, gr.nzt), dtype=gr.zt.dtype)
+    rtm_forcing = jnp.zeros((gr.nzt, ngrdcol), dtype=gr.zt.dtype)
+    thlm_forcing = jnp.zeros((gr.nzt, ngrdcol), dtype=gr.zt.dtype)
 
-    sclrm_forcing = jnp.zeros((ngrdcol, gr.nzt, sclr_dim), dtype=gr.zt.dtype)
-    edsclrm_forcing = jnp.zeros((ngrdcol, gr.nzt, edsclr_dim), dtype=gr.zt.dtype)
+    sclrm_forcing = jnp.zeros((sclr_dim, gr.nzt, ngrdcol), dtype=gr.zt.dtype)
+    edsclrm_forcing = jnp.zeros((edsclr_dim, gr.nzt, ngrdcol), dtype=gr.zt.dtype)
 
     # Test scalars with thetal and rt if desired
     if sclr_dim > 0:
         if sclr_idx.iisclr_thl > 0:
-            sclrm_forcing = sclrm_forcing.at[:, :, sclr_idx.iisclr_thl - 1].set(thlm_forcing)
+            sclrm_forcing = sclrm_forcing.at[sclr_idx.iisclr_thl - 1, :, :].set(thlm_forcing)
         if sclr_idx.iisclr_rt > 0:
-            sclrm_forcing = sclrm_forcing.at[:, :, sclr_idx.iisclr_rt - 1].set(rtm_forcing)
+            sclrm_forcing = sclrm_forcing.at[sclr_idx.iisclr_rt - 1, :, :].set(rtm_forcing)
     if edsclr_dim > 0:
         if sclr_idx.iiedsclr_thl > 0:
-            edsclrm_forcing = edsclrm_forcing.at[:, :, sclr_idx.iiedsclr_thl - 1].set(
+            edsclrm_forcing = edsclrm_forcing.at[sclr_idx.iiedsclr_thl - 1, :, :].set(
                 thlm_forcing
             )
         if sclr_idx.iiedsclr_rt > 0:
-            edsclrm_forcing = edsclrm_forcing.at[:, :, sclr_idx.iiedsclr_rt - 1].set(
+            edsclrm_forcing = edsclrm_forcing.at[sclr_idx.iiedsclr_rt - 1, :, :].set(
                 rtm_forcing
             )
     return wm_zt, wm_zm, thlm_forcing, rtm_forcing, sclrm_forcing, edsclrm_forcing

@@ -1,12 +1,14 @@
 """Check JAX advance_helper_module ports (smoothing, Richardson/stability, averaging,
 radiative-variance and splat helpers) against Fortran."""
 
+from clubb_jax.auto_llm_generated_tests.pytests.f2py_unit_test_helpers import call_jax_from_fortran_arrays
 from input.scripts.create_case_namelist import create_case_namelist_file
 
 import os
 
 import jax.numpy as jnp
 import numpy as np
+import pytest
 
 import clubb_python.CLUBB_core.advance_helper as fortran
 
@@ -47,12 +49,12 @@ def _smooth_dims(a, b):
 
 def smooth_min(a, b, coef):
     nz, ngrdcol = _smooth_dims(a, b)
-    return _smooth_min(nz, ngrdcol, a, b, coef)
+    return call_jax_from_fortran_arrays(_smooth_min, nz, ngrdcol, a, b, coef)
 
 
 def smooth_max(a, b, coef):
     nz, ngrdcol = _smooth_dims(a, b)
-    return _smooth_max(nz, ngrdcol, a, b, coef)
+    return call_jax_from_fortran_arrays(_smooth_max, nz, ngrdcol, a, b, coef)
 
 
 def calc_xpwp(Km_zm, xm, invrs_dzm):
@@ -63,13 +65,13 @@ def calc_xpwp(Km_zm, xm, invrs_dzm):
     ngrdcol = 1 if Km_zm.ndim == 1 else Km_zm.shape[0]
     # Supply the existing kernel's grid field; the test adapter does no flux arithmetic.
     gr = setup_grid(ngrdcol, 1.0, 0.0, float(nzm - 1))
-    gr = gr._replace(invrs_dzm=jnp.broadcast_to(invrs_dzm, (ngrdcol, nzm)))
-    return _calc_xpwp(nzm, xm.shape[-1], ngrdcol, gr, Km_zm, xm)
+    gr = gr._replace(invrs_dzm=jnp.broadcast_to(invrs_dzm, (ngrdcol, nzm)).T)
+    return call_jax_from_fortran_arrays(_calc_xpwp, nzm, xm.shape[-1], ngrdcol, gr, Km_zm, xm)
 
 
 def calc_stability_correction(brunt_vaisala_freq_sqd, Lscale_zm, em, clubb_params):
     ngrdcol, nzm = np.asarray(brunt_vaisala_freq_sqd).shape
-    return _calc_stability_correction(
+    return call_jax_from_fortran_arrays(_calc_stability_correction,
         nzm,
         ngrdcol,
         brunt_vaisala_freq_sqd,
@@ -81,15 +83,15 @@ def calc_stability_correction(brunt_vaisala_freq_sqd, Lscale_zm, em, clubb_param
 
 def calc_Ri_zm(bv_freq_sqd, shear, lim_bv, lim_shear):
     ngrdcol, nzm = np.asarray(bv_freq_sqd).shape
-    return _calc_Ri_zm(nzm, ngrdcol, bv_freq_sqd, shear, lim_bv, lim_shear)
+    return call_jax_from_fortran_arrays(_calc_Ri_zm, nzm, ngrdcol, bv_freq_sqd, shear, lim_bv, lim_shear)
 
 
 def vertical_avg(rho_ds, field, dz):
-    return _vertical_avg(1, len(rho_ds), jnp.asarray(rho_ds)[None, :], jnp.asarray(field)[None, :], jnp.asarray(dz)[None, :])[0]
+    return call_jax_from_fortran_arrays(_vertical_avg, 1, len(rho_ds), jnp.asarray(rho_ds)[None, :], jnp.asarray(field)[None, :], jnp.asarray(dz)[None, :])[0]
 
 
 def vertical_integral(rho_ds, field, dz):
-    return _vertical_integral(1, len(rho_ds), jnp.asarray(rho_ds)[None, :], jnp.asarray(field)[None, :], jnp.asarray(dz)[None, :])[0]
+    return call_jax_from_fortran_arrays(_vertical_integral, 1, len(rho_ds), jnp.asarray(rho_ds)[None, :], jnp.asarray(field)[None, :], jnp.asarray(dz)[None, :])[0]
 
 
 def calc_brunt_vaisala_freq_sqd(
@@ -108,7 +110,7 @@ def calc_brunt_vaisala_freq_sqd(
     gr,
 ):
     from clubb_jax.src.CLUBB_core.saturation import SATURATION_FLATAU
-    return _calc_brunt_vaisala_freq_sqd(
+    return call_jax_from_fortran_arrays(_calc_brunt_vaisala_freq_sqd,
         gr.nzm,
         gr.nzt,
         gr.ngrdcol,
@@ -130,7 +132,7 @@ def calc_brunt_vaisala_freq_sqd(
 
 
 def calculate_thlp2_rad(rcm, thlprcp, radht, clubb_params, gr):
-    return _calculate_thlp2_rad(
+    return call_jax_from_fortran_arrays(_calculate_thlp2_rad,
         gr.ngrdcol,
         gr.nzm,
         gr.nzt,
@@ -143,19 +145,6 @@ def calculate_thlp2_rad(rcm, thlprcp, radht, clubb_params, gr):
     )
 
 
-def Lscale_width_vert_avg(var_profile, rho_ds_zm, var_below_ground_value, gr):
-    return _Lscale_width_vert_avg(
-        gr.nzm,
-        gr.ngrdcol,
-        gr,
-        2,
-        var_profile,
-        jnp.zeros((gr.ngrdcol, gr.nzm), dtype=jnp.float64),
-        rho_ds_zm,
-        var_below_ground_value,
-    )
-
-
 def wp23_term_splat_lhs(
     brunt_vaisala_freq_sqd_mixed,
     Lscale_zm,
@@ -165,7 +154,7 @@ def wp23_term_splat_lhs(
     gr,
 ):
     del below_grnd_val
-    return _wp23_term_splat_lhs(
+    return call_jax_from_fortran_arrays(_wp23_term_splat_lhs,
         gr.nzm,
         gr.nzt,
         gr.ngrdcol,
@@ -186,7 +175,7 @@ def compute_Cx_fnc_Richardson(
     l_modify_limiters_for_cnvg_test,
     gr,
 ):
-    return _compute_Cx_fnc_Richardson(
+    return call_jax_from_fortran_arrays(_compute_Cx_fnc_Richardson,
         gr.nzm,
         gr.nzt,
         gr.ngrdcol,
@@ -246,8 +235,8 @@ def test_compute_Cx_fnc_Richardson_f2py():
     production debug flag) **segfaults the f2py oracle** (a Fortran-side issue in that branch), so it stays case-level
     only — same oracle-crash class as precip_fraction/update_xp2_mc."""
     jgr, fgr = setup_matching_grids(_NG, _DZ, _DZ * 14)
-    ng, nzm = jgr.zm.shape; nzt = nzm - 1
-    cp = np.asarray(init_clubb_params(ng, filename=_TUNABLE_PARAMS))
+    nzm, ng = jgr.zm.shape; nzt = nzm - 1
+    cp = np.asarray(call_jax_from_fortran_arrays(init_clubb_params, ng, filename=_TUNABLE_PARAMS))
     rng = np.random.default_rng(0)
     worst = 0.0
     for shear in (False, True):
@@ -266,13 +255,13 @@ def test_compute_Cx_fnc_Richardson_f2py():
 
 def test_calc_xpwp_f2py():
     jgr, fgr = setup_matching_grids(_NG, _DZ, _ZTOP)
-    ng, nzm = jgr.zm.shape
+    nzm, ng = jgr.zm.shape
     nzt = nzm - 1
     rng = np.random.default_rng(7)
     Km_zm = np.abs(rng.standard_normal((ng, nzm))) + 0.1
     xm = rng.standard_normal((ng, nzt))
     ref = np.asarray(fortran.calc_xpwp(nzm, nzt, ng, fgr, Km_zm.copy(), xm.copy()))
-    got = np.asarray(calc_xpwp(Km_zm, xm, np.asarray(jgr.invrs_dzm)))
+    got = np.asarray(calc_xpwp(Km_zm, xm, np.asarray(jgr.invrs_dzm.T)))
     # Compare the interior levels the Fortran sets (k=1..nzm-2, 0-based).
     d = max_abs_diff("advance_helper_extras", got[:, 1:nzm - 1], ref[:, 1:nzm - 1])
     assert d < 1e-11, f"calc_xpwp f2py mismatch {d:.2e}"
@@ -324,7 +313,7 @@ def test_brunt_vaisala_f2py():
     module-global grid set to the JAX grid heights)."""
     from clubb_jax.src.CLUBB_core.saturation import SATURATION_FLATAU
     jgr, fgr = setup_matching_grids(_NG, _DZ, _ZTOP)
-    ng, nzm = jgr.zm.shape; nzt = nzm - 1
+    nzm, ng = jgr.zm.shape; nzt = nzm - 1
     rng = np.random.default_rng(5)
     thlm = rng.uniform(290.0, 320.0, (ng, nzt)); exner = rng.uniform(0.8, 1.0, (ng, nzt))
     rtm = rng.uniform(1e-3, 1.5e-2, (ng, nzt)); rcm = rng.uniform(0.0, 5e-4, (ng, nzt))
@@ -346,8 +335,8 @@ def test_calculate_thlp2_rad_f2py():
     by l_calc_thlp2_rad which most cases leave off → otherwise unexercised). The JAX returns the increment; the f2py
     adds it to an input thlp2_forcing, so passing zeros recovers the increment."""
     jgr, fgr = setup_matching_grids(_NG, _DZ, _ZTOP)
-    ng, nzm = jgr.zm.shape; nzt = nzm - 1
-    cp = np.asarray(init_clubb_params(ng, filename=_TUNABLE_PARAMS))
+    nzm, ng = jgr.zm.shape; nzt = nzm - 1
+    cp = np.asarray(call_jax_from_fortran_arrays(init_clubb_params, ng, filename=_TUNABLE_PARAMS))
     rng = np.random.default_rng(3)
     worst = 0.0
     for _ in range(20):
@@ -361,18 +350,26 @@ def test_calculate_thlp2_rad_f2py():
     assert worst < 1e-12, f"calculate_thlp2_rad f2py mismatch {worst:.2e}"
 
 
-def test_Lscale_width_vert_avg_f2py():
-    """Lscale_width_vert_avg (advance_helper_module.F90) — the rho_ds·dz-weighted vertical average of a profile over
-    a moving window (the JAX hardcodes smth_type=2, fixed 60 m half-width, so the f2py's lscale_zm is unused on that
-    path). vs the f2py oracle."""
-    jgr, fgr = setup_matching_grids(_NG, _DZ, _ZTOP)
-    ng, nzm = jgr.zm.shape
+@pytest.mark.parametrize("smth_type, dz", [(2, _DZ), (2, 10.0), (2, 5.0), (1, _DZ)])
+def test_Lscale_width_vert_avg_f2py(smth_type, dz):
+    """Compare density-weighted averages with Fortran for fixed and variable widths.
+
+    At 10 m spacing the sixth neighbor lies exactly at the 60 m boundary.
+    At 5 m spacing levels beyond that neighbor also contribute.
+    """
+    jgr, fgr = setup_matching_grids(_NG, dz, _ZTOP)
+    nzm, ng = jgr.zm.shape
     rng = np.random.default_rng(2)
     worst = 0.0
     for _ in range(15):
-        vp = rng.uniform(-1.0, 1.0, (ng, nzm)); rho = rng.uniform(0.5, 1.2, (ng, nzm)); ls = rng.uniform(10.0, 500.0, (ng, nzm))
-        jl = np.asarray(Lscale_width_vert_avg(jnp.asarray(vp), jnp.asarray(rho), 0.0, jgr))
-        fl = np.asarray(fortran.lscale_width_vert_avg(nzm, ng, fgr, 2, vp, ls, rho, 0.0))   # smth_type=2 (lscale_zm unused)
+        vp = rng.uniform(-1.0, 1.0, (ng, nzm))
+        rho = rng.uniform(0.5, 1.2, (ng, nzm))
+        ls = rng.uniform(10.0, 900.0, (ng, nzm))
+        jl = np.asarray(call_jax_from_fortran_arrays(
+            _Lscale_width_vert_avg, nzm, ng, jgr, smth_type, vp, ls, rho, 0.0,
+        ))
+        fl = np.asarray(fortran.lscale_width_vert_avg(nzm, ng, fgr, smth_type, vp, ls, rho, 0.0))
+        assert jl.shape == fl.shape == (ng, nzm)
         worst = max(worst, float(max_abs_diff("advance_helper_extras", jl, fl)))
     assert worst < 1e-12, f"Lscale_width_vert_avg f2py mismatch {worst:.2e}"
 
@@ -383,7 +380,7 @@ def test_wp23_term_splat_lhs_f2py():
     below-ground value 0.01 for the vertical average, so the JAX is called with below_grnd_val=0.01. vs the f2py
     oracle."""
     jgr, fgr = setup_matching_grids(_NG, _DZ, _ZTOP)
-    ng, nzm = jgr.zm.shape; nzt = nzm - 1
+    nzm, ng = jgr.zm.shape; nzt = nzm - 1
     rng = np.random.default_rng(2)
     worst = 0.0
     for _ in range(15):

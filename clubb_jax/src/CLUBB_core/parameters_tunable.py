@@ -153,8 +153,8 @@ _HUGE64 = np.finfo(np.float64).max
 
 # Hard rejection bounds from parameters_tunable.F90.  Most parameters are
 # nonnegative with no finite upper bound; only the source exceptions are
-# overridden below.  Rows are [minimum, maximum].
-PARAMETER_HARD_BOUNDS = np.vstack(
+# overridden below.  Each parameter has a minimum and a maximum.
+PARAMETER_HARD_BOUNDS = np.column_stack(
     (
         np.zeros(len(PARAM_NAMES), dtype=np.float64),
         np.full(len(PARAM_NAMES), _HUGE64, dtype=np.float64),
@@ -162,19 +162,19 @@ PARAMETER_HARD_BOUNDS = np.vstack(
 )
 for _name in ("C_uu_shr", "C_uu_buoy", "C7", "C7b", "C11", "C11b",
               "upsilon_precip_frac_rat"):
-    PARAMETER_HARD_BOUNDS[1, PNAME_IDX[_name]] = 1.0
+    PARAMETER_HARD_BOUNDS[PNAME_IDX[_name], 1] = 1.0
 for _name in ("slope_coef_spread_DG_means_w", "pdf_component_stdev_factor_w"):
-    PARAMETER_HARD_BOUNDS[0, PNAME_IDX[_name]] = _TINY64
+    PARAMETER_HARD_BOUNDS[PNAME_IDX[_name], 0] = _TINY64
 for _name in ("coef_spread_DG_means_rt", "coef_spread_DG_means_thl"):
-    PARAMETER_HARD_BOUNDS[1, PNAME_IDX[_name]] = 1.0 - _EPS64
-PARAMETER_HARD_BOUNDS[0, PNAME_IDX["Lscale_mu_entrain"]] = _TINY64
-PARAMETER_HARD_BOUNDS[0, PNAME_IDX["Lscale_tke_multiplier"]] = _TINY64
-PARAMETER_HARD_BOUNDS[1, PNAME_IDX["Lscale_pdf_launch_frac"]] = 1.0
-PARAMETER_HARD_BOUNDS[1, PNAME_IDX["Lscale_up_weight"]] = 1.0
-PARAMETER_HARD_BOUNDS[1, PNAME_IDX["beta"]] = 3.0
-PARAMETER_HARD_BOUNDS[:, PNAME_IDX["omicron"]] = (_TINY64, 1.0)
-PARAMETER_HARD_BOUNDS[0, PNAME_IDX["zeta_vrnce_rat"]] = -1.0 + _EPS64
-PARAMETER_HARD_BOUNDS[:, PNAME_IDX["a3_coef_min"]] = (1.0, 3.0)
+    PARAMETER_HARD_BOUNDS[PNAME_IDX[_name], 1] = 1.0 - _EPS64
+PARAMETER_HARD_BOUNDS[PNAME_IDX['Lscale_mu_entrain'], 0] = _TINY64
+PARAMETER_HARD_BOUNDS[PNAME_IDX['Lscale_tke_multiplier'], 0] = _TINY64
+PARAMETER_HARD_BOUNDS[PNAME_IDX['Lscale_pdf_launch_frac'], 1] = 1.0
+PARAMETER_HARD_BOUNDS[PNAME_IDX['Lscale_up_weight'], 1] = 1.0
+PARAMETER_HARD_BOUNDS[PNAME_IDX['beta'], 1] = 3.0
+PARAMETER_HARD_BOUNDS[PNAME_IDX['omicron'], :] = (_TINY64, 1.0)
+PARAMETER_HARD_BOUNDS[PNAME_IDX['zeta_vrnce_rat'], 0] = -1.0 + _EPS64
+PARAMETER_HARD_BOUNDS[PNAME_IDX['a3_coef_min'], :] = (1.0, 3.0)
 
 # ---------------------------------------------------------------------------
 # Default parameter values (mirrors set_default_parameters in Fortran)
@@ -249,8 +249,8 @@ def init_clubb_params(ngrdcol: int, filename: str) -> np.ndarray:
     """
     # Set the default tunable parameter values
     values = np.tile(
-        np.array([_DEFAULTS[n] for n in PARAM_NAMES], dtype=np.float64),
-        (ngrdcol, 1),
+        np.array([_DEFAULTS[n] for n in PARAM_NAMES], dtype=np.float64)[:, None],
+        (1, ngrdcol),
     )
 
     # If the filename is empty, assume we're using a `working' set of
@@ -292,7 +292,7 @@ def init_clubb_params(ngrdcol: int, filename: str) -> np.ndarray:
                 raise ValueError(f"{raw_name} assignment exceeds ngrdcol={ngrdcol}")
             for column, value in zip(columns, entries):
                 if value is not None:
-                    values[column, _NAME_TO_IDX[key]] = float(value)
+                    values[_NAME_TO_IDX[key], column] = float(value)
 
     # Put the variables in the output array. The named table above replaces
     # the source's separate unpacked arrays and pack_parameters call.
@@ -375,9 +375,9 @@ def calc_derived_params(
     # It was decided after some experimentation, that the best
     # way to produce grid independent results is to set lmin to be
     # some fixed value. -dschanen 21 May 2007
-    lmin = clubb_params[:, PNAME_IDX['lmin_coef']] * lmin_deltaz
+    lmin = clubb_params[PNAME_IDX['lmin_coef'], :] * lmin_deltaz
 
-    Skw_max = clubb_params[:, PNAME_IDX['Skw_max_mag']]
+    Skw_max = clubb_params[PNAME_IDX['Skw_max_mag'], :]
     mixt_frac_max_mag = 1.0 - (
         0.5 * (1.0 - Skw_max / jnp.sqrt(
             4.0 * (1.0 - 0.4)**3 + Skw_max**2,
@@ -400,7 +400,7 @@ def calc_derived_params(
             # CLUBB is implemented in a host model, or is using grid_type = 3.
             # Find the average deltaz based on momentum level inputs.
             avg_deltaz = (
-                gr.zm[:, gr.k_ub_zm] - gr.zm[:, gr.k_lb_zm]
+                gr.zm[gr.k_ub_zm, :] - gr.zm[gr.k_lb_zm, :]
             ) / (gr.nzm - 1)
 
         elif grid_type == 1:
@@ -411,7 +411,7 @@ def calc_derived_params(
             # Stretched (unevenly-spaced) grid: thermodynamic level input.
             # Find the average deltaz based on thermodynamic level inputs.
             avg_deltaz = (
-                gr.zt[:, gr.k_ub_zt] - gr.zt[:, gr.k_lb_zt]
+                gr.zt[gr.k_ub_zt, :] - gr.zt[gr.k_lb_zt, :]
             ) / (gr.nzt - 1)
 
         else:
@@ -424,7 +424,7 @@ def calc_derived_params(
         # Use a constant mult_factor so nu does not depend on grid spacing.
         mult_factor_zt = jnp.where(
             avg_deltaz > grid_spacing_thresh,
-            1.0 + clubb_params[:, PNAME_IDX['mult_coef']] *
+            1.0 + clubb_params[PNAME_IDX['mult_coef'], :] *
                 jnp.log(avg_deltaz / grid_spacing_thresh),
             1.0,
         )
@@ -437,19 +437,19 @@ def calc_derived_params(
     # Immutable derived-type construction replaces inout member assignments.
     nu_vert_res_dep = NuVertResDep(
         nzm=gr.nzm,
-        nu1=clubb_params[:, PNAME_IDX['nu1']] * mult_factor_zm,
-        nu2=clubb_params[:, PNAME_IDX['nu2']] * mult_factor_zm,
-        nu6=clubb_params[:, PNAME_IDX['nu6']] * mult_factor_zm,
-        nu8=clubb_params[:, PNAME_IDX['nu8']] * mult_factor_zt,
-        nu9=clubb_params[:, PNAME_IDX['nu9']] * mult_factor_zm,
-        nu10=clubb_params[:, PNAME_IDX['nu10']] * mult_factor_zt,
-        nu_hm=clubb_params[:, PNAME_IDX['nu_hm']] * mult_factor_zt,
+        nu1=clubb_params[PNAME_IDX['nu1'], :] * mult_factor_zm,
+        nu2=clubb_params[PNAME_IDX['nu2'], :] * mult_factor_zm,
+        nu6=clubb_params[PNAME_IDX['nu6'], :] * mult_factor_zm,
+        nu8=clubb_params[PNAME_IDX['nu8'], :] * mult_factor_zt,
+        nu9=clubb_params[PNAME_IDX['nu9'], :] * mult_factor_zm,
+        nu10=clubb_params[PNAME_IDX['nu10'], :] * mult_factor_zt,
+        nu_hm=clubb_params[PNAME_IDX['nu_hm'], :] * mult_factor_zt,
     )
     return nu_vert_res_dep, lmin, mixt_frac_max_mag
 
 
 def get_parameter_hard_bounds(nparams_in: int = len(PARAM_NAMES)) -> np.ndarray:
-    """Return the authoritative 2-by-nparams hard configuration bounds."""
+    """Return the hard minimum and maximum for each parameter."""
     if nparams_in != len(PARAM_NAMES):
         raise ValueError(
             f"get_parameter_hard_bounds: expected {len(PARAM_NAMES)} parameters, "
@@ -479,9 +479,9 @@ def check_parameter_hard_bounds(
           err_info ! Shared CLUBB error state
     """
     values = np.asarray(clubb_params, dtype=np.float64)
-    if values.shape != (ngrdcol, len(PARAM_NAMES)):
+    if values.shape != (len(PARAM_NAMES), ngrdcol):
         raise ValueError(
-            f"clubb_params must have shape ({ngrdcol}, {len(PARAM_NAMES)}); "
+            f"clubb_params must have shape ({len(PARAM_NAMES)}, {ngrdcol}); "
             f"got {values.shape}"
         )
 
@@ -491,15 +491,15 @@ def check_parameter_hard_bounds(
         else err_info.err_code
     )
     err_code = np.asarray(existing_codes, dtype=np.int32).copy()
-    below = values < PARAMETER_HARD_BOUNDS[0][None, :]
-    above = values > PARAMETER_HARD_BOUNDS[1][None, :]
+    below = values < PARAMETER_HARD_BOUNDS[:, 0, None]
+    above = values > PARAMETER_HARD_BOUNDS[:, 1, None]
     invalid = below | above
-    for i, k in np.argwhere(invalid):
+    for i, k in np.argwhere(invalid.T):
         name = PARAM_NAMES[int(k)]
-        lower = PARAMETER_HARD_BOUNDS[0, k]
-        upper = PARAMETER_HARD_BOUNDS[1, k]
+        lower = PARAMETER_HARD_BOUNDS[k, 0]
+        upper = PARAMETER_HARD_BOUNDS[k, 1]
         print(err_info.column_error_header_host(int(i)), file=sys.stderr)
-        print(name + " = ", values[i, k], file=sys.stderr)
+        print(name + " = ", values[k, i], file=sys.stderr)
         has_lower = np.isfinite(lower) and lower > -np.finfo(np.float64).max
         has_upper = np.isfinite(upper) and upper < np.finfo(np.float64).max
         if has_lower and has_upper:
@@ -530,8 +530,8 @@ def check_parameters(
     )
     for i in range(ngrdcol):
         for left_name, right_name in equal_pairs:
-            left = values[i, PNAME_IDX[left_name]]
-            right = values[i, PNAME_IDX[right_name]]
+            left = values[PNAME_IDX[left_name], i]
+            right = values[PNAME_IDX[right_name], i]
             tolerance = abs(left + right) * 0.5 * _EPS64
             if abs(left - right) > tolerance:
                 print(err_info.column_error_header_host(i), file=sys.stderr)

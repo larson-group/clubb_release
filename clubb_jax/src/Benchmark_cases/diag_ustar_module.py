@@ -34,7 +34,6 @@ def diag_ustar(z, bflx, wnd, z0):
     bm = 19.3
 
     z, bflx, wnd, z0 = jnp.broadcast_arrays(z, bflx, wnd, z0)
-    shape = z.shape
 
     # TODO(port-mirror): The source routine is scalar. This local vmap is the
     # JAX array-language expression of the caller's Fortran column loop; remove
@@ -90,4 +89,4 @@ def diag_ustar(z, bflx, wnd, z0):
             ustar,
         )
 
-    return jax.vmap(column)(z.ravel(), bflx.ravel(), wnd.ravel(), z0.ravel()).reshape(shape)
+    return jax.vmap(column)(z.ravel(), bflx.ravel(), wnd.ravel(), z0.ravel()).reshape(z.shape)

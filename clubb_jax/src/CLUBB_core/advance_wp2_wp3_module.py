@@ -343,7 +343,7 @@ def advance_wp2_wp3(
 
     # Compute the a3 coefficient (formula 25 in `Equations for CLUBB')
     a3_coef = -two * (one - sigma_sqd_w) ** 2 + three
-    a3_coef = jnp.maximum(a3_coef, clubb_params[:, ia3_coef_min][:, None])
+    a3_coef = jnp.maximum(a3_coef, clubb_params[ia3_coef_min, :][..., None, :])
     a3_coef_zt = zm2zt(nzm, nzt, ngrdcol, gr, a3_coef)
 
     def accumulate_stats(stats):
@@ -374,33 +374,33 @@ def advance_wp2_wp3(
             nzm, nzt, ngrdcol, gr, Cx_fnc_Richardson, zero_threshold,
         )
     else:
-        C11 = clubb_params[:, iC11]
-        C11b = clubb_params[:, iC11b]
-        C11c = clubb_params[:, iC11c]
+        C11 = clubb_params[iC11, :]
+        C11b = clubb_params[iC11b, :]
+        C11c = clubb_params[iC11c, :]
         C11c_safe = jnp.where(jnp.abs(C11c) > zero, C11c, one)
         C11_varying = jnp.abs(C11 - C11b) > jnp.abs(C11 + C11b) * eps / two
         # Calculate C_{1} and C_{11} as functions of skewness of w.
         # The if..then here is only for computational efficiency -dschanen 2 Sept 08
         C11_Skw_fnc = jnp.where(
-            C11_varying[:, None],
-            C11b[:, None]
-            + (C11 - C11b)[:, None]
-            * jnp.exp(-one_half * (Skw_zt / C11c_safe[:, None]) ** 2),
-            C11b[:, None],
+            C11_varying[None, :],
+            C11b[None, :]
+            + (C11 - C11b)[None, :]
+            * jnp.exp(-one_half * (Skw_zt / C11c_safe[None, :]) ** 2),
+            C11b[None, :],
         )
 
-    C1 = clubb_params[:, iC1]
-    C1b = clubb_params[:, iC1b]
-    C1c = clubb_params[:, iC1c]
+    C1 = clubb_params[iC1, :]
+    C1b = clubb_params[iC1b, :]
+    C1c = clubb_params[iC1c, :]
     C1c_safe = jnp.where(jnp.abs(C1c) > zero, C1c, one)
     C1_varying = jnp.abs(C1 - C1b) > jnp.abs(C1 + C1b) * eps / two
     # The if..then here is only for computational efficiency -dschanen 2 Sept 08
     C1_Skw_fnc = jnp.where(
-        C1_varying[:, None],
-        C1b[:, None]
-        + (C1 - C1b)[:, None]
-        * jnp.exp(-one_half * (Skw_zm / C1c_safe[:, None]) ** 2),
-        C1b[:, None],
+        C1_varying[None, :],
+        C1b[None, :]
+        + (C1 - C1b)[None, :]
+        * jnp.exp(-one_half * (Skw_zm / C1c_safe[None, :]) ** 2),
+        C1b[None, :],
     )
 
     if l_damp_wp2_using_em:
@@ -410,19 +410,19 @@ def advance_wp2_wp3(
         C1_Skw_fnc = one_third * C1_Skw_fnc
 
     # Set C16_fnc based on Richardson_num
-    C16_fnc = Cx_fnc_Richardson[:, :nzt]
+    C16_fnc = Cx_fnc_Richardson[:nzt, :]
 
     if clubb_at_least_debug_level(0):
         # Assertion check for C11_Skw_fnc
-        C11_bad = jnp.any((C11_Skw_fnc > one) | (C11_Skw_fnc < zero), axis=1)
+        C11_bad = jnp.any((C11_Skw_fnc > one) | (C11_Skw_fnc < zero), axis=-2)
         # Assertion check for C11_Skw_fnc
-        C16_bad = jnp.any((C16_fnc > one) | (C16_fnc < zero), axis=1)
+        C16_bad = jnp.any((C16_fnc > one) | (C16_fnc < zero), axis=-2)
         # Error in grid column i -> set ith entry to clubb_fatal_error
         # Host I/O adaptation of the two source level/column diagnostic loops.
         def print_coefficient_errors(c11, c16, info):
             import numpy as np
             for name, values in (("C11_Skw_fnc", c11), ("C16_fnc", c16)):
-                for k, i in np.argwhere(((values > one) | (values < zero)).T):
+                for k, i in np.argwhere((values > one) | (values < zero)):
                     print(info.column_error_header_host(int(i)), file=sys.stderr)
                     print("The " + name + " is outside the valid range for this variable", file=sys.stderr)
 
@@ -446,16 +446,16 @@ def advance_wp2_wp3(
     # Kw1 is used for wp2, which is located on momentum levels.
     # Kw1 is located on thermodynamic levels.
     # Kw1 = c_K1 * Kh_zt ! c_K1 variable is commented out
-    Kw1 = clubb_params[:, ic_K1][:, None] * Kh_zt
+    Kw1 = clubb_params[ic_K1, :][..., None, :] * Kh_zt
     # Kw8 is used for wp3, which is located on thermodynamic levels.
     # Kw8 is located on momentum levels.
     # Note: Kw8 is usually defined to be 1/2 of Kh_zm.
     # Kw8 = c_K8 * Kh_zm ! c_K8 variable is commented out
-    Kw8 = clubb_params[:, ic_K8][:, None] * Kh_zm
+    Kw8 = clubb_params[ic_K8, :][..., None, :] * Kh_zm
 
-    coef_wp4_implicit = jnp.zeros((ngrdcol, nzm))
-    a1_coef = jnp.zeros((ngrdcol, nzm))
-    a1_coef_zt = jnp.zeros((ngrdcol, nzt))
+    coef_wp4_implicit = jnp.zeros((nzm, ngrdcol))
+    a1_coef = jnp.zeros((nzm, ngrdcol))
+    a1_coef_zt = jnp.zeros((nzt, ngrdcol))
 
     if not l_explicit_turbulent_adv_wp3:
         if iiPDF_type == iiPDF_new or iiPDF_type == iiPDF_new_hybrid:
@@ -475,8 +475,8 @@ def advance_wp2_wp3(
             # Set the value of coef_wp4_implicit to 0 at the lower boundary and at
             # the upper boundary.  This sets the value of <w'^4> to 0 at the lower
             # and upper boundaries.
-            coef_wp4_implicit = coef_wp4_implicit.at[:, gr.k_lb_zm].set(zero)
-            coef_wp4_implicit = coef_wp4_implicit.at[:, gr.k_ub_zm].set(zero)
+            coef_wp4_implicit = coef_wp4_implicit.at[gr.k_lb_zm, :].set(zero)
+            coef_wp4_implicit = coef_wp4_implicit.at[gr.k_ub_zm, :].set(zero)
             def accumulate_stats(stats):
                 """Collect this diagnostic block only on sampled timesteps."""
                 stats = stats.update("coef_wp4_implicit", coef_wp4_implicit)
@@ -496,11 +496,11 @@ def advance_wp2_wp3(
             )
 
     # Not using pressure term, set to 0
-    rhs_pr3_wp3 = jnp.zeros((ngrdcol, nzt))
+    rhs_pr3_wp3 = jnp.zeros((nzt, ngrdcol))
 
     # Initiaize some terms to zero
-    wp3_term_ta_lhs_result = jnp.zeros((ndiags5, ngrdcol, nzt))
-    wp3_pr3_lhs = jnp.zeros((ndiags5, ngrdcol, nzt))
+    wp3_term_ta_lhs_result = jnp.zeros((nzt, ngrdcol, ndiags5))
+    wp3_pr3_lhs = jnp.zeros((nzt, ngrdcol, ndiags5))
 
     Kw1_zm = zt2zm(nzm, nzt, ngrdcol, gr, Kw1, zero)
     Kw8_zt = zm2zt(nzm, nzt, ngrdcol, gr, Kw8, zero)
@@ -512,14 +512,14 @@ def advance_wp2_wp3(
         dum_dz = ddzt(nzm, nzt, ngrdcol, gr, um)
         dvm_dz = ddzt(nzm, nzt, ngrdcol, gr, vm)
     else:
-        dum_dz = jnp.zeros((ngrdcol, nzm))
-        dvm_dz = jnp.zeros((ngrdcol, nzm))
+        dum_dz = jnp.zeros((nzm, ngrdcol))
+        dvm_dz = jnp.zeros((nzm, ngrdcol))
 
     em_smth = zm2zt2zm(nzm, nzt, ngrdcol, gr, em)
     wp2_smth = zm2zt2zm(nzm, nzt, ngrdcol, gr, wp2)
 
     rhs_pr_turb_wp3 = wp3_term_pr_turb_rhs(
-        nzm, nzt, ngrdcol, gr, clubb_params[:, iC_wp3_pr_turb],
+        nzm, nzt, ngrdcol, gr, clubb_params[iC_wp3_pr_turb, :],
         Kh_zt, wpthvp,
         dum_dz, dvm_dz,
         upwp, vpwp,
@@ -532,14 +532,14 @@ def advance_wp2_wp3(
     # Calculate term
     rhs_pr_dfsn_wp3 = wp3_term_pr_dfsn_rhs(
         nzm, nzt, ngrdcol, gr,
-        clubb_params[:, iC_wp3_pr_dfsn],
+        clubb_params[iC_wp3_pr_dfsn, :],
         rho_ds_zm, invrs_rho_ds_zt,
         wp2up2, wp2vp2, wp4,
         up2, vp2, wp2,
     )
 
     rhs_pr_dfsn_wp2 = wp2_term_pr_dfsn_rhs(
-        nzm, nzt, ngrdcol, gr, clubb_params[:, iC_wp2_pr_dfsn],
+        nzm, nzt, ngrdcol, gr, clubb_params[iC_wp2_pr_dfsn, :],
         rho_ds_zt, invrs_rho_ds_zm,
         wpup2, wpvp2, wp3,
     )
@@ -560,18 +560,18 @@ def advance_wp2_wp3(
     lhs_diff_zt_crank = jnp.zeros_like(lhs_diff_zt)
     if l_crank_nich_diff:
         # Calculate RHS eddy diffusion terms for w'2 and w'3
-        lhs_diff_zm_crank = lhs_diff_zm_crank.at[:, :, 1:-1].set(
-            one_half * lhs_diff_zm[:, :, 1:-1]
+        lhs_diff_zm_crank = lhs_diff_zm_crank.at[1:-1, :, :].set(
+            one_half * lhs_diff_zm[1:-1, :, :]
         )
-        lhs_diff_zt_crank = lhs_diff_zt_crank.at[:, :, 1:-1].set(
+        lhs_diff_zt_crank = lhs_diff_zt_crank.at[1:-1, :, :].set(
             one_half
-            * lhs_diff_zt[:, :, 1:-1]
-            * clubb_params[:, iC12][None, :, None]
+            * lhs_diff_zt[1:-1, :, :]
+            * clubb_params[iC12, :][None, :, None]
         )
 
     # Calculate "over-implicit" pressure terms for w'2 and w'3
     rhs_pr1_wp2 = wp2_term_pr1_rhs(
-        nzm, ngrdcol, gr, clubb_params[:, iC4],
+        nzm, ngrdcol, gr, clubb_params[iC4, :],
         up2, vp2, invrs_tau_C4_zm,
     )
 
@@ -581,8 +581,9 @@ def advance_wp2_wp3(
     #        turbulent advection (ta) term).
     lhs_pr1_wp2 = wp2_term_pr1_lhs(
         nzm, ngrdcol, gr,
-        clubb_params[:, iC4], invrs_tau_C4_zm,
+        clubb_params[iC4, :], invrs_tau_C4_zm,
     )
+
     # Calculate turbulent production terms of w'^3
     C_wp3_pr_tp = jnp.ones((ngrdcol,))
     lhs_adv_tp_wp3 = wp3_term_tp_lhs(
@@ -591,7 +592,7 @@ def advance_wp2_wp3(
     )
 
     # Calculate pressure damping of turbulent production of w'^3
-    C_wp3_pr_tp = -clubb_params[:, iC_wp3_pr_tp]
+    C_wp3_pr_tp = -clubb_params[iC_wp3_pr_tp, :]
     lhs_pr_tp_wp3 = wp3_term_tp_lhs(
         nzm, nzt, ngrdcol, gr, C_wp3_pr_tp,
         wp2, rho_ds_zm, invrs_rho_ds_zt,
@@ -603,7 +604,7 @@ def advance_wp2_wp3(
     # Calculate pressure terms 1 for w'^3
     lhs_pr1_wp3 = wp3_term_pr1_lhs(
         nzt, ngrdcol, gr,
-        clubb_params[:, iC8], clubb_params[:, iC8b],
+        clubb_params[iC8, :], clubb_params[iC8b, :],
         invrs_tau_wp3_zt, Skw_zt,
         l_damp_wp3_Skw_squared,
     )
@@ -617,15 +618,15 @@ def advance_wp2_wp3(
     # Calculate buoyancy production of w'^2 and w'^2 pressure term 2
     rhs_bp_pr2_wp2 = wp2_terms_bp_pr2_rhs(
         nzm, ngrdcol, gr,
-        clubb_params[:, iC_uu_buoy],
+        clubb_params[iC_uu_buoy, :],
         thv_ds_zm, wpthvp,
     )
 
     # Calculate pressure terms 3 for w'^2
     rhs_pr3_wp2 = wp2_term_pr3_rhs(
         nzm, nzt, ngrdcol, gr,
-        clubb_params[:, iC_uu_shr],
-        clubb_params[:, iC_uu_buoy],
+        clubb_params[iC_uu_shr, :],
+        clubb_params[iC_uu_buoy, :],
         thv_ds_zm, wpthvp, upwp,
         um, vpwp, vm,
     )
@@ -646,13 +647,13 @@ def advance_wp2_wp3(
     # Calculate pressure terms 1 for w'^3
     rhs_pr1_wp3 = wp3_term_pr1_rhs(
         nzt, ngrdcol, gr,
-        clubb_params[:, iC8], clubb_params[:, iC8b],
+        clubb_params[iC8, :], clubb_params[iC8b, :],
         invrs_tau_wp3_zt, Skw_zt, wp3,
         l_damp_wp3_Skw_squared,
     )
 
-    lhs_ta_wp3 = jnp.zeros((ndiags2, ngrdcol, nzt))
-    rhs_ta_wp3 = jnp.zeros((ngrdcol, nzt))
+    lhs_ta_wp3 = jnp.zeros((nzt, ngrdcol, ndiags2))
+    rhs_ta_wp3 = jnp.zeros((nzt, ngrdcol))
     if l_explicit_turbulent_adv_wp3:
         # The turbulent advection term is being solved explicitly.
         # The w'^3 turbulent advection term is being solved explicitly.
@@ -679,11 +680,11 @@ def advance_wp2_wp3(
                 nzm, nzt, ngrdcol, gr, coef_wp4_implicit,
                 wp2, rho_ds_zm, invrs_rho_ds_zt,
             )
-            wp3_term_ta_lhs_result = wp3_term_ta_lhs_result.at[1, :, :].set(
-                lhs_ta_wp3[0, :, :]
+            wp3_term_ta_lhs_result = wp3_term_ta_lhs_result.at[:, :, 1].set(
+                lhs_ta_wp3[:, :, 0]
             )
-            wp3_term_ta_lhs_result = wp3_term_ta_lhs_result.at[3, :, :].set(
-                lhs_ta_wp3[1, :, :]
+            wp3_term_ta_lhs_result = wp3_term_ta_lhs_result.at[:, :, 3].set(
+                lhs_ta_wp3[:, :, 1]
             )
 
     rhs, stats = wp23_rhs(
@@ -717,14 +718,14 @@ def advance_wp2_wp3(
         l_upwind_xm_ma, gr.grid_dir,
     )
 
-    lhs_diff_zt = lhs_diff_zt * clubb_params[:, iC12][None, :, None]
+    lhs_diff_zt = lhs_diff_zt * clubb_params[iC12, :][..., None, :, None]
 
     if l_crank_nich_diff:
-        lhs_diff_zm = lhs_diff_zm.at[:, :, 1:-1].set(
-            one_half * lhs_diff_zm[:, :, 1:-1]
+        lhs_diff_zm = lhs_diff_zm.at[1:-1, :, :].set(
+            one_half * lhs_diff_zm[1:-1, :, :]
         )
-        lhs_diff_zt = lhs_diff_zt.at[:, :, 1:-1].set(
-            one_half * lhs_diff_zt[:, :, 1:-1]
+        lhs_diff_zt = lhs_diff_zt.at[1:-1, :, :].set(
+            one_half * lhs_diff_zt[1:-1, :, :]
         )
 
     lhs_ta_wp2 = wp2_term_ta_lhs(
@@ -734,7 +735,7 @@ def advance_wp2_wp3(
 
     lhs_ac_pr2_wp2 = wp2_terms_ac_pr2_lhs(
         nzm, nzt, ngrdcol, gr,
-        clubb_params[:, iC_uu_shr], wm_zt,
+        clubb_params[iC_uu_shr, :], wm_zt,
     )
 
     lhs_ac_pr2_wp3 = wp3_terms_ac_pr2_lhs(
@@ -1056,10 +1057,10 @@ def wp23_solve(
     # part of the solving routine.
     rhs_save = rhs
 
-    old_solut = jnp.zeros((ngrdcol, 2 * nzm - 1))
+    old_solut = jnp.zeros((2 * nzm - 1, ngrdcol))
     if penta_solve_method == penta_bicgstab:
-        old_solut = old_solut.at[:, 0::2].set(wp2)
-        old_solut = old_solut.at[:, 1::2].set(wp3)
+        old_solut = old_solut.at[0::2, :].set(wp2)
+        old_solut = old_solut.at[1::2, :].set(wp3)
 
     lhs_solve = lhs
     rhs_solve = rhs
@@ -1070,8 +1071,8 @@ def wp23_solve(
         # which is useful for ensuring BFBness between grid modes
         # We need to flip in both the vertical dimensions and the bands for the lhs
         lhs_solve = lhs_solve[::-1, :, ::-1]
-        rhs_solve = rhs_solve[:, ::-1]
-        old_solut_solve = old_solut_solve[:, ::-1]
+        rhs_solve = rhs_solve[::-1, :]
+        old_solut_solve = old_solut_solve[::-1, :]
 
     l_need_rcond = bool(
         stats.var_on_stats_list("wp23_matrix_condt_num")
@@ -1102,7 +1103,7 @@ def wp23_solve(
     if l_force_descending_solves and gr.grid_dir_indx > 0:
         # Flip the back to the ascending direction if we forced the solve
         # to be in descending mode
-        solut = solut[:, ::-1]
+        solut = solut[::-1, :]
 
     if clubb_at_least_debug_level(0):
         # JAX solvers leave inputs immutable; dump the available original system.
@@ -1116,27 +1117,27 @@ def wp23_solve(
                     print("wp2 and wp3 " + label, file=sys.stderr)
                     for k in range(nzm):
                         for i in range(ngrdcol):
-                            value = values[:, i, 2*k] if label == "LHS" else values[i, 2*k]
+                            value = values[..., 2*k, i, :] if label == "LHS" else values[..., 2*k, i]
                             print(
                                 "grid col = ",
                                 i+1,
                                 "zm level = ",
                                 k+1,
                                 "height [m] = ",
-                                zm[i,k],
+                                zm[..., k, i],
                                 label+" = ",
                                 value,
                                 file=sys.stderr,
                             )
                             if k < nzt:
-                                value = values[:, i, 2*k+1] if label == "LHS" else values[i, 2*k+1]
+                                value = values[..., 2*k+1, i, :] if label == "LHS" else values[..., 2*k+1, i]
                                 print(
                                     "grid col = ",
                                     i+1,
                                     "zt level = ",
                                     k+1,
                                     "height [m] = ",
-                                    zt[i,k],
+                                    zt[..., k, i],
                                     label+" = ",
                                     value,
                                     file=sys.stderr,
@@ -1148,14 +1149,14 @@ def wp23_solve(
         )
 
     # Copy result into output arrays and clip
-    wp2 = solut[:, 0::2]
-    wp3 = solut[:, 1::2]
+    wp2 = solut[0::2, :]
+    wp3 = solut[1::2, :]
 
     def accumulate_stats(stats):
         """Collect this diagnostic block only on sampled timesteps."""
         C_uu_shr_zeros = jnp.zeros((ngrdcol,))
-        C_uu_shr_plus_one = clubb_params[:, iC_uu_shr] + one
-        C11_Skw_fnc_zeros = jnp.zeros((ngrdcol, nzt))
+        C_uu_shr_plus_one = clubb_params[iC_uu_shr, :] + one
+        C11_Skw_fnc_zeros = jnp.zeros((nzt, ngrdcol))
         C11_Skw_fnc_plus_one = C11_Skw_fnc + one
 
         lhs_wp2_ac_term = wp2_terms_ac_pr2_lhs(
@@ -1174,25 +1175,25 @@ def wp23_solve(
         # Finalize implicit contributions for wp2
         # Finalize the implicit pieces of wp2/wp3 budgets after the solve.
         # The companion explicit pieces were opened earlier with begin_budget.
-        stats_tmp_zm = jnp.zeros((ngrdcol, nzm))
-        stats_tmp_zm = stats_tmp_zm.at[:, 1:-1].set(
-            -gamma_over_implicit_ts * lhs_dp1_wp2[:, 1:-1] * wp2[:, 1:-1]
+        stats_tmp_zm = jnp.zeros((nzm, ngrdcol))
+        stats_tmp_zm = stats_tmp_zm.at[1:-1, :].set(
+            -gamma_over_implicit_ts * lhs_dp1_wp2[1:-1, :] * wp2[1:-1, :]
         )
         # w'^2 term dp1 has both implicit and explicit components.
         stats = stats.finalize_budget("wp2_dp1", stats_tmp_zm)
 
-        stats_tmp_zm = jnp.zeros((ngrdcol, nzm))
+        stats_tmp_zm = jnp.zeros((nzm, ngrdcol))
         if gr.grid_dir_indx > 0:
-            stats_tmp_zm = stats_tmp_zm.at[:, 1:-1].set(
-                -lhs_diff_zm[2, :, 1:-1] * wp2[:, :-2]
-                -lhs_diff_zm[1, :, 1:-1] * wp2[:, 1:-1]
-                -lhs_diff_zm[0, :, 1:-1] * wp2[:, 2:]
+            stats_tmp_zm = stats_tmp_zm.at[1:-1, :].set(
+                -lhs_diff_zm[1:-1, :, 2] * wp2[:-2, :]
+                -lhs_diff_zm[1:-1, :, 1] * wp2[1:-1, :]
+                -lhs_diff_zm[1:-1, :, 0] * wp2[2:, :]
             )
         else:
-            stats_tmp_zm = stats_tmp_zm.at[:, 1:-1].set(
-                -lhs_diff_zm[0, :, 1:-1] * wp2[:, 2:]
-                -lhs_diff_zm[1, :, 1:-1] * wp2[:, 1:-1]
-                -lhs_diff_zm[2, :, 1:-1] * wp2[:, :-2]
+            stats_tmp_zm = stats_tmp_zm.at[1:-1, :].set(
+                -lhs_diff_zm[1:-1, :, 0] * wp2[2:, :]
+                -lhs_diff_zm[1:-1, :, 1] * wp2[1:-1, :]
+                -lhs_diff_zm[1:-1, :, 2] * wp2[:-2, :]
             )
         if l_crank_nich_diff or l_use_tke_in_wp2_wp3_K_dfsn:
             # dp2 has explicit and implicit pieces for CN/tke diffusion.
@@ -1203,71 +1204,71 @@ def wp23_solve(
             # w'^2 term dp2 is completely implicit; call stat_update_var_pt.
             stats = stats.update("wp2_dp2", stats_tmp_zm)
 
-        stats_tmp_zm = jnp.zeros((ngrdcol, nzm))
-        stats_tmp_zm = stats_tmp_zm.at[:, 1:-1].set(
-            -lhs_ta_wp2[1, :, 1:-1] * wp3[:, :-1]
-            -lhs_ta_wp2[0, :, 1:-1] * wp3[:, 1:]
+        stats_tmp_zm = jnp.zeros((nzm, ngrdcol))
+        stats_tmp_zm = stats_tmp_zm.at[1:-1, :].set(
+            -lhs_ta_wp2[1:-1, :, 1] * wp3[:-1, :]
+            -lhs_ta_wp2[1:-1, :, 0] * wp3[1:, :]
         )
         # w'^2 term ta is completely implicit; call stat_update_var_pt.
         stats = stats.update("wp2_ta", stats_tmp_zm)
 
-        stats_tmp_zm = jnp.zeros((ngrdcol, nzm))
+        stats_tmp_zm = jnp.zeros((nzm, ngrdcol))
         if gr.grid_dir_indx > 0:
-            stats_tmp_zm = stats_tmp_zm.at[:, 1:-1].set(
-                -lhs_ma_zm[2, :, 1:-1] * wp2[:, :-2]
-                -lhs_ma_zm[1, :, 1:-1] * wp2[:, 1:-1]
-                -lhs_ma_zm[0, :, 1:-1] * wp2[:, 2:]
+            stats_tmp_zm = stats_tmp_zm.at[1:-1, :].set(
+                -lhs_ma_zm[1:-1, :, 2] * wp2[:-2, :]
+                -lhs_ma_zm[1:-1, :, 1] * wp2[1:-1, :]
+                -lhs_ma_zm[1:-1, :, 0] * wp2[2:, :]
             )
         else:
-            stats_tmp_zm = stats_tmp_zm.at[:, 1:-1].set(
-                -lhs_ma_zm[0, :, 1:-1] * wp2[:, 2:]
-                -lhs_ma_zm[1, :, 1:-1] * wp2[:, 1:-1]
-                -lhs_ma_zm[2, :, 1:-1] * wp2[:, :-2]
+            stats_tmp_zm = stats_tmp_zm.at[1:-1, :].set(
+                -lhs_ma_zm[1:-1, :, 0] * wp2[2:, :]
+                -lhs_ma_zm[1:-1, :, 1] * wp2[1:-1, :]
+                -lhs_ma_zm[1:-1, :, 2] * wp2[:-2, :]
             )
         # w'^2 term ma is completely implicit; call stat_update_var_pt.
         stats = stats.update("wp2_ma", stats_tmp_zm)
 
-        stats_tmp_zm = jnp.zeros((ngrdcol, nzm))
-        stats_tmp_zm = stats_tmp_zm.at[:, 1:-1].set(
-            -lhs_wp2_ac_term[:, 1:-1] * wp2[:, 1:-1]
+        stats_tmp_zm = jnp.zeros((nzm, ngrdcol))
+        stats_tmp_zm = stats_tmp_zm.at[1:-1, :].set(
+            -lhs_wp2_ac_term[1:-1, :] * wp2[1:-1, :]
         )
         # w'^2 term ac is completely implicit; call stat_update_var_pt.
         stats = stats.update("wp2_ac", stats_tmp_zm)
 
-        stats_tmp_zm = jnp.zeros((ngrdcol, nzm))
-        stats_tmp_zm = stats_tmp_zm.at[:, 1:-1].set(
-            -gamma_over_implicit_ts * lhs_pr1_wp2[:, 1:-1] * wp2[:, 1:-1]
+        stats_tmp_zm = jnp.zeros((nzm, ngrdcol))
+        stats_tmp_zm = stats_tmp_zm.at[1:-1, :].set(
+            -gamma_over_implicit_ts * lhs_pr1_wp2[1:-1, :] * wp2[1:-1, :]
         )
         # w'^2 term pr1 has both implicit and explicit components.
         stats = stats.finalize_budget("wp2_pr1", stats_tmp_zm)
 
-        stats_tmp_zm = jnp.zeros((ngrdcol, nzm))
-        stats_tmp_zm = stats_tmp_zm.at[:, 1:-1].set(
-            -lhs_wp2_pr2_term[:, 1:-1] * wp2[:, 1:-1]
+        stats_tmp_zm = jnp.zeros((nzm, ngrdcol))
+        stats_tmp_zm = stats_tmp_zm.at[1:-1, :].set(
+            -lhs_wp2_pr2_term[1:-1, :] * wp2[1:-1, :]
         )
         # w'^2 term pr2 has both implicit and explicit components.
         stats = stats.finalize_budget("wp2_pr2", stats_tmp_zm)
 
         # Finalize implicit contributions for wp3
-        stats_tmp_zt = jnp.zeros((ngrdcol, nzt))
-        stats_tmp_zt = stats_tmp_zt.at[:, 1:-1].set(
-            -gamma_over_implicit_ts * lhs_pr1_wp3[:, 1:-1] * wp3[:, 1:-1]
+        stats_tmp_zt = jnp.zeros((nzt, ngrdcol))
+        stats_tmp_zt = stats_tmp_zt.at[1:-1, :].set(
+            -gamma_over_implicit_ts * lhs_pr1_wp3[1:-1, :] * wp3[1:-1, :]
         )
         # w'^3 term pr1 has both implicit and explicit components.
         stats = stats.finalize_budget("wp3_pr1", stats_tmp_zt)
 
-        stats_tmp_zt = jnp.zeros((ngrdcol, nzt))
+        stats_tmp_zt = jnp.zeros((nzt, ngrdcol))
         if gr.grid_dir_indx > 0:
-            stats_tmp_zt = stats_tmp_zt.at[:, 1:-1].set(
-                -lhs_diff_zt[2, :, 1:-1] * wp3[:, :-2]
-                -lhs_diff_zt[1, :, 1:-1] * wp3[:, 1:-1]
-                -lhs_diff_zt[0, :, 1:-1] * wp3[:, 2:]
+            stats_tmp_zt = stats_tmp_zt.at[1:-1, :].set(
+                -lhs_diff_zt[1:-1, :, 2] * wp3[:-2, :]
+                -lhs_diff_zt[1:-1, :, 1] * wp3[1:-1, :]
+                -lhs_diff_zt[1:-1, :, 0] * wp3[2:, :]
             )
         else:
-            stats_tmp_zt = stats_tmp_zt.at[:, 1:-1].set(
-                -lhs_diff_zt[0, :, 1:-1] * wp3[:, 2:]
-                -lhs_diff_zt[1, :, 1:-1] * wp3[:, 1:-1]
-                -lhs_diff_zt[2, :, 1:-1] * wp3[:, :-2]
+            stats_tmp_zt = stats_tmp_zt.at[1:-1, :].set(
+                -lhs_diff_zt[1:-1, :, 0] * wp3[2:, :]
+                -lhs_diff_zt[1:-1, :, 1] * wp3[1:-1, :]
+                -lhs_diff_zt[1:-1, :, 2] * wp3[:-2, :]
             )
         if l_crank_nich_diff or l_use_tke_in_wp2_wp3_K_dfsn:
             # dp1 has explicit and implicit pieces for CN/tke diffusion.
@@ -1278,70 +1279,70 @@ def wp23_solve(
             # w'^3 term dp1 is completely implicit; call stat_update_var_pt.
             stats = stats.update("wp3_dp1", stats_tmp_zt)
 
-        stats_tmp_zt = jnp.zeros((ngrdcol, nzt))
-        stats_tmp_zt = stats_tmp_zt.at[:, 1:-1].set(
-            -gamma_over_implicit_ts * wp3_term_ta_lhs_result[4, :, 1:-1] * wp3[:, :-2]
-            -gamma_over_implicit_ts * wp3_term_ta_lhs_result[3, :, 1:-1] * wp2[:, 1:-2]
-            -gamma_over_implicit_ts * wp3_term_ta_lhs_result[2, :, 1:-1] * wp3[:, 1:-1]
-            -gamma_over_implicit_ts * wp3_term_ta_lhs_result[1, :, 1:-1] * wp2[:, 2:-1]
-            -gamma_over_implicit_ts * wp3_term_ta_lhs_result[0, :, 1:-1] * wp3[:, 2:]
+        stats_tmp_zt = jnp.zeros((nzt, ngrdcol))
+        stats_tmp_zt = stats_tmp_zt.at[1:-1, :].set(
+            -gamma_over_implicit_ts * wp3_term_ta_lhs_result[1:-1, :, 4] * wp3[:-2, :]
+            -gamma_over_implicit_ts * wp3_term_ta_lhs_result[1:-1, :, 3] * wp2[1:-2, :]
+            -gamma_over_implicit_ts * wp3_term_ta_lhs_result[1:-1, :, 2] * wp3[1:-1, :]
+            -gamma_over_implicit_ts * wp3_term_ta_lhs_result[1:-1, :, 1] * wp2[2:-1, :]
+            -gamma_over_implicit_ts * wp3_term_ta_lhs_result[1:-1, :, 0] * wp3[2:, :]
         )
         # w'^3 term ta has both implicit and explicit components.
         stats = stats.finalize_budget("wp3_ta", stats_tmp_zt)
 
-        stats_tmp_zt = jnp.zeros((ngrdcol, nzt))
-        stats_tmp_zt = stats_tmp_zt.at[:, 1:-1].set(
-            -gamma_over_implicit_ts * lhs_adv_tp_wp3[1, :, 1:-1] * wp2[:, 1:-2]
-            -gamma_over_implicit_ts * lhs_adv_tp_wp3[0, :, 1:-1] * wp2[:, 2:-1]
+        stats_tmp_zt = jnp.zeros((nzt, ngrdcol))
+        stats_tmp_zt = stats_tmp_zt.at[1:-1, :].set(
+            -gamma_over_implicit_ts * lhs_adv_tp_wp3[1:-1, :, 1] * wp2[1:-2, :]
+            -gamma_over_implicit_ts * lhs_adv_tp_wp3[1:-1, :, 0] * wp2[2:-1, :]
         )
         # w'^3 term tp has both implicit and explicit components.
         stats = stats.finalize_budget("wp3_tp", stats_tmp_zt)
 
-        stats_tmp_zt = jnp.zeros((ngrdcol, nzt))
-        stats_tmp_zt = stats_tmp_zt.at[:, 1:-1].set(
-            -gamma_over_implicit_ts * lhs_pr_tp_wp3[1, :, 1:-1] * wp2[:, 1:-2]
-            -gamma_over_implicit_ts * lhs_pr_tp_wp3[0, :, 1:-1] * wp2[:, 2:-1]
+        stats_tmp_zt = jnp.zeros((nzt, ngrdcol))
+        stats_tmp_zt = stats_tmp_zt.at[1:-1, :].set(
+            -gamma_over_implicit_ts * lhs_pr_tp_wp3[1:-1, :, 1] * wp2[1:-2, :]
+            -gamma_over_implicit_ts * lhs_pr_tp_wp3[1:-1, :, 0] * wp2[2:-1, :]
         )
         # w'^3 term pr_tp same as above tp term but opposite sign.
         stats = stats.finalize_budget("wp3_pr_tp", stats_tmp_zt)
 
-        stats_tmp_zt = jnp.zeros((ngrdcol, nzt))
-        stats_tmp_zt = stats_tmp_zt.at[:, 1:-1].set(
-            -wp3_pr3_lhs[4, :, 1:-1] * wp3[:, :-2]
-            -wp3_pr3_lhs[3, :, 1:-1] * wp2[:, 1:-2]
-            -wp3_pr3_lhs[2, :, 1:-1] * wp3[:, 1:-1]
-            -wp3_pr3_lhs[1, :, 1:-1] * wp2[:, 2:-1]
-            -wp3_pr3_lhs[0, :, 1:-1] * wp3[:, 2:]
+        stats_tmp_zt = jnp.zeros((nzt, ngrdcol))
+        stats_tmp_zt = stats_tmp_zt.at[1:-1, :].set(
+            -wp3_pr3_lhs[1:-1, :, 4] * wp3[:-2, :]
+            -wp3_pr3_lhs[1:-1, :, 3] * wp2[1:-2, :]
+            -wp3_pr3_lhs[1:-1, :, 2] * wp3[1:-1, :]
+            -wp3_pr3_lhs[1:-1, :, 1] * wp2[2:-1, :]
+            -wp3_pr3_lhs[1:-1, :, 0] * wp3[2:, :]
         )
         # w'^3 pressure term 3 (pr3) has both implicit and explicit components.
         stats = stats.finalize_budget("wp3_pr3", stats_tmp_zt)
 
-        stats_tmp_zt = jnp.zeros((ngrdcol, nzt))
+        stats_tmp_zt = jnp.zeros((nzt, ngrdcol))
         if gr.grid_dir_indx > 0:
-            stats_tmp_zt = stats_tmp_zt.at[:, 1:-1].set(
-                -lhs_ma_zt[2, :, 1:-1] * wp3[:, :-2]
-                -lhs_ma_zt[1, :, 1:-1] * wp3[:, 1:-1]
-                -lhs_ma_zt[0, :, 1:-1] * wp3[:, 2:]
+            stats_tmp_zt = stats_tmp_zt.at[1:-1, :].set(
+                -lhs_ma_zt[1:-1, :, 2] * wp3[:-2, :]
+                -lhs_ma_zt[1:-1, :, 1] * wp3[1:-1, :]
+                -lhs_ma_zt[1:-1, :, 0] * wp3[2:, :]
             )
         else:
-            stats_tmp_zt = stats_tmp_zt.at[:, 1:-1].set(
-                -lhs_ma_zt[0, :, 1:-1] * wp3[:, 2:]
-                -lhs_ma_zt[1, :, 1:-1] * wp3[:, 1:-1]
-                -lhs_ma_zt[2, :, 1:-1] * wp3[:, :-2]
+            stats_tmp_zt = stats_tmp_zt.at[1:-1, :].set(
+                -lhs_ma_zt[1:-1, :, 0] * wp3[2:, :]
+                -lhs_ma_zt[1:-1, :, 1] * wp3[1:-1, :]
+                -lhs_ma_zt[1:-1, :, 2] * wp3[:-2, :]
             )
         # w'^3 term ma is completely implicit; call stat_update_var_pt.
         stats = stats.update("wp3_ma", stats_tmp_zt)
 
-        stats_tmp_zt = jnp.zeros((ngrdcol, nzt))
-        stats_tmp_zt = stats_tmp_zt.at[:, 1:-1].set(
-            -lhs_wp3_ac_term[:, 1:-1] * wp3[:, 1:-1]
+        stats_tmp_zt = jnp.zeros((nzt, ngrdcol))
+        stats_tmp_zt = stats_tmp_zt.at[1:-1, :].set(
+            -lhs_wp3_ac_term[1:-1, :] * wp3[1:-1, :]
         )
         # w'^3 term ac is completely implicit; call stat_update_var_pt.
         stats = stats.update("wp3_ac", stats_tmp_zt)
 
-        stats_tmp_zt = jnp.zeros((ngrdcol, nzt))
-        stats_tmp_zt = stats_tmp_zt.at[:, 1:-1].set(
-            -lhs_wp3_pr2_term[:, 1:-1] * wp3[:, 1:-1]
+        stats_tmp_zt = jnp.zeros((nzt, ngrdcol))
+        stats_tmp_zt = stats_tmp_zt.at[1:-1, :].set(
+            -lhs_wp3_pr2_term[1:-1, :] * wp3[1:-1, :]
         )
         # w'^3 term pr2 has both implicit and explicit components.
         stats = stats.finalize_budget("wp3_pr2", stats_tmp_zt)
@@ -1467,8 +1468,8 @@ def wp23_solve(
             def print_wp2_threshold(values, moisture_flux, moisture_var,
                                     heat_flux, heat_var, u_flux, u_var, v_flux, v_var):
                 import numpy as np
-                for i, k in np.argwhere(values > one):
-                    print("Warning: wp2_min_array(", i+1, ",", k+1, ") = ", values[i,k],
+                for k, i in np.argwhere(values > one):
+                    print("Warning: wp2_min_array(", i+1, ",", k+1, ") = ", values[..., k, i],
                           "> 1.0. The threshold value is limited to 1.0.", file=sys.stderr)
                     print("Checking inputs:", file=sys.stderr)
                     for flux_name, flux, var_name, variance in (
@@ -1479,9 +1480,9 @@ def wp23_solve(
                     ):
                         print(
                             flux_name + " = ",
-                            flux[i,k],
+                            flux[..., k, i],
                             ", " + var_name + " = ",
-                            variance[i,k],
+                            variance[..., k, i],
                             file=sys.stderr,
                         )
             jax.lax.cond(
@@ -1493,7 +1494,7 @@ def wp23_solve(
         wp2_min_array = jnp.minimum(one, wp2_min_array)
     else:
         # Consider only the minimum tolerance threshold value for wp2.
-        wp2_min_array = jnp.full((ngrdcol, nzm), w_tol_sqd)
+        wp2_min_array = jnp.full((nzm, ngrdcol), w_tol_sqd)
 
     wp2, stats = clip_variance(
         nzm, ngrdcol, gr, clip_wp2, dt, wp2_min_array,
@@ -1510,7 +1511,7 @@ def wp23_solve(
     # Clip w'^3 by limiting skewness.
     wp3, stats = clip_skewness(
         nzt, ngrdcol, gr, dt, sfc_elevation,
-        clubb_params[:, iSkw_max_mag], wp2_zt,
+        clubb_params[iSkw_max_mag, :], wp2_zt,
         l_use_wp3_lim_with_smth_Heaviside,
         stats,
         wp3,
@@ -1602,19 +1603,19 @@ def wp23_lhs(
     del nzt
     # Calculate invrs_dt
     invrs_dt = one / dt
-    lhs = jnp.zeros((ndiags5, ngrdcol, 2 * nzm - 1))
+    lhs = jnp.zeros((2 * nzm - 1, ngrdcol, ndiags5))
 
     # Lower (upper) boundary for w'2 on ascending (descending) grid.
-    lhs = lhs.at[2, :, 0].set(one)
+    lhs = lhs.at[0, :, 2].set(one)
     # Lower (upper) boundary for w'3 on ascending (descending) grid.
-    lhs = lhs.at[2, :, 1].set(one)
+    lhs = lhs.at[1, :, 2].set(one)
 
     # Combine terms to calculate non-boundary lhs values
     # ------ w'2 ------
     # LHS mean advection (ma) and diffusion (diff) terms
-    lhs = lhs.at[0, :, 2:-1:2].set(lhs_ma_zm[0, :, 1:-1] + lhs_diff_zm[0, :, 1:-1])
+    lhs = lhs.at[2:-1:2, :, 0].set(lhs_ma_zm[1:-1, :, 0] + lhs_diff_zm[1:-1, :, 0])
     # LHS turbulent advection (ta) term.
-    lhs = lhs.at[1, :, 2:-1:2].set(lhs_ta_wp2[0, :, 1:-1])
+    lhs = lhs.at[2:-1:2, :, 1].set(lhs_ta_wp2[1:-1, :, 0])
     # LHS mean advection (ma) and diffusion (diff) terms
     # LHS accumulation (ac) term and pressure term 2 (pr2).
     # LHS dissipation term 1 (dp1).
@@ -1623,46 +1624,46 @@ def wp23_lhs(
     #        more numerically stable (see note below for w'^3 LHS turbulent
     #        advection (ta) term).
     # LHS time tendency.
-    lhs = lhs.at[2, :, 2:-1:2].set(
-        lhs_ma_zm[1, :, 1:-1] + lhs_diff_zm[1, :, 1:-1]
-        + lhs_ac_pr2_wp2[:, 1:-1]
-        + gamma_over_implicit_ts * lhs_dp1_wp2[:, 1:-1]
+    lhs = lhs.at[2:-1:2, :, 2].set(
+        lhs_ma_zm[1:-1, :, 1] + lhs_diff_zm[1:-1, :, 1]
+        + lhs_ac_pr2_wp2[1:-1, :]
+        + gamma_over_implicit_ts * lhs_dp1_wp2[1:-1, :]
         + invrs_dt
     )
     # LHS turbulent advection (ta) term.
-    lhs = lhs.at[3, :, 2:-1:2].set(lhs_ta_wp2[1, :, 1:-1])
+    lhs = lhs.at[2:-1:2, :, 3].set(lhs_ta_wp2[1:-1, :, 1])
     # LHS mean advection (ma) and diffusion (diff) terms
-    lhs = lhs.at[4, :, 2:-1:2].set(lhs_ma_zm[2, :, 1:-1] + lhs_diff_zm[2, :, 1:-1])
+    lhs = lhs.at[2:-1:2, :, 4].set(lhs_ma_zm[1:-1, :, 2] + lhs_diff_zm[1:-1, :, 2])
 
     # ------ w'3 ------
     # LHS mean advection (ma) and diffusion (diff) terms
-    lhs = lhs.at[0, :, 3:-2:2].set(lhs_ma_zt[0, :, 1:-1] + lhs_diff_zt[0, :, 1:-1])
+    lhs = lhs.at[3:-2:2, :, 0].set(lhs_ma_zt[1:-1, :, 0] + lhs_diff_zt[1:-1, :, 0])
     # LHS turbulent production (tp) term.
     # Note:  An "over-implicit" weighted time step is applied to this term.
-    lhs = lhs.at[1, :, 3:-2:2].set(gamma_over_implicit_ts * lhs_tp_wp3[0, :, 1:-1])
+    lhs = lhs.at[3:-2:2, :, 1].set(gamma_over_implicit_ts * lhs_tp_wp3[1:-1, :, 0])
     # LHS mean advection (ma) and diffusion (diff) terms
     # LHS accumulation (ac) term and pressure term 2 (pr2).
     # LHS pressure term 1 (pr1).
     # Note:  An "over-implicit" weighted time step is applied to this term.
     # Add implicit splatting
     # LHS time tendency.
-    lhs = lhs.at[2, :, 3:-2:2].set(
-        lhs_ma_zt[1, :, 1:-1] + lhs_diff_zt[1, :, 1:-1]
-        + lhs_ac_pr2_wp3[:, 1:-1]
-        + gamma_over_implicit_ts * lhs_pr1_wp3[:, 1:-1]
-        + lhs_splat_wp3[:, 1:-1]
+    lhs = lhs.at[3:-2:2, :, 2].set(
+        lhs_ma_zt[1:-1, :, 1] + lhs_diff_zt[1:-1, :, 1]
+        + lhs_ac_pr2_wp3[1:-1, :]
+        + gamma_over_implicit_ts * lhs_pr1_wp3[1:-1, :]
+        + lhs_splat_wp3[1:-1, :]
         + invrs_dt
     )
     # LHS turbulent production (tp) term.
     # Note:  An "over-implicit" weighted time step is applied to this term.
-    lhs = lhs.at[3, :, 3:-2:2].set(gamma_over_implicit_ts * lhs_tp_wp3[1, :, 1:-1])
+    lhs = lhs.at[3:-2:2, :, 3].set(gamma_over_implicit_ts * lhs_tp_wp3[1:-1, :, 1])
     # LHS mean advection (ma) and diffusion (diff) terms
-    lhs = lhs.at[4, :, 3:-2:2].set(lhs_ma_zt[2, :, 1:-1] + lhs_diff_zt[2, :, 1:-1])
+    lhs = lhs.at[3:-2:2, :, 4].set(lhs_ma_zt[1:-1, :, 2] + lhs_diff_zt[1:-1, :, 2])
 
     # Upper (lower) boundary for w'3 on ascending (descending) grid.
-    lhs = lhs.at[2, :, 2 * nzm - 3].set(one)
+    lhs = lhs.at[2 * nzm - 3, :, 2].set(one)
     # Upper (lower) boundary for w'2 on ascending (desceding) grid.
-    lhs = lhs.at[2, :, 2 * nzm - 2].set(one)
+    lhs = lhs.at[2 * nzm - 2, :, 2].set(one)
 
     # LHS pressure term 1 (pr1) for wp2
     # Note:  An "over-implicit" weighted time step is applied to this term.
@@ -1672,12 +1673,12 @@ def wp23_lhs(
     # Reference:
     # https://arxiv.org/pdf/1711.03675v1.pdf#nameddest=url:wp2_pr
     # Add terms to lhs
-    lhs = lhs.at[2, :, 2:-1:2].add(
-        gamma_over_implicit_ts * lhs_pr1_wp2[:, 1:-1]
+    lhs = lhs.at[2:-1:2, :, 2].add(
+        gamma_over_implicit_ts * lhs_pr1_wp2[1:-1, :]
     )
 
     # Add implicit splatting to wp2
-    lhs = lhs.at[2, :, 2:-1:2].add(lhs_splat_wp2[:, 1:-1])
+    lhs = lhs.at[2:-1:2, :, 2].add(lhs_splat_wp2[1:-1, :])
 
     # LHS turbulent advection (ta) term for wp3
     if not l_explicit_turbulent_adv_wp3:
@@ -1696,8 +1697,8 @@ def wp23_lhs(
         #        RHS = 0).  A weight of greater than 1 can be applied to make
         #        the term more numerically stable.
         # Add terms to lhs
-        lhs = lhs.at[:, :, 3:-2:2].add(
-            gamma_over_implicit_ts * wp3_term_ta_lhs_result[:, :, 1:-1]
+        lhs = lhs.at[3:-2:2, :, :].add(
+            gamma_over_implicit_ts * wp3_term_ta_lhs_result[1:-1, :, :]
         )
 
     return lhs
@@ -1841,38 +1842,38 @@ def wp23_rhs(
     # Calculate invers_dt
     invrs_dt = one / dt
     # Initialize to zero
-    rhs = jnp.zeros((ngrdcol, 2 * nzm - 1))
+    rhs = jnp.zeros((2 * nzm - 1, ngrdcol))
 
     # Experimental bouyancy term
     # Experimental term from CLUBB TRAC ticket #411
-    rhs = rhs.at[:, 3:-2:2].set(rhs_pr_turb_wp3[:, 1:-1] + rhs_pr_dfsn_wp3[:, 1:-1])
-    rhs = rhs.at[:, 2:-1:2].add(rhs_pr_dfsn_wp2[:, 1:-1])
+    rhs = rhs.at[3:-2:2, :].set(rhs_pr_turb_wp3[1:-1, :] + rhs_pr_dfsn_wp3[1:-1, :])
+    rhs = rhs.at[2:-1:2, :].add(rhs_pr_dfsn_wp2[1:-1, :])
 
     # These lines are for the diffusional term with a Crank-Nicholson
     # time step.  They are not used for completely implicit diffusion.
     if l_crank_nich_diff:
         # Add diffusion terms
         if gr.grid_dir_indx > 0:
-            rhs = rhs.at[:, 2:-1:2].add(
-                -lhs_diff_zm_crank[2, :, 1:-1] * wp2[:, :-2]
-                -lhs_diff_zm_crank[1, :, 1:-1] * wp2[:, 1:-1]
-                -lhs_diff_zm_crank[0, :, 1:-1] * wp2[:, 2:]
+            rhs = rhs.at[2:-1:2, :].add(
+                -lhs_diff_zm_crank[1:-1, :, 2] * wp2[:-2, :]
+                -lhs_diff_zm_crank[1:-1, :, 1] * wp2[1:-1, :]
+                -lhs_diff_zm_crank[1:-1, :, 0] * wp2[2:, :]
             )
-            rhs = rhs.at[:, 3:-2:2].add(
-                -lhs_diff_zt_crank[2, :, 1:-1] * wp3[:, :-2]
-                -lhs_diff_zt_crank[1, :, 1:-1] * wp3[:, 1:-1]
-                -lhs_diff_zt_crank[0, :, 1:-1] * wp3[:, 2:]
+            rhs = rhs.at[3:-2:2, :].add(
+                -lhs_diff_zt_crank[1:-1, :, 2] * wp3[:-2, :]
+                -lhs_diff_zt_crank[1:-1, :, 1] * wp3[1:-1, :]
+                -lhs_diff_zt_crank[1:-1, :, 0] * wp3[2:, :]
             )
         else:
-            rhs = rhs.at[:, 2:-1:2].add(
-                -lhs_diff_zm_crank[0, :, 1:-1] * wp2[:, 2:]
-                -lhs_diff_zm_crank[1, :, 1:-1] * wp2[:, 1:-1]
-                -lhs_diff_zm_crank[2, :, 1:-1] * wp2[:, :-2]
+            rhs = rhs.at[2:-1:2, :].add(
+                -lhs_diff_zm_crank[1:-1, :, 0] * wp2[2:, :]
+                -lhs_diff_zm_crank[1:-1, :, 1] * wp2[1:-1, :]
+                -lhs_diff_zm_crank[1:-1, :, 2] * wp2[:-2, :]
             )
-            rhs = rhs.at[:, 3:-2:2].add(
-                -lhs_diff_zt_crank[0, :, 1:-1] * wp3[:, 2:]
-                -lhs_diff_zt_crank[1, :, 1:-1] * wp3[:, 1:-1]
-                -lhs_diff_zt_crank[2, :, 1:-1] * wp3[:, :-2]
+            rhs = rhs.at[3:-2:2, :].add(
+                -lhs_diff_zt_crank[1:-1, :, 0] * wp3[2:, :]
+                -lhs_diff_zt_crank[1:-1, :, 1] * wp3[1:-1, :]
+                -lhs_diff_zt_crank[1:-1, :, 2] * wp3[:-2, :]
             )
 
     # This code block adds terms to the right-hand side so that TKE is being
@@ -1887,107 +1888,107 @@ def wp23_rhs(
     # +d/dz((K+nu)d/dz(wpup2+wpvp2+wp3)).
     if l_use_tke_in_wp2_wp3_K_dfsn:
         if gr.grid_dir_indx > 0:
-            rhs = rhs.at[:, 2:-1:2].add(
-                -lhs_diff_zm[2, :, 1:-1] * (up2[:, :-2] + vp2[:, :-2])
-                -lhs_diff_zm[1, :, 1:-1] * (up2[:, 1:-1] + vp2[:, 1:-1])
-                -lhs_diff_zm[0, :, 1:-1] * (up2[:, 2:] + vp2[:, 2:])
+            rhs = rhs.at[2:-1:2, :].add(
+                -lhs_diff_zm[1:-1, :, 2] * (up2[:-2, :] + vp2[:-2, :])
+                -lhs_diff_zm[1:-1, :, 1] * (up2[1:-1, :] + vp2[1:-1, :])
+                -lhs_diff_zm[1:-1, :, 0] * (up2[2:, :] + vp2[2:, :])
             )
-            rhs = rhs.at[:, 3:-2:2].add(
-                -lhs_diff_zt[2, :, 1:-1] * (wpup2[:, :-2] + wpvp2[:, :-2])
-                -lhs_diff_zt[1, :, 1:-1] * (wpup2[:, 1:-1] + wpvp2[:, 1:-1])
-                -lhs_diff_zt[2, :, 1:-1] * (wpup2[:, 2:] + wpvp2[:, 2:])
+            rhs = rhs.at[3:-2:2, :].add(
+                -lhs_diff_zt[1:-1, :, 2] * (wpup2[:-2, :] + wpvp2[:-2, :])
+                -lhs_diff_zt[1:-1, :, 1] * (wpup2[1:-1, :] + wpvp2[1:-1, :])
+                -lhs_diff_zt[1:-1, :, 2] * (wpup2[2:, :] + wpvp2[2:, :])
             )
         else:
-            rhs = rhs.at[:, 2:-1:2].add(
-                -lhs_diff_zm[0, :, 1:-1] * (up2[:, 2:] + vp2[:, 2:])
-                -lhs_diff_zm[1, :, 1:-1] * (up2[:, 1:-1] + vp2[:, 1:-1])
-                -lhs_diff_zm[2, :, 1:-1] * (up2[:, :-2] + vp2[:, :-2])
+            rhs = rhs.at[2:-1:2, :].add(
+                -lhs_diff_zm[1:-1, :, 0] * (up2[2:, :] + vp2[2:, :])
+                -lhs_diff_zm[1:-1, :, 1] * (up2[1:-1, :] + vp2[1:-1, :])
+                -lhs_diff_zm[1:-1, :, 2] * (up2[:-2, :] + vp2[:-2, :])
             )
-            rhs = rhs.at[:, 3:-2:2].add(
-                -lhs_diff_zt[0, :, 1:-1] * (wpup2[:, 2:] + wpvp2[:, 2:])
-                -lhs_diff_zt[1, :, 1:-1] * (wpup2[:, 1:-1] + wpvp2[:, 1:-1])
-                -lhs_diff_zt[0, :, 1:-1] * (wpup2[:, :-2] + wpvp2[:, :-2])
+            rhs = rhs.at[3:-2:2, :].add(
+                -lhs_diff_zt[1:-1, :, 0] * (wpup2[2:, :] + wpvp2[2:, :])
+                -lhs_diff_zt[1:-1, :, 1] * (wpup2[1:-1, :] + wpvp2[1:-1, :])
+                -lhs_diff_zt[1:-1, :, 0] * (wpup2[:-2, :] + wpvp2[:-2, :])
             )
 
     # Add pressure terms and splat terms
-    rhs = rhs.at[:, 2:-1:2].add(rhs_pr1_wp2[:, 1:-1])
-    rhs = rhs.at[:, 2:-1:2].add(
+    rhs = rhs.at[2:-1:2, :].add(rhs_pr1_wp2[1:-1, :])
+    rhs = rhs.at[2:-1:2, :].add(
         (one - gamma_over_implicit_ts)
-        * (-lhs_pr1_wp2[:, 1:-1] * wp2[:, 1:-1])
+        * (-lhs_pr1_wp2[1:-1, :] * wp2[1:-1, :])
     )
 
     if l_ho_nontrad_coriolis:
         # Add the nontraditional Coriolis term for wp2
         # Hing Ong, 19 July 2025
-        rhs = rhs.at[:, 2:-1:2].add(two * fcor_y[:, None] * upwp[:, 1:-1])
+        rhs = rhs.at[2:-1:2, :].add(two * fcor_y[None, :] * upwp[1:-1, :])
         # Add the nontraditional Coriolis term for wp3
         # Hing Ong, 1 Septempber 2025
-        rhs = rhs.at[:, 3:-2:2].add(three * fcor_y[:, None] * wp2up[:, 1:-1])
+        rhs = rhs.at[3:-2:2, :].add(three * fcor_y[None, :] * wp2up[1:-1, :])
 
     # Combine terms
     # ------ Combine terms for 3rd moment of vertical velocity, <w'^3> ------ !
     # RHS time tendency.
-    rhs = rhs.at[:, 3:-2:2].add(invrs_dt * wp3[:, 1:-1])
+    rhs = rhs.at[3:-2:2, :].add(invrs_dt * wp3[1:-1, :])
     # RHS contribution from "over-implicit" turbulent production (tp) term.
-    rhs = rhs.at[:, 3:-2:2].add(
+    rhs = rhs.at[3:-2:2, :].add(
         (one - gamma_over_implicit_ts)
         * (
-            -lhs_tp_wp3[0, :, 1:-1] * wp2[:, 2:-1]
-            -lhs_tp_wp3[1, :, 1:-1] * wp2[:, 1:-2]
+            -lhs_tp_wp3[1:-1, :, 0] * wp2[2:-1, :]
+            -lhs_tp_wp3[1:-1, :, 1] * wp2[1:-2, :]
         )
     )
     # RHS buoyancy production (bp) term and pressure term 2 (pr2).
-    rhs = rhs.at[:, 3:-2:2].add(rhs_bp1_pr2_wp3[:, 1:-1])
+    rhs = rhs.at[3:-2:2, :].add(rhs_bp1_pr2_wp3[1:-1, :])
     # RHS pressure term 1
-    rhs = rhs.at[:, 3:-2:2].add(rhs_pr1_wp3[:, 1:-1])
+    rhs = rhs.at[3:-2:2, :].add(rhs_pr1_wp3[1:-1, :])
     # RHS "over implicit" pressure term 1 (pr1).
-    rhs = rhs.at[:, 3:-2:2].add(
+    rhs = rhs.at[3:-2:2, :].add(
         (one - gamma_over_implicit_ts)
-        * (-lhs_pr1_wp3[:, 1:-1] * wp3[:, 1:-1])
+        * (-lhs_pr1_wp3[1:-1, :] * wp3[1:-1, :])
     )
 
     # ------ Combine terms for 2nd moment of vertical velocity, <w'^2> ------ !
     # RHS time tendency.
-    rhs = rhs.at[:, 2:-1:2].add(invrs_dt * wp2[:, 1:-1])
+    rhs = rhs.at[2:-1:2, :].add(invrs_dt * wp2[1:-1, :])
     # RHS buoyancy production (bp) term and pressure term 2 (pr2).
-    rhs = rhs.at[:, 2:-1:2].add(rhs_bp_pr2_wp2[:, 1:-1])
+    rhs = rhs.at[2:-1:2, :].add(rhs_bp_pr2_wp2[1:-1, :])
     # RHS pressure term 3 (pr3).
-    rhs = rhs.at[:, 2:-1:2].add(rhs_pr3_wp2[:, 1:-1])
+    rhs = rhs.at[2:-1:2, :].add(rhs_pr3_wp2[1:-1, :])
     # RHS dissipation term 1 (dp1).
-    rhs = rhs.at[:, 2:-1:2].add(rhs_dp1_wp2[:, 1:-1])
+    rhs = rhs.at[2:-1:2, :].add(rhs_dp1_wp2[1:-1, :])
     # RHS "over implicit" pressure term 1 (pr1).
-    rhs = rhs.at[:, 2:-1:2].add(
+    rhs = rhs.at[2:-1:2, :].add(
         (one - gamma_over_implicit_ts)
-        * (-lhs_dp1_wp2[:, 1:-1] * wp2[:, 1:-1])
+        * (-lhs_dp1_wp2[1:-1, :] * wp2[1:-1, :])
     )
 
     if l_explicit_turbulent_adv_wp3:
         # The turbulent advection term is being solved explicitly.
         # Add RHS turbulent advection (ta) terms
-        rhs = rhs.at[:, 3:-2:2].add(rhs_ta_wp3[:, 1:-1])
+        rhs = rhs.at[3:-2:2, :].add(rhs_ta_wp3[1:-1, :])
     else:
         # The turbulent advection term is being solved implicitly. See note above
         if iiPDF_type == iiPDF_ADG1:
             # The ADG1 PDF is used.
             # Brian -- come up with better method for testing ascending vs descending
-            rhs = rhs.at[:, 3:-2:2].add(
+            rhs = rhs.at[3:-2:2, :].add(
                 (one - gamma_over_implicit_ts)
                 * (
-                    -wp3_term_ta_lhs_result[0, :, 1:-1] * wp3[:, 2:]
-                    -wp3_term_ta_lhs_result[1, :, 1:-1] * wp2[:, 2:-1]
-                    -wp3_term_ta_lhs_result[2, :, 1:-1] * wp3[:, 1:-1]
-                    -wp3_term_ta_lhs_result[3, :, 1:-1] * wp2[:, 1:-2]
-                    -wp3_term_ta_lhs_result[4, :, 1:-1] * wp3[:, :-2]
+                    -wp3_term_ta_lhs_result[1:-1, :, 0] * wp3[2:, :]
+                    -wp3_term_ta_lhs_result[1:-1, :, 1] * wp2[2:-1, :]
+                    -wp3_term_ta_lhs_result[1:-1, :, 2] * wp3[1:-1, :]
+                    -wp3_term_ta_lhs_result[1:-1, :, 3] * wp2[1:-2, :]
+                    -wp3_term_ta_lhs_result[1:-1, :, 4] * wp3[:-2, :]
                 )
             )
         elif iiPDF_type == iiPDF_new or iiPDF_type == iiPDF_new_hybrid:
             # The new PDF or the new hybrid PDF is used.
             # Add terms
-            rhs = rhs.at[:, 3:-2:2].add(
+            rhs = rhs.at[3:-2:2, :].add(
                 (one - gamma_over_implicit_ts)
                 * (
-                    -lhs_ta_wp3[0, :, 1:-1] * wp2[:, 2:-1]
-                    -lhs_ta_wp3[1, :, 1:-1] * wp2[:, 1:-2]
+                    -lhs_ta_wp3[1:-1, :, 0] * wp2[2:-1, :]
+                    -lhs_ta_wp3[1:-1, :, 1] * wp2[1:-2, :]
                 )
             )
 
@@ -2013,23 +2014,23 @@ def wp23_rhs(
     # The value of w'^3 at the upper boundary will be set to 0.
     if gr.grid_dir_indx > 0:
         # Ascending Grid
-        rhs = rhs.at[:, 0].set(wp2[:, gr.k_lb_zm])
-        rhs = rhs.at[:, 1].set(zero)
-        rhs = rhs.at[:, 2 * nzt - 1].set(zero)
-        rhs = rhs.at[:, 2 * nzm - 2].set(w_tol_sqd)
+        rhs = rhs.at[0, :].set(wp2[gr.k_lb_zm, :])
+        rhs = rhs.at[1, :].set(zero)
+        rhs = rhs.at[2 * nzt - 1, :].set(zero)
+        rhs = rhs.at[2 * nzm - 2, :].set(w_tol_sqd)
     else:
         # Descending Grid
-        rhs = rhs.at[:, 2 * nzm - 2].set(wp2[:, gr.k_lb_zm])
-        rhs = rhs.at[:, 2 * nzt - 1].set(zero)
-        rhs = rhs.at[:, 1].set(zero)
-        rhs = rhs.at[:, 0].set(w_tol_sqd)
+        rhs = rhs.at[2 * nzm - 2, :].set(wp2[gr.k_lb_zm, :])
+        rhs = rhs.at[2 * nzt - 1, :].set(zero)
+        rhs = rhs.at[1, :].set(zero)
+        rhs = rhs.at[0, :].set(w_tol_sqd)
 
     # --------- Statistics output ---------
     def accumulate_stats(stats):
         """Collect this diagnostic block only on sampled timesteps."""
         C_uu_buoy_zeros = jnp.zeros((ngrdcol,))
-        C_uu_buoy_plus_one = clubb_params[:, iC_uu_buoy] + one
-        C11_Skw_fnc_zeros = jnp.zeros((ngrdcol, nzt))
+        C_uu_buoy_plus_one = clubb_params[iC_uu_buoy, :] + one
+        C11_Skw_fnc_zeros = jnp.zeros((nzt, ngrdcol))
         C11_Skw_fnc_plus_one = C11_Skw_fnc + one
 
         rhs_bp_wp2 = wp2_terms_bp_pr2_rhs(
@@ -2045,193 +2046,193 @@ def wp23_rhs(
             nzt, ngrdcol, gr, C11_Skw_fnc_plus_one, thv_ds_zt, wp2thvp,
         )
 
-        stats_tmp_zm = jnp.zeros((ngrdcol, nzm))
-        stats_tmp_zm = stats_tmp_zm.at[:, 1:-1].set(rhs_bp_wp2[:, 1:-1])
+        stats_tmp_zm = jnp.zeros((nzm, ngrdcol))
+        stats_tmp_zm = stats_tmp_zm.at[1:-1, :].set(rhs_bp_wp2[1:-1, :])
         stats = stats.update("wp2_bp", stats_tmp_zm)
 
         if l_ho_nontrad_coriolis:
-            stats_tmp_zm = jnp.zeros((ngrdcol, nzm))
-            stats_tmp_zm = stats_tmp_zm.at[:, 1:-1].set(two * fcor_y[:, None] * upwp[:, 1:-1])
+            stats_tmp_zm = jnp.zeros((nzm, ngrdcol))
+            stats_tmp_zm = stats_tmp_zm.at[1:-1, :].set(two * fcor_y[None, :] * upwp[1:-1, :])
             stats = stats.update("wp2_nct", stats_tmp_zm)
 
-        stats_tmp_zm = jnp.zeros((ngrdcol, nzm))
-        stats_tmp_zm = stats_tmp_zm.at[:, 1:-1].set(rhs_pr_dfsn_wp2[:, 1:-1])
+        stats_tmp_zm = jnp.zeros((nzm, ngrdcol))
+        stats_tmp_zm = stats_tmp_zm.at[1:-1, :].set(rhs_pr_dfsn_wp2[1:-1, :])
         stats = stats.update("wp2_pr_dfsn", stats_tmp_zm)
 
-        stats_tmp_zm = jnp.zeros((ngrdcol, nzm))
-        stats_tmp_zm = stats_tmp_zm.at[:, 1:-1].set(-lhs_splat_wp2[:, 1:-1] * wp2[:, 1:-1])
+        stats_tmp_zm = jnp.zeros((nzm, ngrdcol))
+        stats_tmp_zm = stats_tmp_zm.at[1:-1, :].set(-lhs_splat_wp2[1:-1, :] * wp2[1:-1, :])
         stats = stats.update("wp2_splat", stats_tmp_zm)
 
-        stats_tmp_zm = jnp.zeros((ngrdcol, nzm))
-        stats_tmp_zm = stats_tmp_zm.at[:, 1:-1].set(rhs_pr3_wp2[:, 1:-1])
+        stats_tmp_zm = jnp.zeros((nzm, ngrdcol))
+        stats_tmp_zm = stats_tmp_zm.at[1:-1, :].set(rhs_pr3_wp2[1:-1, :])
         stats = stats.update("wp2_pr3", stats_tmp_zm)
 
-        stats_tmp_zm = jnp.zeros((ngrdcol, nzm))
-        stats_tmp_zm = stats_tmp_zm.at[:, 1:-1].set(-rhs_pr2_wp2[:, 1:-1])
+        stats_tmp_zm = jnp.zeros((nzm, ngrdcol))
+        stats_tmp_zm = stats_tmp_zm.at[1:-1, :].set(-rhs_pr2_wp2[1:-1, :])
         stats = stats.begin_budget("wp2_pr2", stats_tmp_zm)
 
-        stats_tmp_zm = jnp.zeros((ngrdcol, nzm))
-        stats_tmp_zm = stats_tmp_zm.at[:, 1:-1].set(-rhs_dp1_wp2[:, 1:-1])
+        stats_tmp_zm = jnp.zeros((nzm, ngrdcol))
+        stats_tmp_zm = stats_tmp_zm.at[1:-1, :].set(-rhs_dp1_wp2[1:-1, :])
         stats = stats.begin_budget("wp2_dp1", stats_tmp_zm)
 
-        stats_tmp_zm = jnp.zeros((ngrdcol, nzm))
-        stats_tmp_zm = stats_tmp_zm.at[:, 1:-1].set(
+        stats_tmp_zm = jnp.zeros((nzm, ngrdcol))
+        stats_tmp_zm = stats_tmp_zm.at[1:-1, :].set(
             (one - gamma_over_implicit_ts)
-            * (-lhs_dp1_wp2[:, 1:-1] * wp2[:, 1:-1])
+            * (-lhs_dp1_wp2[1:-1, :] * wp2[1:-1, :])
         )
         stats = stats.update_budget("wp2_dp1", stats_tmp_zm)
 
         if l_crank_nich_diff or l_use_tke_in_wp2_wp3_K_dfsn:
-            stats_tmp_zm = jnp.zeros((ngrdcol, nzm))
+            stats_tmp_zm = jnp.zeros((nzm, ngrdcol))
             if l_crank_nich_diff:
                 if gr.grid_dir_indx > 0:
-                    stats_tmp_zm = stats_tmp_zm.at[:, 1:-1].add(
-                        lhs_diff_zm_crank[2, :, 1:-1] * wp2[:, :-2]
-                        + lhs_diff_zm_crank[1, :, 1:-1] * wp2[:, 1:-1]
-                        + lhs_diff_zm_crank[0, :, 1:-1] * wp2[:, 2:]
+                    stats_tmp_zm = stats_tmp_zm.at[1:-1, :].add(
+                        lhs_diff_zm_crank[1:-1, :, 2] * wp2[:-2, :]
+                        + lhs_diff_zm_crank[1:-1, :, 1] * wp2[1:-1, :]
+                        + lhs_diff_zm_crank[1:-1, :, 0] * wp2[2:, :]
                     )
                 else:
-                    stats_tmp_zm = stats_tmp_zm.at[:, 1:-1].add(
-                        lhs_diff_zm_crank[0, :, 1:-1] * wp2[:, 2:]
-                        + lhs_diff_zm_crank[1, :, 1:-1] * wp2[:, 1:-1]
-                        + lhs_diff_zm_crank[2, :, 1:-1] * wp2[:, :-2]
+                    stats_tmp_zm = stats_tmp_zm.at[1:-1, :].add(
+                        lhs_diff_zm_crank[1:-1, :, 0] * wp2[2:, :]
+                        + lhs_diff_zm_crank[1:-1, :, 1] * wp2[1:-1, :]
+                        + lhs_diff_zm_crank[1:-1, :, 2] * wp2[:-2, :]
                     )
             if l_use_tke_in_wp2_wp3_K_dfsn:
                 if gr.grid_dir_indx > 0:
-                    stats_tmp_zm = stats_tmp_zm.at[:, 1:-1].add(
-                        lhs_diff_zm[2, :, 1:-1] * (up2[:, :-2] + vp2[:, :-2])
-                        + lhs_diff_zm[1, :, 1:-1] * (up2[:, 1:-1] + vp2[:, 1:-1])
-                        + lhs_diff_zm[0, :, 1:-1] * (up2[:, 2:] + vp2[:, 2:])
+                    stats_tmp_zm = stats_tmp_zm.at[1:-1, :].add(
+                        lhs_diff_zm[1:-1, :, 2] * (up2[:-2, :] + vp2[:-2, :])
+                        + lhs_diff_zm[1:-1, :, 1] * (up2[1:-1, :] + vp2[1:-1, :])
+                        + lhs_diff_zm[1:-1, :, 0] * (up2[2:, :] + vp2[2:, :])
                     )
                 else:
-                    stats_tmp_zm = stats_tmp_zm.at[:, 1:-1].add(
-                        lhs_diff_zm[0, :, 1:-1] * (up2[:, 2:] + vp2[:, 2:])
-                        + lhs_diff_zm[1, :, 1:-1] * (up2[:, 1:-1] + vp2[:, 1:-1])
-                        + lhs_diff_zm[2, :, 1:-1] * (up2[:, :-2] + vp2[:, :-2])
+                    stats_tmp_zm = stats_tmp_zm.at[1:-1, :].add(
+                        lhs_diff_zm[1:-1, :, 0] * (up2[2:, :] + vp2[2:, :])
+                        + lhs_diff_zm[1:-1, :, 1] * (up2[1:-1, :] + vp2[1:-1, :])
+                        + lhs_diff_zm[1:-1, :, 2] * (up2[:-2, :] + vp2[:-2, :])
                     )
             stats = stats.begin_budget("wp2_dp2", stats_tmp_zm)
 
-        stats_tmp_zm = jnp.zeros((ngrdcol, nzm))
-        stats_tmp_zm = stats_tmp_zm.at[:, 1:-1].set(-rhs_pr1_wp2[:, 1:-1])
+        stats_tmp_zm = jnp.zeros((nzm, ngrdcol))
+        stats_tmp_zm = stats_tmp_zm.at[1:-1, :].set(-rhs_pr1_wp2[1:-1, :])
         stats = stats.begin_budget("wp2_pr1", stats_tmp_zm)
-        stats_tmp_zm = jnp.zeros((ngrdcol, nzm))
-        stats_tmp_zm = stats_tmp_zm.at[:, 1:-1].set(
+        stats_tmp_zm = jnp.zeros((nzm, ngrdcol))
+        stats_tmp_zm = stats_tmp_zm.at[1:-1, :].set(
             (one - gamma_over_implicit_ts)
-            * (-lhs_pr1_wp2[:, 1:-1] * wp2[:, 1:-1])
+            * (-lhs_pr1_wp2[1:-1, :] * wp2[1:-1, :])
         )
         stats = stats.update_budget("wp2_pr1", stats_tmp_zm)
 
-        stats_tmp_zt = jnp.zeros((ngrdcol, nzt))
-        stats_tmp_zt = stats_tmp_zt.at[:, 1:-1].set(rhs_bp1_wp3[:, 1:-1])
+        stats_tmp_zt = jnp.zeros((nzt, ngrdcol))
+        stats_tmp_zt = stats_tmp_zt.at[1:-1, :].set(rhs_bp1_wp3[1:-1, :])
         stats = stats.update("wp3_bp1", stats_tmp_zt)
 
         if l_ho_nontrad_coriolis:
-            stats_tmp_zt = jnp.zeros((ngrdcol, nzt))
-            stats_tmp_zt = stats_tmp_zt.at[:, 1:-1].set(three * fcor_y[:, None] * wp2up[:, 1:-1])
+            stats_tmp_zt = jnp.zeros((nzt, ngrdcol))
+            stats_tmp_zt = stats_tmp_zt.at[1:-1, :].set(three * fcor_y[None, :] * wp2up[1:-1, :])
             stats = stats.update("wp3_nct", stats_tmp_zt)
 
-        stats_tmp_zt = jnp.zeros((ngrdcol, nzt))
-        stats_tmp_zt = stats_tmp_zt.at[:, 1:-1].set(rhs_pr_turb_wp3[:, 1:-1])
+        stats_tmp_zt = jnp.zeros((nzt, ngrdcol))
+        stats_tmp_zt = stats_tmp_zt.at[1:-1, :].set(rhs_pr_turb_wp3[1:-1, :])
         stats = stats.update("wp3_pr_turb", stats_tmp_zt)
 
-        stats_tmp_zt = jnp.zeros((ngrdcol, nzt))
-        stats_tmp_zt = stats_tmp_zt.at[:, 1:-1].set(rhs_pr_dfsn_wp3[:, 1:-1])
+        stats_tmp_zt = jnp.zeros((nzt, ngrdcol))
+        stats_tmp_zt = stats_tmp_zt.at[1:-1, :].set(rhs_pr_dfsn_wp3[1:-1, :])
         stats = stats.update("wp3_pr_dfsn", stats_tmp_zt)
 
-        stats_tmp_zt = jnp.zeros((ngrdcol, nzt))
-        stats_tmp_zt = stats_tmp_zt.at[:, 1:-1].set(-lhs_splat_wp3[:, 1:-1] * wp3[:, 1:-1])
+        stats_tmp_zt = jnp.zeros((nzt, ngrdcol))
+        stats_tmp_zt = stats_tmp_zt.at[1:-1, :].set(-lhs_splat_wp3[1:-1, :] * wp3[1:-1, :])
         stats = stats.update("wp3_splat", stats_tmp_zt)
 
-        stats_tmp_zt = jnp.zeros((ngrdcol, nzt))
-        stats_tmp_zt = stats_tmp_zt.at[:, 1:-1].set(-rhs_pr2_wp3[:, 1:-1])
+        stats_tmp_zt = jnp.zeros((nzt, ngrdcol))
+        stats_tmp_zt = stats_tmp_zt.at[1:-1, :].set(-rhs_pr2_wp3[1:-1, :])
         stats = stats.begin_budget("wp3_pr2", stats_tmp_zt)
 
-        stats_tmp_zt = jnp.zeros((ngrdcol, nzt))
-        stats_tmp_zt = stats_tmp_zt.at[:, 1:-1].set(-rhs_pr1_wp3[:, 1:-1])
+        stats_tmp_zt = jnp.zeros((nzt, ngrdcol))
+        stats_tmp_zt = stats_tmp_zt.at[1:-1, :].set(-rhs_pr1_wp3[1:-1, :])
         stats = stats.begin_budget("wp3_pr1", stats_tmp_zt)
 
-        stats_tmp_zt = jnp.zeros((ngrdcol, nzt))
-        stats_tmp_zt = stats_tmp_zt.at[:, 1:-1].set(
+        stats_tmp_zt = jnp.zeros((nzt, ngrdcol))
+        stats_tmp_zt = stats_tmp_zt.at[1:-1, :].set(
             (one - gamma_over_implicit_ts)
-            * (-lhs_pr1_wp3[:, 1:-1] * wp3[:, 1:-1])
+            * (-lhs_pr1_wp3[1:-1, :] * wp3[1:-1, :])
         )
         stats = stats.update_budget("wp3_pr1", stats_tmp_zt)
 
-        stats_tmp_zt = jnp.zeros((ngrdcol, nzt))
+        stats_tmp_zt = jnp.zeros((nzt, ngrdcol))
         if l_explicit_turbulent_adv_wp3:
-            stats_tmp_zt = stats_tmp_zt.at[:, 1:-1].set(-rhs_ta_wp3[:, 1:-1])
+            stats_tmp_zt = stats_tmp_zt.at[1:-1, :].set(-rhs_ta_wp3[1:-1, :])
         elif iiPDF_type == iiPDF_ADG1:
-            stats_tmp_zt = stats_tmp_zt.at[:, 1:-1].set(
+            stats_tmp_zt = stats_tmp_zt.at[1:-1, :].set(
                 -(one - gamma_over_implicit_ts)
                 * (
-                    -wp3_term_ta_lhs_result[0, :, 1:-1] * wp3[:, 2:]
-                    -wp3_term_ta_lhs_result[1, :, 1:-1] * wp2[:, 2:-1]
-                    -wp3_term_ta_lhs_result[2, :, 1:-1] * wp3[:, 1:-1]
-                    -wp3_term_ta_lhs_result[3, :, 1:-1] * wp2[:, 1:-2]
-                    -wp3_term_ta_lhs_result[4, :, 1:-1] * wp3[:, :-2]
+                    -wp3_term_ta_lhs_result[1:-1, :, 0] * wp3[2:, :]
+                    -wp3_term_ta_lhs_result[1:-1, :, 1] * wp2[2:-1, :]
+                    -wp3_term_ta_lhs_result[1:-1, :, 2] * wp3[1:-1, :]
+                    -wp3_term_ta_lhs_result[1:-1, :, 3] * wp2[1:-2, :]
+                    -wp3_term_ta_lhs_result[1:-1, :, 4] * wp3[:-2, :]
                 )
             )
         elif iiPDF_type == iiPDF_new or iiPDF_type == iiPDF_new_hybrid:
-            stats_tmp_zt = stats_tmp_zt.at[:, 1:-1].set(
+            stats_tmp_zt = stats_tmp_zt.at[1:-1, :].set(
                 -(one - gamma_over_implicit_ts)
                 * (
-                    -lhs_ta_wp3[0, :, 1:-1] * wp2[:, 2:-1]
-                    -lhs_ta_wp3[1, :, 1:-1] * wp2[:, 1:-2]
+                    -lhs_ta_wp3[1:-1, :, 0] * wp2[2:-1, :]
+                    -lhs_ta_wp3[1:-1, :, 1] * wp2[1:-2, :]
                 )
             )
         stats = stats.begin_budget("wp3_ta", stats_tmp_zt)
 
-        stats_tmp_zt = jnp.zeros((ngrdcol, nzt))
-        stats_tmp_zt = stats_tmp_zt.at[:, 1:-1].set(
+        stats_tmp_zt = jnp.zeros((nzt, ngrdcol))
+        stats_tmp_zt = stats_tmp_zt.at[1:-1, :].set(
             -(one - gamma_over_implicit_ts)
             * (
-                -lhs_adv_tp_wp3[0, :, 1:-1] * wp2[:, 2:-1]
-                -lhs_adv_tp_wp3[1, :, 1:-1] * wp2[:, 1:-2]
+                -lhs_adv_tp_wp3[1:-1, :, 0] * wp2[2:-1, :]
+                -lhs_adv_tp_wp3[1:-1, :, 1] * wp2[1:-2, :]
             )
         )
         stats = stats.begin_budget("wp3_tp", stats_tmp_zt)
 
-        stats_tmp_zt = jnp.zeros((ngrdcol, nzt))
-        stats_tmp_zt = stats_tmp_zt.at[:, 1:-1].set(
+        stats_tmp_zt = jnp.zeros((nzt, ngrdcol))
+        stats_tmp_zt = stats_tmp_zt.at[1:-1, :].set(
             -(one - gamma_over_implicit_ts)
             * (
-                -lhs_pr_tp_wp3[0, :, 1:-1] * wp2[:, 2:-1]
-                -lhs_pr_tp_wp3[1, :, 1:-1] * wp2[:, 1:-2]
+                -lhs_pr_tp_wp3[1:-1, :, 0] * wp2[2:-1, :]
+                -lhs_pr_tp_wp3[1:-1, :, 1] * wp2[1:-2, :]
             )
         )
         stats = stats.begin_budget("wp3_pr_tp", stats_tmp_zt)
 
-        stats_tmp_zt = jnp.zeros((ngrdcol, nzt))
-        stats_tmp_zt = stats_tmp_zt.at[:, 1:-1].set(rhs_pr3_wp3[:, 1:-1])
+        stats_tmp_zt = jnp.zeros((nzt, ngrdcol))
+        stats_tmp_zt = stats_tmp_zt.at[1:-1, :].set(rhs_pr3_wp3[1:-1, :])
         stats = stats.begin_budget("wp3_pr3", stats_tmp_zt)
 
         if l_crank_nich_diff or l_use_tke_in_wp2_wp3_K_dfsn:
-            stats_tmp_zt = jnp.zeros((ngrdcol, nzt))
+            stats_tmp_zt = jnp.zeros((nzt, ngrdcol))
             if l_crank_nich_diff:
                 if gr.grid_dir_indx > 0:
-                    stats_tmp_zt = stats_tmp_zt.at[:, 1:-1].add(
-                        lhs_diff_zt[2, :, 1:-1] * wp3[:, :-2]
-                        + lhs_diff_zt[1, :, 1:-1] * wp3[:, 1:-1]
-                        + lhs_diff_zt[0, :, 1:-1] * wp3[:, 2:]
+                    stats_tmp_zt = stats_tmp_zt.at[1:-1, :].add(
+                        lhs_diff_zt[1:-1, :, 2] * wp3[:-2, :]
+                        + lhs_diff_zt[1:-1, :, 1] * wp3[1:-1, :]
+                        + lhs_diff_zt[1:-1, :, 0] * wp3[2:, :]
                     )
                 else:
-                    stats_tmp_zt = stats_tmp_zt.at[:, 1:-1].add(
-                        lhs_diff_zt[0, :, 1:-1] * wp3[:, 2:]
-                        + lhs_diff_zt[1, :, 1:-1] * wp3[:, 1:-1]
-                        + lhs_diff_zt[2, :, 1:-1] * wp3[:, :-2]
+                    stats_tmp_zt = stats_tmp_zt.at[1:-1, :].add(
+                        lhs_diff_zt[1:-1, :, 0] * wp3[2:, :]
+                        + lhs_diff_zt[1:-1, :, 1] * wp3[1:-1, :]
+                        + lhs_diff_zt[1:-1, :, 2] * wp3[:-2, :]
                     )
             if l_use_tke_in_wp2_wp3_K_dfsn:
                 if gr.grid_dir_indx > 0:
-                    stats_tmp_zt = stats_tmp_zt.at[:, 1:-1].add(
-                        lhs_diff_zt[2, :, 1:-1] * (wpup2[:, :-2] + wpvp2[:, :-2])
-                        + lhs_diff_zt[1, :, 1:-1] * (wpup2[:, 1:-1] + wpvp2[:, 1:-1])
-                        + lhs_diff_zt[0, :, 1:-1] * (wpup2[:, 2:] + wpvp2[:, 2:])
+                    stats_tmp_zt = stats_tmp_zt.at[1:-1, :].add(
+                        lhs_diff_zt[1:-1, :, 2] * (wpup2[:-2, :] + wpvp2[:-2, :])
+                        + lhs_diff_zt[1:-1, :, 1] * (wpup2[1:-1, :] + wpvp2[1:-1, :])
+                        + lhs_diff_zt[1:-1, :, 0] * (wpup2[2:, :] + wpvp2[2:, :])
                     )
                 else:
-                    stats_tmp_zt = stats_tmp_zt.at[:, 1:-1].add(
-                        lhs_diff_zt[0, :, 1:-1] * (wpup2[:, 2:] + wpvp2[:, 2:])
-                        + lhs_diff_zt[1, :, 1:-1] * (wpup2[:, 1:-1] + wpvp2[:, 1:-1])
-                        + lhs_diff_zt[2, :, 1:-1] * (wpup2[:, :-2] + wpvp2[:, :-2])
+                    stats_tmp_zt = stats_tmp_zt.at[1:-1, :].add(
+                        lhs_diff_zt[1:-1, :, 0] * (wpup2[2:, :] + wpvp2[2:, :])
+                        + lhs_diff_zt[1:-1, :, 1] * (wpup2[1:-1, :] + wpvp2[1:-1, :])
+                        + lhs_diff_zt[1:-1, :, 2] * (wpup2[:-2, :] + wpvp2[:-2, :])
                     )
             stats = stats.begin_budget("wp3_dp1", stats_tmp_zt)
 
@@ -2308,12 +2309,12 @@ def wp2_term_ta_lhs(nzm, nzt, ngrdcol, gr, rho_ds_zt, invrs_rho_ds_zm):
           lhs_ta_wp2    ! LHS coefficient of wp2 turbulent advection  [1/m]
     """
     del nzt
-    lhs_ta_wp2 = jnp.zeros((ndiags2, ngrdcol, nzm))
-    fac = invrs_rho_ds_zm[:, 1:-1] * gr.invrs_dzm[:, 1:-1]
+    lhs_ta_wp2 = jnp.zeros((nzm, ngrdcol, ndiags2))
+    fac = invrs_rho_ds_zm[1:-1, :] * gr.invrs_dzm[1:-1, :]
     # Thermodynamic superdiagonal: [ x wp3(k,<t+1>) ]
-    lhs_ta_wp2 = lhs_ta_wp2.at[0, :, 1:-1].set(fac * rho_ds_zt[:, 1:])
+    lhs_ta_wp2 = lhs_ta_wp2.at[1:-1, :, 0].set(fac * rho_ds_zt[1:, :])
     # Thermodynamic subdiagonal: [ x wp3(k-1,<t+1>) ]
-    lhs_ta_wp2 = lhs_ta_wp2.at[1, :, 1:-1].set(-fac * rho_ds_zt[:, :-1])
+    lhs_ta_wp2 = lhs_ta_wp2.at[1:-1, :, 1].set(-fac * rho_ds_zt[:-1, :])
     return lhs_ta_wp2
 
 
@@ -2391,11 +2392,11 @@ def wp2_terms_ac_pr2_lhs(nzm, nzt, ngrdcol, gr, C_uu_shr, wm_zt):
           lhs_ac_pr2_wp2    ! LHS coefficient of wp2 ac and pr2 terms [1/s]
     """
     del nzt
-    lhs_ac_pr2_wp2 = jnp.zeros((ngrdcol, nzm))
+    lhs_ac_pr2_wp2 = jnp.zeros((nzm, ngrdcol))
     # Momentum main diagonal: [ x wp2(k,<t+1>) ]
-    lhs_ac_pr2_wp2 = lhs_ac_pr2_wp2.at[:, 1:-1].set(
-        (one - C_uu_shr[:, None]) * two * gr.invrs_dzm[:, 1:-1]
-        * (wm_zt[:, 1:] - wm_zt[:, :-1])
+    lhs_ac_pr2_wp2 = lhs_ac_pr2_wp2.at[1:-1, :].set(
+        (one - C_uu_shr[None, :]) * two * gr.invrs_dzm[1:-1, :]
+        * (wm_zt[1:, :] - wm_zt[:-1, :])
     )
     return lhs_ac_pr2_wp2
 
@@ -2450,10 +2451,10 @@ def wp2_term_dp1_lhs(nzm, ngrdcol, gr, C1_Skw_fnc, invrs_tau1m):
           lhs_dp1_wp2    ! LHS coefficient of wp2 dissipation term 1  [1/s]
     """
     del gr
-    lhs_dp1_wp2 = jnp.zeros((ngrdcol, nzm))
+    lhs_dp1_wp2 = jnp.zeros((nzm, ngrdcol))
     # Momentum main diagonal: [ x wp2(k,<t+1>) ]
-    lhs_dp1_wp2 = lhs_dp1_wp2.at[:, 1:-1].set(
-        C1_Skw_fnc[:, 1:-1] * invrs_tau1m[:, 1:-1]
+    lhs_dp1_wp2 = lhs_dp1_wp2.at[1:-1, :].set(
+        C1_Skw_fnc[1:-1, :] * invrs_tau1m[1:-1, :]
     )
     return lhs_dp1_wp2
 
@@ -2514,10 +2515,10 @@ def wp2_term_pr1_lhs(nzm, ngrdcol, gr, C4, invrs_tau_C4_zm):
           lhs_pr1_wp2    ! LHS coefficient of wp2 pressure term 1  [1/s]
     """
     del gr
-    lhs_pr1_wp2 = jnp.zeros((ngrdcol, nzm))
+    lhs_pr1_wp2 = jnp.zeros((nzm, ngrdcol))
     # Momentum main diagonal: [ x wp2(k,<t+1>) ]
-    lhs_pr1_wp2 = lhs_pr1_wp2.at[:, 1:-1].set(
-        (two * C4[:, None] * invrs_tau_C4_zm[:, 1:-1]) / three
+    lhs_pr1_wp2 = lhs_pr1_wp2.at[1:-1, :].set(
+        (two * C4[None, :] * invrs_tau_C4_zm[1:-1, :]) / three
     )
     return lhs_pr1_wp2
 
@@ -2568,11 +2569,11 @@ def wp2_terms_bp_pr2_rhs(nzm, ngrdcol, gr, C_uu_buoy, thv_ds_zm, wpthvp):
           rhs_bp_pr2_wp2    ! RHS portion of wp2 from terms bp and pr2  [m^2/s^3]
     """
     del gr
-    rhs_bp_pr2_wp2 = jnp.zeros((ngrdcol, nzm))
+    rhs_bp_pr2_wp2 = jnp.zeros((nzm, ngrdcol))
     # Calculate term at all interior grid levels.
-    rhs_bp_pr2_wp2 = rhs_bp_pr2_wp2.at[:, 1:-1].set(
-        (one - C_uu_buoy[:, None]) * two
-        * (grav / thv_ds_zm[:, 1:-1]) * wpthvp[:, 1:-1]
+    rhs_bp_pr2_wp2 = rhs_bp_pr2_wp2.at[1:-1, :].set(
+        (one - C_uu_buoy[None, :]) * two
+        * (grav / thv_ds_zm[1:-1, :]) * wpthvp[1:-1, :]
     )
     return rhs_bp_pr2_wp2
 
@@ -2632,16 +2633,16 @@ def wp2_term_dp1_rhs(
           rhs_dp1_wp2    ! RHS portion of wp2 from dissipation term 1  [m^2/s^3]
     """
     del gr
-    rhs_dp1_wp2 = jnp.zeros((ngrdcol, nzm))
+    rhs_dp1_wp2 = jnp.zeros((nzm, ngrdcol))
     # Calculate term at all interior grid levels.
     if l_damp_wp2_using_em:
-        rhs_dp1_wp2 = rhs_dp1_wp2.at[:, 1:-1].set(
-            -(C1_Skw_fnc[:, 1:-1] * invrs_tau1m[:, 1:-1])
-            * (up2[:, 1:-1] + vp2[:, 1:-1])
+        rhs_dp1_wp2 = rhs_dp1_wp2.at[1:-1, :].set(
+            -(C1_Skw_fnc[1:-1, :] * invrs_tau1m[1:-1, :])
+            * (up2[1:-1, :] + vp2[1:-1, :])
         )
     else:
-        rhs_dp1_wp2 = rhs_dp1_wp2.at[:, 1:-1].set(
-            (C1_Skw_fnc[:, 1:-1] * invrs_tau1m[:, 1:-1]) * threshold
+        rhs_dp1_wp2 = rhs_dp1_wp2.at[1:-1, :].set(
+            (C1_Skw_fnc[..., 1:-1, :] * invrs_tau1m[1:-1, :]) * threshold
         )
     return rhs_dp1_wp2
 
@@ -2716,18 +2717,18 @@ def wp2_term_pr3_rhs(
           rhs_pr3_wp2    ! RHS portion of wp2 from pressure term 3  [m^2/s^3]
     """
     del nzt
-    rhs_pr3_wp2 = jnp.zeros((ngrdcol, nzm))
+    rhs_pr3_wp2 = jnp.zeros((nzm, ngrdcol))
     # Michael Falk, 2 August 2007
     # Use the following code for standard mixing, with c_k=0.548:
-    rhs_pr3_wp2 = rhs_pr3_wp2.at[:, 1:-1].set(
+    rhs_pr3_wp2 = rhs_pr3_wp2.at[1:-1, :].set(
         two_thirds
         * (
-            C_uu_buoy[:, None]
-            * (grav / thv_ds_zm[:, 1:-1]) * wpthvp[:, 1:-1]
-            + C_uu_shr[:, None]
+            C_uu_buoy[None, :]
+            * (grav / thv_ds_zm[1:-1, :]) * wpthvp[1:-1, :]
+            + C_uu_shr[None, :]
             * (
-                -upwp[:, 1:-1] * gr.invrs_dzm[:, 1:-1] * (um[:, 1:] - um[:, :-1])
-                -vpwp[:, 1:-1] * gr.invrs_dzm[:, 1:-1] * (vm[:, 1:] - vm[:, :-1])
+                -upwp[1:-1, :] * gr.invrs_dzm[1:-1, :] * (um[1:, :] - um[:-1, :])
+                -vpwp[1:-1, :] * gr.invrs_dzm[1:-1, :] * (vm[1:, :] - vm[:-1, :])
             )
         )
     )
@@ -2735,8 +2736,8 @@ def wp2_term_pr3_rhs(
     # We have found that when shear generation is zero this term will only be
     # offset by hole-filling (wp2_pd) and reduces turbulence
     # unrealistically at lower altitudes to make up the difference.
-    rhs_pr3_wp2 = rhs_pr3_wp2.at[:, 1:-1].set(
-        jnp.maximum(rhs_pr3_wp2[:, 1:-1], zero_threshold)
+    rhs_pr3_wp2 = rhs_pr3_wp2.at[1:-1, :].set(
+        jnp.maximum(rhs_pr3_wp2[1:-1, :], zero_threshold)
     )
     return rhs_pr3_wp2
 
@@ -2790,11 +2791,11 @@ def wp2_term_pr1_rhs(nzm, ngrdcol, gr, C4, up2, vp2, invrs_tau_C4_zm):
           rhs_pr1_wp2    ! RHS portion of wp2 from pressure term 1  [m^2/s^3]
     """
     del gr
-    rhs_pr1_wp2 = jnp.zeros((ngrdcol, nzm))
+    rhs_pr1_wp2 = jnp.zeros((nzm, ngrdcol))
     # Calculate term at all interior grid levels.
-    rhs_pr1_wp2 = rhs_pr1_wp2.at[:, 1:-1].set(
-        (C4[:, None] * (up2[:, 1:-1] + vp2[:, 1:-1])
-         * invrs_tau_C4_zm[:, 1:-1]) / three
+    rhs_pr1_wp2 = rhs_pr1_wp2.at[1:-1, :].set(
+        (C4[None, :] * (up2[1:-1, :] + vp2[1:-1, :])
+         * invrs_tau_C4_zm[1:-1, :]) / three
     )
     return rhs_pr1_wp2
 
@@ -2857,27 +2858,27 @@ def wp2_term_pr_dfsn_rhs(
     """
     del nzt
     wpuip2 = wpup2 + wpvp2 + wp3
-    rhs_pr_dfsn_wp2 = jnp.zeros((ngrdcol, nzm))
-    rhs_pr_dfsn_wp2 = rhs_pr_dfsn_wp2.at[:, 1:-1].set(
-        C_wp2_pr_dfsn[:, None] * invrs_rho_ds_zm[:, 1:-1]
-        * gr.invrs_dzm[:, 1:-1]
+    rhs_pr_dfsn_wp2 = jnp.zeros((nzm, ngrdcol))
+    rhs_pr_dfsn_wp2 = rhs_pr_dfsn_wp2.at[1:-1, :].set(
+        C_wp2_pr_dfsn[None, :] * invrs_rho_ds_zm[1:-1, :]
+        * gr.invrs_dzm[1:-1, :]
         * (
-            rho_ds_zt[:, 1:] * wpuip2[:, 1:]
-            - rho_ds_zt[:, :-1] * wpuip2[:, :-1]
+            rho_ds_zt[1:, :] * wpuip2[1:, :]
+            - rho_ds_zt[:-1, :] * wpuip2[:-1, :]
         )
     )
     if gr.grid_dir_indx > 0:
         # Set lower boundary condition
-        rhs_pr_dfsn_wp2 = rhs_pr_dfsn_wp2.at[:, gr.k_lb_zm].set(
-            rhs_pr_dfsn_wp2[:, gr.k_lb_zm + gr.grid_dir_indx]
+        rhs_pr_dfsn_wp2 = rhs_pr_dfsn_wp2.at[gr.k_lb_zm, :].set(
+            rhs_pr_dfsn_wp2[gr.k_lb_zm + gr.grid_dir_indx, :]
         )
     else:
         # Set lower boundary condition
-        rhs_pr_dfsn_wp2 = rhs_pr_dfsn_wp2.at[:, gr.k_lb_zm].set(
-            rhs_pr_dfsn_wp2[:, gr.k_lb_zm + gr.grid_dir_indx]
+        rhs_pr_dfsn_wp2 = rhs_pr_dfsn_wp2.at[gr.k_lb_zm, :].set(
+            rhs_pr_dfsn_wp2[gr.k_lb_zm + gr.grid_dir_indx, :]
         )
     # Set upper boundary to 0
-    rhs_pr_dfsn_wp2 = rhs_pr_dfsn_wp2.at[:, gr.k_ub_zm].set(zero)
+    rhs_pr_dfsn_wp2 = rhs_pr_dfsn_wp2.at[gr.k_ub_zm, :].set(zero)
     return rhs_pr_dfsn_wp2
 
 
@@ -2984,16 +2985,16 @@ def wp3_term_ta_new_pdf_lhs(
           lhs_ta_wp3   ! LHS coefficient of wp3 turbulent advection  [m/s^2]
     """
     del nzm
-    lhs_ta_wp3 = jnp.zeros((ndiags2, ngrdcol, nzt))
+    lhs_ta_wp3 = jnp.zeros((nzt, ngrdcol, ndiags2))
     # Momentum superdiagonal: [ x wp2(k+1,<t+1>) ]
-    lhs_ta_wp3 = lhs_ta_wp3.at[0, :, 1:-1].set(
-        invrs_rho_ds_zt[:, 1:-1] * gr.invrs_dzt[:, 1:-1]
-        * rho_ds_zm[:, 2:nzt] * coef_wp4_implicit[:, 2:nzt] * wp2[:, 2:nzt]
+    lhs_ta_wp3 = lhs_ta_wp3.at[1:-1, :, 0].set(
+        invrs_rho_ds_zt[1:-1, :] * gr.invrs_dzt[1:-1, :]
+        * rho_ds_zm[2:nzt, :] * coef_wp4_implicit[2:nzt, :] * wp2[2:nzt, :]
     )
     # Momentum subdiagonal: [ x wp2(k,<t+1>) ]
-    lhs_ta_wp3 = lhs_ta_wp3.at[1, :, 1:-1].set(
-        -invrs_rho_ds_zt[:, 1:-1] * gr.invrs_dzt[:, 1:-1]
-        * rho_ds_zm[:, 1:nzt - 1] * coef_wp4_implicit[:, 1:nzt - 1] * wp2[:, 1:nzt - 1]
+    lhs_ta_wp3 = lhs_ta_wp3.at[1:-1, :, 1].set(
+        -invrs_rho_ds_zt[1:-1, :] * gr.invrs_dzt[1:-1, :]
+        * rho_ds_zm[1:nzt - 1, :] * coef_wp4_implicit[1:nzt - 1, :] * wp2[1:nzt - 1, :]
     )
     return lhs_ta_wp3
 
@@ -3133,9 +3134,9 @@ def wp3_term_ta_ADG1_lhs(
           lhs_ta_wp3    ! LHS coefficient of wp3 turbulent advection
     """
     del nzm
-    lhs_ta_wp3 = jnp.zeros((ndiags5, ngrdcol, nzt))
-    inv = invrs_rho_ds_zt[:, 1:-1]
-    idzt = gr.invrs_dzt[:, 1:-1]
+    lhs_ta_wp3 = jnp.zeros((nzt, ngrdcol, ndiags5))
+    inv = invrs_rho_ds_zt[1:-1, :]
+    idzt = gr.invrs_dzt[1:-1, :]
 
     if l_standard_term_ta:
         # The turbulent advection term is discretized normally, in accordance
@@ -3146,39 +3147,39 @@ def wp3_term_ta_ADG1_lhs(
             # centered discretization in accordance with description and diagram
             # shown above.
             # Thermodynamic superdiagonal: [ x wp3(k+1,<t+1>) ]
-            lhs_ta_wp3 = lhs_ta_wp3.at[0, :, 1:-1].set(
+            lhs_ta_wp3 = lhs_ta_wp3.at[1:-1, :, 0].set(
                 inv * idzt
-                * rho_ds_zm[:, 2:nzt] * a1_coef[:, 2:nzt] * wp3_on_wp2[:, 2:nzt]
-                * gr.weights_zt2zm[:, 2:nzt, T_ABOVE]
+                * rho_ds_zm[2:nzt, :] * a1_coef[2:nzt, :] * wp3_on_wp2[2:nzt, :]
+                * gr.weights_zt2zm[T_ABOVE, 2:nzt, :]
             )
             # Momentum superdiagonal: [ x wp2(k+1,<t+1>) ]
-            lhs_ta_wp3 = lhs_ta_wp3.at[1, :, 1:-1].set(
+            lhs_ta_wp3 = lhs_ta_wp3.at[1:-1, :, 1].set(
                 inv * idzt
-                * rho_ds_zm[:, 2:nzt] * a3_coef[:, 2:nzt] * wp2[:, 2:nzt]
+                * rho_ds_zm[2:nzt, :] * a3_coef[2:nzt, :] * wp2[2:nzt, :]
             )
             # Thermodynamic main diagonal: [ x wp3(k,<t+1>) ]
-            lhs_ta_wp3 = lhs_ta_wp3.at[2, :, 1:-1].set(
+            lhs_ta_wp3 = lhs_ta_wp3.at[1:-1, :, 2].set(
                 inv * idzt
                 * (
-                    rho_ds_zm[:, 2:nzt] * a1_coef[:, 2:nzt] * wp3_on_wp2[:, 2:nzt]
-                    * gr.weights_zt2zm[:, 2:nzt, T_BELOW]
-                    - rho_ds_zm[:, 1:nzt - 1] * a1_coef[:, 1:nzt - 1]
-                    * wp3_on_wp2[:, 1:nzt - 1]
-                    * gr.weights_zt2zm[:, 1:nzt - 1, T_ABOVE]
+                    rho_ds_zm[2:nzt, :] * a1_coef[2:nzt, :] * wp3_on_wp2[2:nzt, :]
+                    * gr.weights_zt2zm[T_BELOW, 2:nzt, :]
+                    - rho_ds_zm[1:nzt - 1, :] * a1_coef[1:nzt - 1, :]
+                    * wp3_on_wp2[1:nzt - 1, :]
+                    * gr.weights_zt2zm[T_ABOVE, 1:nzt - 1, :]
                 )
             )
             # Momentum subdiagonal: [ x wp2(k,<t+1>) ]
-            lhs_ta_wp3 = lhs_ta_wp3.at[3, :, 1:-1].set(
+            lhs_ta_wp3 = lhs_ta_wp3.at[1:-1, :, 3].set(
                 -inv * idzt
-                * rho_ds_zm[:, 1:nzt - 1] * a3_coef[:, 1:nzt - 1]
-                * wp2[:, 1:nzt - 1]
+                * rho_ds_zm[1:nzt - 1, :] * a3_coef[1:nzt - 1, :]
+                * wp2[1:nzt - 1, :]
             )
             # Thermodynamic subdiagonal: [ x wp3(k-1,<t+1>) ]
-            lhs_ta_wp3 = lhs_ta_wp3.at[4, :, 1:-1].set(
+            lhs_ta_wp3 = lhs_ta_wp3.at[1:-1, :, 4].set(
                 -inv * idzt
-                * rho_ds_zm[:, 1:nzt - 1] * a1_coef[:, 1:nzt - 1]
-                * wp3_on_wp2[:, 1:nzt - 1]
-                * gr.weights_zt2zm[:, 1:nzt - 1, T_BELOW]
+                * rho_ds_zm[1:nzt - 1, :] * a1_coef[1:nzt - 1, :]
+                * wp3_on_wp2[1:nzt - 1, :]
+                * gr.weights_zt2zm[T_BELOW, 1:nzt - 1, :]
             )
         else:
             # Partial upwinding of the wp3 turbulent advection term, where the
@@ -3190,45 +3191,45 @@ def wp3_term_ta_ADG1_lhs(
             # grid level.  Provided by Chris Vogl and Shixuan Zhang.
             grid_dir = gr.grid_dir
             # Thermodynamic superdiagonal: [ x wp3(k+1,<t+1>) ]
-            lhs_ta_wp3 = lhs_ta_wp3.at[0, :, 1:-1].set(
-                inv * idzt * rho_ds_zt[:, 2:nzt] * grid_dir
+            lhs_ta_wp3 = lhs_ta_wp3.at[1:-1, :, 0].set(
+                inv * idzt * rho_ds_zt[2:nzt, :] * grid_dir
                 * jnp.minimum(
-                    grid_dir * a1_coef[:, 2:nzt] * wp3_on_wp2[:, 2:nzt],
+                    grid_dir * a1_coef[2:nzt, :] * wp3_on_wp2[2:nzt, :],
                     zero,
                 )
             )
             # Momentum superdiagonal: [ x wp2(k+1,<t+1>) ]
-            lhs_ta_wp3 = lhs_ta_wp3.at[1, :, 1:-1].set(
+            lhs_ta_wp3 = lhs_ta_wp3.at[1:-1, :, 1].set(
                 inv * idzt
-                * rho_ds_zm[:, 2:nzt] * a3_coef[:, 2:nzt] * wp2[:, 2:nzt]
+                * rho_ds_zm[2:nzt, :] * a3_coef[2:nzt, :] * wp2[2:nzt, :]
             )
             # Thermodynamic main diagonal: [ x wp3(k,<t+1>) ]
-            lhs_ta_wp3 = lhs_ta_wp3.at[2, :, 1:-1].set(
-                inv * idzt * rho_ds_zt[:, 1:-1] * grid_dir
+            lhs_ta_wp3 = lhs_ta_wp3.at[1:-1, :, 2].set(
+                inv * idzt * rho_ds_zt[1:-1, :] * grid_dir
                 * (
                     jnp.maximum(
-                        grid_dir * a1_coef[:, 2:nzt] * wp3_on_wp2[:, 2:nzt],
+                        grid_dir * a1_coef[2:nzt, :] * wp3_on_wp2[2:nzt, :],
                         zero,
                     )
                     - jnp.minimum(
-                        grid_dir * a1_coef[:, 1:nzt - 1]
-                        * wp3_on_wp2[:, 1:nzt - 1],
+                        grid_dir * a1_coef[1:nzt - 1, :]
+                        * wp3_on_wp2[1:nzt - 1, :],
                         zero,
                     )
                 )
             )
             # Momentum subdiagonal: [ x wp2(k,<t+1>) ]
-            lhs_ta_wp3 = lhs_ta_wp3.at[3, :, 1:-1].set(
+            lhs_ta_wp3 = lhs_ta_wp3.at[1:-1, :, 3].set(
                 -inv * idzt
-                * rho_ds_zm[:, 1:nzt - 1] * a3_coef[:, 1:nzt - 1]
-                * wp2[:, 1:nzt - 1]
+                * rho_ds_zm[1:nzt - 1, :] * a3_coef[1:nzt - 1, :]
+                * wp2[1:nzt - 1, :]
             )
             # Thermodynamic subdiagonal: [ x wp3(k-1,<t+1>) ]
-            lhs_ta_wp3 = lhs_ta_wp3.at[4, :, 1:-1].set(
-                -inv * idzt * rho_ds_zt[:, :nzt - 2] * grid_dir
+            lhs_ta_wp3 = lhs_ta_wp3.at[1:-1, :, 4].set(
+                -inv * idzt * rho_ds_zt[:nzt - 2, :] * grid_dir
                 * jnp.maximum(
-                    grid_dir * a1_coef[:, 1:nzt - 1]
-                    * wp3_on_wp2[:, 1:nzt - 1],
+                    grid_dir * a1_coef[1:nzt - 1, :]
+                    * wp3_on_wp2[1:nzt - 1, :],
                     zero,
                 )
             )
@@ -3249,36 +3250,36 @@ def wp3_term_ta_ADG1_lhs(
         # the momentum superdiagonal (k_mdiag) and the momentum subdiagonal
         # (km1_mdiag).
         # Thermodynamic superdiagonal: [ x wp3(k+1,<t+1>) ]
-        lhs_ta_wp3 = lhs_ta_wp3.at[0, :, 1:-1].set(
-            inv * a1_coef_zt[:, 1:-1] * idzt
-            * rho_ds_zm[:, 2:nzt] * wp3_on_wp2[:, 2:nzt]
-            * gr.weights_zt2zm[:, 2:nzt, T_ABOVE]
+        lhs_ta_wp3 = lhs_ta_wp3.at[1:-1, :, 0].set(
+            inv * a1_coef_zt[1:-1, :] * idzt
+            * rho_ds_zm[2:nzt, :] * wp3_on_wp2[2:nzt, :]
+            * gr.weights_zt2zm[T_ABOVE, 2:nzt, :]
         )
         # Momentum superdiagonal: [ x wp2(k+1,<t+1>) ]
-        lhs_ta_wp3 = lhs_ta_wp3.at[1, :, 1:-1].set(
-            inv * a3_coef_zt[:, 1:-1] * idzt
-            * rho_ds_zm[:, 2:nzt] * wp2[:, 2:nzt]
+        lhs_ta_wp3 = lhs_ta_wp3.at[1:-1, :, 1].set(
+            inv * a3_coef_zt[1:-1, :] * idzt
+            * rho_ds_zm[2:nzt, :] * wp2[2:nzt, :]
         )
         # Thermodynamic main diagonal: [ x wp3(k,<t+1>) ]
-        lhs_ta_wp3 = lhs_ta_wp3.at[2, :, 1:-1].set(
-            inv * a1_coef_zt[:, 1:-1] * idzt
+        lhs_ta_wp3 = lhs_ta_wp3.at[1:-1, :, 2].set(
+            inv * a1_coef_zt[1:-1, :] * idzt
             * (
-                rho_ds_zm[:, 2:nzt] * wp3_on_wp2[:, 2:nzt]
-                * gr.weights_zt2zm[:, 2:nzt, T_BELOW]
-                - rho_ds_zm[:, 1:nzt - 1] * wp3_on_wp2[:, 1:nzt - 1]
-                * gr.weights_zt2zm[:, 1:nzt - 1, T_ABOVE]
+                rho_ds_zm[2:nzt, :] * wp3_on_wp2[2:nzt, :]
+                * gr.weights_zt2zm[T_BELOW, 2:nzt, :]
+                - rho_ds_zm[1:nzt - 1, :] * wp3_on_wp2[1:nzt - 1, :]
+                * gr.weights_zt2zm[T_ABOVE, 1:nzt - 1, :]
             )
         )
         # Momentum subdiagonal: [ x wp2(k,<t+1>) ]
-        lhs_ta_wp3 = lhs_ta_wp3.at[3, :, 1:-1].set(
-            -inv * a3_coef_zt[:, 1:-1] * idzt
-            * rho_ds_zm[:, 1:nzt - 1] * wp2[:, 1:nzt - 1]
+        lhs_ta_wp3 = lhs_ta_wp3.at[1:-1, :, 3].set(
+            -inv * a3_coef_zt[1:-1, :] * idzt
+            * rho_ds_zm[1:nzt - 1, :] * wp2[1:nzt - 1, :]
         )
         # Thermodynamic subdiagonal: [ x wp3(k-1,<t+1>) ]
-        lhs_ta_wp3 = lhs_ta_wp3.at[4, :, 1:-1].set(
-            -inv * a1_coef_zt[:, 1:-1] * idzt
-            * rho_ds_zm[:, 1:nzt - 1] * wp3_on_wp2[:, 1:nzt - 1]
-            * gr.weights_zt2zm[:, 1:nzt - 1, T_BELOW]
+        lhs_ta_wp3 = lhs_ta_wp3.at[1:-1, :, 4].set(
+            -inv * a1_coef_zt[1:-1, :] * idzt
+            * rho_ds_zm[1:nzt - 1, :] * wp3_on_wp2[1:nzt - 1, :]
+            * gr.weights_zt2zm[T_BELOW, 1:nzt - 1, :]
         )
 
     return lhs_ta_wp3
@@ -3373,22 +3374,22 @@ def wp3_term_tp_lhs(nzm, nzt, ngrdcol, gr, coef_wp3_tp, wp2, rho_ds_zm, invrs_rh
           lhs_tp_wp3    ! LHS coefficient of wp3 turbulent production  [1/s]
     """
     del nzm
-    lhs_tp_wp3 = jnp.zeros((ndiags2, ngrdcol, nzt))
+    lhs_tp_wp3 = jnp.zeros((nzt, ngrdcol, ndiags2))
     # Momentum superdiagonal: [ x wp2(k+1,<t+1>) ]
-    lhs_tp_wp3 = lhs_tp_wp3.at[0, :, 1:-1].set(
-        -coef_wp3_tp[:, None] * three * invrs_rho_ds_zt[:, 1:-1]
-        * gr.invrs_dzt[:, 1:-1]
-        * rho_ds_zm[:, 2:nzt] * wp2[:, 2:nzt]
-        + coef_wp3_tp[:, None] * three_halves * gr.invrs_dzt[:, 1:-1]
-        * wp2[:, 2:nzt]
+    lhs_tp_wp3 = lhs_tp_wp3.at[1:-1, :, 0].set(
+        -coef_wp3_tp[None, :] * three * invrs_rho_ds_zt[1:-1, :]
+        * gr.invrs_dzt[1:-1, :]
+        * rho_ds_zm[2:nzt, :] * wp2[2:nzt, :]
+        + coef_wp3_tp[None, :] * three_halves * gr.invrs_dzt[1:-1, :]
+        * wp2[2:nzt, :]
     )
     # Momentum subdiagonal: [ x wp2(k,<t+1>) ]
-    lhs_tp_wp3 = lhs_tp_wp3.at[1, :, 1:-1].set(
-        coef_wp3_tp[:, None] * three * invrs_rho_ds_zt[:, 1:-1]
-        * gr.invrs_dzt[:, 1:-1]
-        * rho_ds_zm[:, 1:nzt - 1] * wp2[:, 1:nzt - 1]
-        - coef_wp3_tp[:, None] * three_halves * gr.invrs_dzt[:, 1:-1]
-        * wp2[:, 1:nzt - 1]
+    lhs_tp_wp3 = lhs_tp_wp3.at[1:-1, :, 1].set(
+        coef_wp3_tp[None, :] * three * invrs_rho_ds_zt[1:-1, :]
+        * gr.invrs_dzt[1:-1, :]
+        * rho_ds_zm[1:nzt - 1, :] * wp2[1:nzt - 1, :]
+        - coef_wp3_tp[None, :] * three_halves * gr.invrs_dzt[1:-1, :]
+        * wp2[1:nzt - 1, :]
     )
     return lhs_tp_wp3
 
@@ -3465,12 +3466,12 @@ def wp3_terms_ac_pr2_lhs(nzm, nzt, ngrdcol, gr, C11_Skw_fnc, wm_zm):
           lhs_ac_pr2_wp3     ! LHS coefficient of wp3 from terms ac and pr2 [1/s]
     """
     del nzm
-    lhs_ac_pr2_wp3 = jnp.zeros((ngrdcol, nzt))
+    lhs_ac_pr2_wp3 = jnp.zeros((nzt, ngrdcol))
     # Thermodynamic main diagonal: [ x wp3(k,<t+1>) ]
-    lhs_ac_pr2_wp3 = lhs_ac_pr2_wp3.at[:, 1:-1].set(
-        (one - C11_Skw_fnc[:, 1:-1])
-        * three * gr.invrs_dzt[:, 1:-1]
-        * (wm_zm[:, 2:nzt] - wm_zm[:, 1:nzt - 1])
+    lhs_ac_pr2_wp3 = lhs_ac_pr2_wp3.at[1:-1, :].set(
+        (one - C11_Skw_fnc[1:-1, :])
+        * three * gr.invrs_dzt[1:-1, :]
+        * (wm_zm[2:nzt, :] - wm_zm[1:nzt - 1, :])
     )
     return lhs_ac_pr2_wp3
 
@@ -3548,17 +3549,17 @@ def wp3_term_pr1_lhs(
           lhs_pr1_wp3    ! LHS coefficient of wp3 from pressure term 1  [1/s]
     """
     del gr
-    lhs_pr1_wp3 = jnp.zeros((ngrdcol, nzt))
+    lhs_pr1_wp3 = jnp.zeros((nzt, ngrdcol))
     # Calculate term at all interior grid levels.
     if l_damp_wp3_Skw_squared:
-        lhs_pr1_wp3 = lhs_pr1_wp3.at[:, 1:-1].set(
-            (C8[:, None] * invrs_tau_wp3_zt[:, 1:-1])
-            * (three * C8b[:, None] * Skw_zt[:, 1:-1] ** 2 + one)
+        lhs_pr1_wp3 = lhs_pr1_wp3.at[1:-1, :].set(
+            (C8[None, :] * invrs_tau_wp3_zt[1:-1, :])
+            * (three * C8b[None, :] * Skw_zt[1:-1, :] ** 2 + one)
         )
     else:
-        lhs_pr1_wp3 = lhs_pr1_wp3.at[:, 1:-1].set(
-            (C8[:, None] * invrs_tau_wp3_zt[:, 1:-1])
-            * (five * C8b[:, None] * Skw_zt[:, 1:-1] ** 4 + one)
+        lhs_pr1_wp3 = lhs_pr1_wp3.at[1:-1, :].set(
+            (C8[..., None, :] * invrs_tau_wp3_zt[1:-1, :])
+            * (five * C8b[..., None, :] * Skw_zt[..., 1:-1, :] ** 4 + one)
         )
     return lhs_pr1_wp3
 
@@ -3631,13 +3632,13 @@ def wp3_term_ta_explicit_rhs(nzm, nzt, ngrdcol, gr, wp4, rho_ds_zm, invrs_rho_ds
           rhs_ta_wp3    ! Rate of change of wp3 from turbulent advection  [m^3/s^4]
     """
     del nzm
-    rhs_ta_wp3 = jnp.zeros((ngrdcol, nzt))
+    rhs_ta_wp3 = jnp.zeros((nzt, ngrdcol))
     # Calculate term at all interior grid levels.
-    rhs_ta_wp3 = rhs_ta_wp3.at[:, 1:-1].set(
-        -invrs_rho_ds_zt[:, 1:-1] * gr.invrs_dzt[:, 1:-1]
+    rhs_ta_wp3 = rhs_ta_wp3.at[1:-1, :].set(
+        -invrs_rho_ds_zt[1:-1, :] * gr.invrs_dzt[1:-1, :]
         * (
-            rho_ds_zm[:, 2:nzt] * wp4[:, 2:nzt]
-            - rho_ds_zm[:, 1:nzt - 1] * wp4[:, 1:nzt - 1]
+            rho_ds_zm[2:nzt, :] * wp4[2:nzt, :]
+            - rho_ds_zm[1:nzt - 1, :] * wp4[1:nzt - 1, :]
         )
     )
     return rhs_ta_wp3
@@ -3684,11 +3685,11 @@ def wp3_terms_bp1_pr2_rhs(nzt, ngrdcol, gr, C11_Skw_fnc, thv_ds_zt, wp2thvp):
           rhs_bp1_pr2_wp3   ! RHS portion of wp3 from terms bp1 and pr2 [m^3/s^4]
     """
     del gr
-    rhs_bp1_pr2_wp3 = jnp.zeros((ngrdcol, nzt))
+    rhs_bp1_pr2_wp3 = jnp.zeros((nzt, ngrdcol))
     # Calculate term at all interior grid levels.
-    rhs_bp1_pr2_wp3 = rhs_bp1_pr2_wp3.at[:, 1:-1].set(
-        (one - C11_Skw_fnc[:, 1:-1])
-        * three * (grav / thv_ds_zt[:, 1:-1]) * wp2thvp[:, 1:-1]
+    rhs_bp1_pr2_wp3 = rhs_bp1_pr2_wp3.at[1:-1, :].set(
+        (one - C11_Skw_fnc[1:-1, :])
+        * three * (grav / thv_ds_zt[1:-1, :]) * wp2thvp[1:-1, :]
     )
     return rhs_bp1_pr2_wp3
 
@@ -3751,30 +3752,30 @@ def wp3_term_pr_turb_rhs(
           rhs_pr_turb_wp3    ! RHS portion of wp3 from pressure-turbulence correlation [m^3/s^4]
     """
     del nzm
-    rhs_pr_turb_wp3 = jnp.zeros((ngrdcol, nzt))
+    rhs_pr_turb_wp3 = jnp.zeros((nzt, ngrdcol))
     if not l_use_tke_in_wp3_pr_turb_term:
-        rhs_pr_turb_wp3 = rhs_pr_turb_wp3.at[:, 1:-1].set(
-            -C_wp3_pr_turb[:, None] * Kh_zt[:, 1:-1] * gr.invrs_dzt[:, 1:-1]
+        rhs_pr_turb_wp3 = rhs_pr_turb_wp3.at[1:-1, :].set(
+            -C_wp3_pr_turb[..., None, :] * Kh_zt[..., 1:-1, :] * gr.invrs_dzt[1:-1, :]
             * (
-                grav / thv_ds_zt[:, 1:-1]
-                * (wpthvp[:, 2:nzt] - wpthvp[:, 1:nzt - 1])
+                grav / thv_ds_zt[1:-1, :]
+                * (wpthvp[2:nzt, :] - wpthvp[1:nzt - 1, :])
                 - (
-                    upwp[:, 2:nzt] * dum_dz[:, 2:nzt]
-                    - upwp[:, 1:nzt - 1] * dum_dz[:, 1:nzt - 1]
+                    upwp[2:nzt, :] * dum_dz[2:nzt, :]
+                    - upwp[1:nzt - 1, :] * dum_dz[1:nzt - 1, :]
                 )
                 - (
-                    vpwp[:, 2:nzt] * dvm_dz[:, 2:nzt]
-                    - vpwp[:, 1:nzt - 1] * dvm_dz[:, 1:nzt - 1]
+                    vpwp[2:nzt, :] * dvm_dz[2:nzt, :]
+                    - vpwp[1:nzt - 1, :] * dvm_dz[1:nzt - 1, :]
                 )
             )
         )
     else:
-        rhs_pr_turb_wp3 = rhs_pr_turb_wp3.at[:, 1:-1].set(
-            -C_wp3_pr_turb[:, None] * invrs_rho_ds_zt[:, 1:-1]
-            * gr.invrs_dzt[:, 1:-1]
+        rhs_pr_turb_wp3 = rhs_pr_turb_wp3.at[1:-1, :].set(
+            -C_wp3_pr_turb[None, :] * invrs_rho_ds_zt[1:-1, :]
+            * gr.invrs_dzt[1:-1, :]
             * (
-                rho_ds_zm[:, 2:nzt] * wp2[:, 2:nzt] * em[:, 2:nzt]
-                - rho_ds_zm[:, 1:nzt - 1] * wp2[:, 1:nzt - 1] * em[:, 1:nzt - 1]
+                rho_ds_zm[2:nzt, :] * wp2[2:nzt, :] * em[2:nzt, :]
+                - rho_ds_zm[1:nzt - 1, :] * wp2[1:nzt - 1, :] * em[1:nzt - 1, :]
             )
         )
     return rhs_pr_turb_wp3
@@ -3840,14 +3841,14 @@ def wp3_term_pr_dfsn_rhs(
     del nzm
     wp2uip2 = wp2up2 + wp2vp2 + wp4
     wp2_uip2 = wp2 * up2 + wp2 * vp2 + wp2 * wp2
-    rhs_pr_dfsn_wp3 = jnp.zeros((ngrdcol, nzt))
-    rhs_pr_dfsn_wp3 = rhs_pr_dfsn_wp3.at[:, 1:-1].set(
-        C_wp3_pr_dfsn[:, None] * invrs_rho_ds_zt[:, 1:-1]
-        * gr.invrs_dzt[:, 1:-1]
+    rhs_pr_dfsn_wp3 = jnp.zeros((nzt, ngrdcol))
+    rhs_pr_dfsn_wp3 = rhs_pr_dfsn_wp3.at[1:-1, :].set(
+        C_wp3_pr_dfsn[None, :] * invrs_rho_ds_zt[1:-1, :]
+        * gr.invrs_dzt[1:-1, :]
         * (
-            rho_ds_zm[:, 2:nzt] * (wp2uip2[:, 2:nzt] - wp2_uip2[:, 2:nzt])
-            - rho_ds_zm[:, 1:nzt - 1]
-            * (wp2uip2[:, 1:nzt - 1] - wp2_uip2[:, 1:nzt - 1])
+            rho_ds_zm[2:nzt, :] * (wp2uip2[2:nzt, :] - wp2_uip2[2:nzt, :])
+            - rho_ds_zm[1:nzt - 1, :]
+            * (wp2uip2[1:nzt - 1, :] - wp2_uip2[1:nzt - 1, :])
         )
     )
     return rhs_pr_dfsn_wp3
@@ -3923,16 +3924,16 @@ def wp3_term_pr1_rhs(
           rhs_pr1_wp3    ! RHS portion of wp3 from pressure term 1  [m^3/s^4]
     """
     del gr
-    rhs_pr1_wp3 = jnp.zeros((ngrdcol, nzt))
+    rhs_pr1_wp3 = jnp.zeros((nzt, ngrdcol))
     # Calculate term at all interior grid levels.
     if l_damp_wp3_Skw_squared:
-        rhs_pr1_wp3 = rhs_pr1_wp3.at[:, 1:-1].set(
-            (C8[:, None] * invrs_tau_wp3_zt[:, 1:-1])
-            * (two * C8b[:, None] * Skw_zt[:, 1:-1] ** 2) * wp3[:, 1:-1]
+        rhs_pr1_wp3 = rhs_pr1_wp3.at[1:-1, :].set(
+            (C8[None, :] * invrs_tau_wp3_zt[1:-1, :])
+            * (two * C8b[None, :] * Skw_zt[1:-1, :] ** 2) * wp3[1:-1, :]
         )
     else:
-        rhs_pr1_wp3 = rhs_pr1_wp3.at[:, 1:-1].set(
-            (C8[:, None] * invrs_tau_wp3_zt[:, 1:-1])
-            * (four * C8b[:, None] * Skw_zt[:, 1:-1] ** 4) * wp3[:, 1:-1]
+        rhs_pr1_wp3 = rhs_pr1_wp3.at[1:-1, :].set(
+            (C8[..., None, :] * invrs_tau_wp3_zt[1:-1, :])
+            * (four * C8b[..., None, :] * Skw_zt[..., 1:-1, :] ** 4) * wp3[1:-1, :]
         )
     return rhs_pr1_wp3

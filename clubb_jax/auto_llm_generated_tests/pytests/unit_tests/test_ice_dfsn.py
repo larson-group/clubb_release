@@ -28,8 +28,8 @@ from clubb_jax.src.Microphys.ice_dfsn_module import ice_dfsn as source_ice_dfsn
 
 
 def ice_dfsn(gr, dt, thlm, rcm, exner, p, rho, saturation_formula):
-    stats = JaxStats.empty(l_sample=False, names=(), ncol=1, max_nlev=thlm.shape[-1])
-    return tuple(x[0] for x in source_ice_dfsn(gr, 1, dt, *[jnp.asarray(x)[None,:] for x in (thlm, rcm, exner, p, rho)], saturation_formula, stats)[1:])
+    stats = JaxStats.empty(l_sample=False, names=(), ncol=1, max_nlev=thlm.shape[0])
+    return tuple(x[:, 0] for x in source_ice_dfsn(gr, 1, dt, *[jnp.asarray(x)[:, None] for x in (thlm, rcm, exner, p, rho)], saturation_formula, stats)[1:])
 
 
 def _make_grid_and_profile(nzt=40, deltaz=100.0):
@@ -50,11 +50,11 @@ def _make_grid_and_profile(nzt=40, deltaz=100.0):
 
 def _numpy_ice_dfsn(gr, dt, thlm, rcm, exner, p, rho):
     """Literal NumPy transcription of the Fortran ice_dfsn loop (independent reference)."""
-    nzt = thlm.shape[0]
+    nzt = thlm.shape[-1]
     T = thlm * exner + Lv * rcm / Cp
     mass = np.full(nzt, _MASS_INIT)
     rcm_ice = np.zeros(nzt)
-    inv_dzm = np.asarray(gr.invrs_dzm[0])
+    inv_dzm = np.asarray(gr.invrs_dzm[..., 0])
     for k in range(nzt - 1, -1, -1):   # 0-based for Fortran k=nzt..1
         if rcm[k] >= _RCM_THR and T[k] < T_freeze_K:
             r_s = float(sat_mixrat_liq(p[k], T[k], _SAT_FORMULA))
@@ -111,7 +111,7 @@ def test_branches_and_coupling():
 def test_over_depletion_cap():
     # Tiny dt-relative rcm so the unclamped tendency would over-deplete -> cap to -rcm/dt.
     gr, thlm, _, exner, p, rho = _make_grid_and_profile()
-    nzt = thlm.shape[0]
+    nzt = thlm.shape[-1]
     rcm = np.zeros(nzt)
     rcm[8:24] = 1.01e-5   # just above the in-cloud threshold
     dt = 1.0e5            # large dt to force the unclamped tendency to over-deplete (exercises the cap)
@@ -128,18 +128,18 @@ def test_over_depletion_cap():
 def test_columns_use_their_own_grid_spacing_eager_and_jit():
     from types import SimpleNamespace
     gr,thlm,rcm,exner,p,rho=_make_grid_and_profile()
-    spacing=jnp.concatenate((gr.invrs_dzm,gr.invrs_dzm*0.5),axis=0)
-    columns=[jnp.stack((jnp.asarray(x),jnp.asarray(x))) for x in (thlm,rcm,exner,p,rho)]
+    spacing=jnp.concatenate((gr.invrs_dzm,gr.invrs_dzm*0.5),axis=-1)
+    columns=[jnp.stack((jnp.asarray(x),jnp.asarray(x)), axis=-1) for x in (thlm,rcm,exner,p,rho)]
     stats=JaxStats.empty(l_sample=False,names=(),ncol=2,max_nlev=len(thlm))
     def run(invrs_dzm):
         return source_ice_dfsn(SimpleNamespace(invrs_dzm=invrs_dzm),2,60.,
             *columns,_SAT_FORMULA,stats)[1:]
     eager=run(spacing);compiled=jax.jit(run)(spacing)
     for i in range(2):
-        expected=_numpy_ice_dfsn(SimpleNamespace(invrs_dzm=spacing[i:i+1]),
+        expected=_numpy_ice_dfsn(SimpleNamespace(invrs_dzm=spacing[..., i:i+1]),
             60.,thlm,rcm,exner,p,rho)
         for field,ref in zip(eager,expected):
-            np.testing.assert_allclose(field[i],ref,rtol=1.e-12,atol=1.e-20)
+            np.testing.assert_allclose(field[:, i],ref,rtol=1.e-12,atol=1.e-20)
     for a,b in zip(eager,compiled):
         np.testing.assert_allclose(a,b,rtol=1.e-12,atol=1.e-20)
-    assert not np.array_equal(eager[0][0],eager[0][1])
+    assert not np.array_equal(eager[0][:, 0],eager[0][:, 1])

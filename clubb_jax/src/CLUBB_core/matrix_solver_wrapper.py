@@ -62,9 +62,9 @@ def _optional_rcond(l_use_rcond, estimate, disabled):
 
 
 def _reciprocal_condition_number(a):
-    norm_a = jnp.max(jnp.sum(jnp.abs(a), axis=-2), axis=-1)
-    inv_a = jnp.linalg.inv(a)
-    norm_inv_a = jnp.max(jnp.sum(jnp.abs(inv_a), axis=-2), axis=-1)
+    norm_a = jnp.max(jnp.sum(jnp.abs(a), axis=1), axis=0)
+    inv_a = jnp.linalg.inv(a.T).T
+    norm_inv_a = jnp.max(jnp.sum(jnp.abs(inv_a), axis=1), axis=0)
     cond = norm_a * norm_inv_a
     l_valid = (cond > 0.0) & jnp.isfinite(cond)
     rcond = jnp.where(l_valid, 1.0 / jnp.where(l_valid, cond, 1.0), 0.0)
@@ -72,13 +72,13 @@ def _reciprocal_condition_number(a):
 
 
 def _matrix_one_norm(a):
-    one_norm = jnp.max(jnp.sum(jnp.abs(a), axis=-2), axis=-1)
+    one_norm = jnp.max(jnp.sum(jnp.abs(a), axis=1), axis=0)
     return one_norm
 
 
 def _solve_matrix_vector(a, x, l_transpose=False):
-    lhs = jnp.swapaxes(a, -1, -2) if l_transpose else a
-    return jnp.linalg.solve(lhs, x[..., None])[..., 0]
+    lhs = jnp.swapaxes(a, 0, 1) if l_transpose else a
+    return jnp.linalg.solve(lhs.T, x.T[..., None])[..., 0].T
 
 
 def _sign_one(x):
@@ -87,12 +87,12 @@ def _sign_one(x):
 
 
 def _reciprocal_condition_number_estimate(a):
-    n = a.shape[-1]
+    n = a.shape[0]
     anorm = _matrix_one_norm(a)
 
     if n == 1:
-        l_nonzero = jnp.abs(a[..., 0, 0]) > 0.0
-        ainvnm = jnp.where(l_nonzero, 1.0 / jnp.where(l_nonzero, jnp.abs(a[..., 0, 0]), 1.0), 0.0)
+        l_nonzero = jnp.abs(a[0, 0, ...]) > 0.0
+        ainvnm = jnp.where(l_nonzero, 1.0 / jnp.where(l_nonzero, jnp.abs(a[0, 0, ...]), 1.0), 0.0)
         l_valid = (anorm > 0.0) & (ainvnm > 0.0)
         rcond = jnp.where(
             l_valid,
@@ -101,39 +101,39 @@ def _reciprocal_condition_number_estimate(a):
         )
         return rcond
 
-    x = jnp.ones(a.shape[:-1]) / float(n)
+    x = jnp.ones(a.shape[1:]) / float(n)
     x = _solve_matrix_vector(a, x)
-    est = jnp.sum(jnp.abs(x), axis=-1)
+    est = jnp.sum(jnp.abs(x), axis=0)
     isgn = _sign_one(x)
     x = _solve_matrix_vector(a, isgn, l_transpose=True)
-    j = jnp.argmax(jnp.abs(x), axis=-1)
-    active = jnp.ones(a.shape[:-2], dtype=bool)
+    j = jnp.argmax(jnp.abs(x), axis=0)
+    active = jnp.ones(a.shape[2:], dtype=bool)
 
-    batch_axis = jnp.arange(a.shape[0])
+    batch_axis = jnp.arange(a.shape[-1])
     for iteration in range(2, 6):
-        x_basis = jax.nn.one_hot(j, n)
+        x_basis = jax.nn.one_hot(j, n, axis=0)
         x_solved = _solve_matrix_vector(a, x_basis)
-        est_new = jnp.sum(jnp.abs(x_solved), axis=-1)
+        est_new = jnp.sum(jnp.abs(x_solved), axis=0)
         sign_x = _sign_one(x_solved)
-        same_sign = jnp.all(sign_x == isgn, axis=-1)
+        same_sign = jnp.all(sign_x == isgn, axis=0)
         improved = est_new > est
         pre_transpose = active & (~same_sign) & improved
 
         est = jnp.where(active, est_new, est)
-        isgn = jnp.where(pre_transpose[..., None], sign_x, isgn)
+        isgn = jnp.where(pre_transpose[None, ...], sign_x, isgn)
 
         x_transpose = _solve_matrix_vector(a, sign_x, l_transpose=True)
         jlast = j
-        j_new = jnp.argmax(jnp.abs(x_transpose), axis=-1)
-        x_jlast = x_transpose[batch_axis, jlast]
-        x_j_new = x_transpose[batch_axis, j_new]
+        j_new = jnp.argmax(jnp.abs(x_transpose), axis=0)
+        x_jlast = x_transpose[jlast, batch_axis]
+        x_j_new = x_transpose[j_new, batch_axis]
         active = pre_transpose & (x_jlast != jnp.abs(x_j_new)) & (iteration < 5)
         j = jnp.where(active, j_new, j)
 
     alt_sign = jnp.where(jnp.arange(n) % 2 == 0, 1.0, -1.0)
     alt_x = alt_sign * (1.0 + jnp.arange(n, dtype=core_rknd) / float(n - 1))
-    x = _solve_matrix_vector(a, jnp.broadcast_to(alt_x, a.shape[:-1]))
-    temp = 2.0 * (jnp.sum(jnp.abs(x), axis=-1) / float(3 * n))
+    x = _solve_matrix_vector(a, jnp.broadcast_to(alt_x[:, None], a.shape[1:]))
+    temp = 2.0 * (jnp.sum(jnp.abs(x), axis=0) / float(3 * n))
     ainvnm = jnp.where(temp > est, temp, est)
     l_valid = (anorm > 0.0) & (ainvnm > 0.0) & jnp.isfinite(ainvnm)
     rcond = jnp.where(
@@ -150,41 +150,41 @@ def _lapack_equilibrated_band_matrix(a):
     small = finfo.tiny / finfo.eps
     large = 1.0 / small
 
-    row_max = jnp.max(jnp.abs(a), axis=-1)
-    row_min = jnp.min(row_max, axis=-1)
-    row_max_all = jnp.max(row_max, axis=-1)
+    row_max = jnp.max(jnp.abs(a), axis=0)
+    row_min = jnp.min(row_max, axis=0)
+    row_max_all = jnp.max(row_max, axis=0)
     row_scale = 1.0 / jnp.clip(row_max, small, large)
     rowcnd = jnp.maximum(row_min, small) / jnp.minimum(row_max_all, large)
     amax = row_max_all
 
-    col_max = jnp.max(jnp.abs(a) * row_scale[..., :, None], axis=-2)
-    col_min = jnp.min(col_max, axis=-1)
-    col_max_all = jnp.max(col_max, axis=-1)
+    col_max = jnp.max(jnp.abs(a) * row_scale[None, :, ...], axis=1)
+    col_min = jnp.min(col_max, axis=0)
+    col_max_all = jnp.max(col_max, axis=0)
     col_scale = 1.0 / jnp.clip(col_max, small, large)
     colcnd = jnp.maximum(col_min, small) / jnp.minimum(col_max_all, large)
 
     row_equ = (rowcnd < threshold) | (amax < small) | (amax > large)
     col_equ = colcnd < threshold
-    row_factor = jnp.where(row_equ[..., None], row_scale, 1.0)
-    col_factor = jnp.where(col_equ[..., None], col_scale, 1.0)
-    equilibrated_a = row_factor[..., :, None] * a * col_factor[..., None, :]
+    row_factor = jnp.where(row_equ[None, ...], row_scale, 1.0)
+    col_factor = jnp.where(col_equ[None, ...], col_scale, 1.0)
+    equilibrated_a = row_factor[None, :, ...] * a * col_factor[:, None, ...]
     return equilibrated_a
 
 
 def _band_rcond(ndim: int, lhs):
-    a = jnp.zeros((lhs.shape[1], ndim, ndim))
+    a = jnp.zeros((ndim, ndim, lhs.shape[-2]))
     diag = jnp.arange(ndim)
-    a = a.at[:, diag, diag].set(lhs[2, :, :])
+    a = a.at[diag, diag, :].set(lhs[..., :, :, 2])
 
     if ndim > 1:
         offset = jnp.arange(ndim - 1)
-        a = a.at[:, offset, offset + 1].set(lhs[1, :, : ndim - 1])
-        a = a.at[:, offset + 1, offset].set(lhs[3, :, 1:ndim])
+        a = a.at[offset + 1, offset, :].set(lhs[..., : ndim - 1, :, 1])
+        a = a.at[offset, offset + 1, :].set(lhs[..., 1:ndim, :, 3])
 
     if ndim > 2:
         offset = jnp.arange(ndim - 2)
-        a = a.at[:, offset, offset + 2].set(lhs[0, :, : ndim - 2])
-        a = a.at[:, offset + 2, offset].set(lhs[4, :, 2:ndim])
+        a = a.at[offset + 2, offset, :].set(lhs[..., : ndim - 2, :, 0])
+        a = a.at[offset, offset + 2, :].set(lhs[..., 2:ndim, :, 4])
 
     return _reciprocal_condition_number_estimate(_lapack_equilibrated_band_matrix(a))
 
@@ -192,25 +192,25 @@ def _band_rcond(ndim: int, lhs):
 def _tridiag_rcond_single_lhs(ndim: int, lhs):
     a = jnp.zeros((ndim, ndim))
     diag = jnp.arange(ndim)
-    a = a.at[diag, diag].set(lhs[1, :])
+    a = a.at[diag, diag].set(lhs[..., :, 1])
 
     if ndim > 1:
         offset = jnp.arange(ndim - 1)
-        a = a.at[offset, offset + 1].set(lhs[0, : ndim - 1])
-        a = a.at[offset + 1, offset].set(lhs[2, 1:ndim])
+        a = a.at[offset + 1, offset].set(lhs[..., : ndim - 1, 0])
+        a = a.at[offset, offset + 1].set(lhs[..., 1:ndim, 2])
 
     return _reciprocal_condition_number(a)[None]
 
 
 def _tridiag_rcond_multiple_lhs(ndim: int, lhs):
-    a = jnp.zeros((lhs.shape[1], ndim, ndim))
+    a = jnp.zeros((ndim, ndim, lhs.shape[-2]))
     diag = jnp.arange(ndim)
-    a = a.at[:, diag, diag].set(lhs[1, :, :])
+    a = a.at[diag, diag, :].set(lhs[..., :, :, 1])
 
     if ndim > 1:
         offset = jnp.arange(ndim - 1)
-        a = a.at[:, offset, offset + 1].set(lhs[0, :, : ndim - 1])
-        a = a.at[:, offset + 1, offset].set(lhs[2, :, 1:ndim])
+        a = a.at[offset + 1, offset, :].set(lhs[..., : ndim - 1, :, 0])
+        a = a.at[offset, offset + 1, :].set(lhs[..., 1:ndim, :, 2])
 
     return _reciprocal_condition_number(a)
 
@@ -807,7 +807,7 @@ def tridiag_solve(
             tridiag_solve_method,
             ngrdcol,
             ndim,
-            rhs.shape[2],
+            rhs.shape[-3],
             l_implemented,
             lhs,
             rhs,
@@ -838,12 +838,12 @@ def check_nan_soln_2d(
           err_info
     """
     del ndim
-    l_has_nan = jnp.any(jnp.isnan(soln), axis=1)
+    l_has_nan = jnp.any(jnp.isnan(soln), axis=-2)
     # Host I/O adaptation of source rank-specific loops; fatal state unchanged.
     def print_nan_solution(values, info):
         import numpy as np
-        for k, i in np.argwhere(np.isnan(values).T):
-            print("ERROR: NaN detected: soln(", i+1, ",", k+1, ") = ", values[i,k], file=sys.stderr)
+        for k, i in np.argwhere(np.isnan(values)):
+            print("ERROR: NaN detected: soln(", i+1, ",", k+1, ") = ", values[..., k, i], file=sys.stderr)
         print(info.global_error_header_host(), file=sys.stderr)
         print("solve_method =", solve_method, file=sys.stderr)
         print(solve_name.strip() + " NaNs in solution", file=sys.stderr)
@@ -882,12 +882,12 @@ def check_nan_soln_3d(
           err_info
     """
     del ndim, nrhs
-    l_has_nan = jnp.any(jnp.isnan(soln), axis=(1, 2))
+    l_has_nan = jnp.any(jnp.isnan(soln), axis=(-2, -3))
     # Host I/O adaptation of source rank-specific loops; fatal state unchanged.
     def print_nan_solution(values, info):
         import numpy as np
-        for j, k, i in np.argwhere(np.isnan(values).transpose(2, 1, 0)):
-            print("ERROR: NaN detected: soln(", i+1, ",", k+1, ",", j+1, ") = ", values[i,k,j], file=sys.stderr)
+        for j, k, i in np.argwhere(np.isnan(values)):
+            print("ERROR: NaN detected: soln(", i+1, ",", k+1, ",", j+1, ") = ", values[..., j, k, i], file=sys.stderr)
         print(info.global_error_header_host(), file=sys.stderr)
         print("solve_method =", solve_method, file=sys.stderr)
         print(solve_name.strip() + " NaNs in solution", file=sys.stderr)

@@ -253,29 +253,29 @@ def parameterization_check(
 
     for sclr in range(sclr_dim):
         err_info = check_nan(
-            sclrm_forcing[:, :, sclr], "sclrm_forcing", operation, err_info,
+            sclrm_forcing[sclr, :, :], "sclrm_forcing", operation, err_info,
         )
         err_info = check_nan(
-            wpsclrp_sfc[:, sclr], "wpsclrp_sfc", operation, err_info,
+            wpsclrp_sfc[sclr, :], "wpsclrp_sfc", operation, err_info,
         )
-        err_info = check_nan(sclrm[:, :, sclr], "sclrm", operation, err_info)
-        err_info = check_nan(wpsclrp[:, :, sclr], "wpsclrp", operation, err_info)
-        err_info = check_nan(sclrp2[:, :, sclr], "sclrp2", operation, err_info)
+        err_info = check_nan(sclrm[sclr, :, :], "sclrm", operation, err_info)
+        err_info = check_nan(wpsclrp[sclr, :, :], "wpsclrp", operation, err_info)
+        err_info = check_nan(sclrp2[sclr, :, :], "sclrp2", operation, err_info)
         err_info = check_nan(
-            sclrprtp[:, :, sclr], "sclrprtp", operation, err_info,
+            sclrprtp[sclr, :, :], "sclrprtp", operation, err_info,
         )
         err_info = check_nan(
-            sclrpthlp[:, :, sclr], "sclrpthlp", operation, err_info,
+            sclrpthlp[sclr, :, :], "sclrpthlp", operation, err_info,
         )
 
     for edsclr in range(edsclr_dim):
         err_info = check_nan(
-            edsclrm_forcing[:, :, edsclr], "edsclrm_forcing", operation, err_info,
+            edsclrm_forcing[edsclr, :, :], "edsclrm_forcing", operation, err_info,
         )
         err_info = check_nan(
-            wpedsclrp_sfc[:, edsclr], "wpedsclrp_sfc", operation, err_info,
+            wpedsclrp_sfc[edsclr, :], "wpedsclrp_sfc", operation, err_info,
         )
-        err_info = check_nan(edsclrm[:, :, edsclr], "edsclrm", operation, err_info)
+        err_info = check_nan(edsclrm[edsclr, :, :], "edsclrm", operation, err_info)
 
     #---------------------------------------------------------------------
 
@@ -317,15 +317,15 @@ def parameterization_check(
     # Check the first levels for temperatures greater than 200K
     # Host diagnostic adaptation: retain the source's diagnostic-only test.
     def print_cold_levels(values):
-        for i, k in np.argwhere(values < 190.0):
+        for k, i in np.argwhere(values < 190.0):
             print(
                 "Liquid water potential temperature (thlm) < 190K ",
                 "at grid column i = ", i + 1, " and grid level k = ", k + 1,
-                ": thlm(", i + 1, ",", k + 1, ") = ", values[i, k],
+                ": thlm(", i + 1, ",", k + 1, ") = ", values[..., k, i],
                 file=sys.stderr,
             )
 
-    first_levels = thlm[:, :10]
+    first_levels = thlm[:10, :]
     jax.lax.cond(
         jnp.any(first_levels < 190.0) & ~nan_fatal,
         lambda _: jax.debug.callback(print_cold_levels, first_levels, ordered=True),
@@ -356,7 +356,7 @@ def check_negative(var, varname, operation, err_info: ErrInfo):
     # Host I/O adaptation of Fortran's per-index writes, in level/column order.
     def print_negative(values, info):
         values = np.asarray(values)
-        indices = np.argwhere(values.T < 0.0) if values.ndim == 2 else np.argwhere(values < 0.0)
+        indices = np.argwhere(values < 0.0)
         for index in indices:
             if isinstance(info, ErrInfo):
                 print(info.global_error_header_host(), file=sys.stderr)

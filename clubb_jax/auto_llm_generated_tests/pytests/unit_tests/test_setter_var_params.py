@@ -11,12 +11,12 @@ NG, NZ = 2, 6
 
 def _inputs(seed):
     rng = np.random.default_rng(seed)
-    xm = rng.uniform(-2, 2, (NG, NZ))
-    xp2 = rng.uniform(0.05, 2.0, (NG, NZ))
-    Skx = rng.uniform(-2.5, 2.5, (NG, NZ))
-    sgn = np.sign(rng.uniform(-1, 1, (NG, NZ))); sgn[sgn == 0] = 1.0
-    F_x = rng.uniform(0.05, 0.9, (NG, NZ))
-    zeta_x = rng.uniform(0.0, 2.0, (NG, NZ))
+    xm = rng.uniform(-2, 2, (NZ, NG))
+    xp2 = rng.uniform(0.05, 2.0, (NZ, NG))
+    Skx = rng.uniform(-2.5, 2.5, (NZ, NG))
+    sgn = np.sign(rng.uniform(-1, 1, (NZ, NG))); sgn[sgn == 0] = 1.0
+    F_x = rng.uniform(0.05, 0.9, (NZ, NG))
+    zeta_x = rng.uniform(0.0, 2.0, (NZ, NG))
     return xm, xp2, Skx, sgn, F_x, zeta_x
 
 

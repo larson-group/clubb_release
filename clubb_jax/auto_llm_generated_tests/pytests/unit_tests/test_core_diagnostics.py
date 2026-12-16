@@ -44,9 +44,9 @@ def _ready(result, capsys):
 def test_negative_runtime_prints_preserve_level_then_column_order(capsys):
     info = ErrInfo.initialized(2, mpi_rank=5, chunk_idx=3)
     run = jax.jit(lambda values: call_jax(check_negative, values, "rtm", "advance_clubb_core", info))
-    healthy = run(jnp.ones((2, 3)))
+    healthy = run(jnp.ones((3, 2)))
     assert _ready(healthy, capsys).err == ""
-    values = jnp.array([[1.0, -2.0, 1.0], [-3.0, 1.0, -4.0]])
+    values = (jnp.array([[1.0, -2.0, 1.0], [-3.0, 1.0, -4.0]])).T
     for _ in range(2):
         result = run(values)
         text = _ready(result, capsys).err
@@ -60,7 +60,7 @@ def test_negative_runtime_prints_preserve_level_then_column_order(capsys):
 def test_solver_nan_locations_and_existing_column_status(rank, capsys):
     info = ErrInfo.initialized(2)
     if rank == 2:
-        values = jnp.ones((2, 3)).at[1, 2].set(jnp.nan)
+        values = jnp.ones((3, 2)).at[2, 1].set(jnp.nan)
         run = jax.jit(lambda v: check_nan_soln_2d("test", 2, 2, 3, v, info))
         location, codes = "soln( 2 , 3 )", [0, 99]
     else:
@@ -82,7 +82,7 @@ def test_nonfinite_check_keeps_source_message_and_fatal_status(capsys):
 
 
 def test_rcm_clipping_debug_gate_and_preclipping_values(capsys):
-    total, cloud = jnp.array([[0.1, 0.2]]), jnp.array([[0.3, 0.1]])
+    total, cloud = (jnp.array([[0.1, 0.2]])).T, (jnp.array([[0.3, 0.1]])).T
     result = clip_rcm(2, 1, total, "rtm < rcm", cloud)
     text = _ready(result, capsys).err
     assert " at k= 1  at i= 1" in text and "rcm(k) =  0.3" in text

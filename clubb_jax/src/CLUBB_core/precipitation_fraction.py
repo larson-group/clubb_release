@@ -121,17 +121,17 @@ def precip_fraction(
     # found at a grid level.
     any_frozen_hm = jnp.any(l_frozen_hm)
     # Warm microphysics.
-    warm_precip_frac_tol = _PRECIP_FRAC_TOL_COEF * jnp.max(cloud_frac, axis=1)
+    warm_precip_frac_tol = _PRECIP_FRAC_TOL_COEF * jnp.max(cloud_frac, axis=-2)
     # Ice microphysics included.
     frozen_precip_frac_tol = _PRECIP_FRAC_TOL_COEF * jnp.maximum(
-        jnp.max(cloud_frac, axis=1),
-        jnp.max(ice_supersat_frac, axis=1),
+        jnp.max(cloud_frac, axis=-2),
+        jnp.max(ice_supersat_frac, axis=-2),
     )
     precip_frac_tol = jnp.maximum(
         jnp.where(any_frozen_hm, frozen_precip_frac_tol, warm_precip_frac_tol),
         cloud_frac_min,
     )
-    precip_frac_tol_2d = precip_frac_tol[:, None]
+    precip_frac_tol_2d = precip_frac_tol[None, :]
 
     # !!! Find overall precipitation fraction.
     # The precipitation fraction is the greatest cloud fraction at or above a
@@ -142,12 +142,12 @@ def precip_fraction(
         cloud_frac,
     )
     if int(gr.grid_dir_indx) > 0:
-        precip_frac = lax.cummax(precip_frac_base, axis=1, reverse=True)
+        precip_frac = lax.cummax(precip_frac_base, axis=0, reverse=True)
     else:
-        precip_frac = lax.cummax(precip_frac_base, axis=1)
+        precip_frac = lax.cummax(precip_frac_base, axis=0)
 
     # !!! Special checks for overall precipitation fraction
-    has_hydromet = jnp.any(hydromet >= hydromet_tol[None, None, :], axis=2)
+    has_hydromet = jnp.any(hydromet >= hydromet_tol[:, None, None], axis=-3)
     precip_frac = jnp.where(
         has_hydromet,
         # In a scenario where we find any hydrometeor at this grid level, but
@@ -193,7 +193,7 @@ def precip_fraction(
         )
     elif precip_frac_calc_type == 2:
         # Specified method.
-        upsilon_precip_frac_rat = clubb_params[:, iupsilon_precip_frac_rat][:, None]
+        upsilon_precip_frac_rat = clubb_params[iupsilon_precip_frac_rat, :][None, :]
         precip_frac_1, precip_frac_2 = component_precip_frac_specify(
             hydromet_dim,
             hydromet_tol,
@@ -285,7 +285,7 @@ def precip_fraction(
     )
 
     for ivar in range(int(hydromet_dim)):
-        hydromet_i = hydromet[:, :, ivar]
+        hydromet_i = hydromet[ivar, :, :]
         hydromet_present = hydromet_i >= hydromet_tol[ivar]
         l_mix_rat_hm_i = l_mix_rat_hm[ivar]
 
@@ -457,14 +457,14 @@ def component_precip_frac_weighted(
         one_minus_mixt_frac * cloud_frac_2,
     )
     if int(gr.grid_dir_indx) > 0:
-        weighted_pfrac_1 = lax.cummax(weighted_pfrac_1_base, axis=1, reverse=True)
-        weighted_pfrac_2 = lax.cummax(weighted_pfrac_2_base, axis=1, reverse=True)
+        weighted_pfrac_1 = lax.cummax(weighted_pfrac_1_base, axis=0, reverse=True)
+        weighted_pfrac_2 = lax.cummax(weighted_pfrac_2_base, axis=0, reverse=True)
     else:
-        weighted_pfrac_1 = lax.cummax(weighted_pfrac_1_base, axis=1)
-        weighted_pfrac_2 = lax.cummax(weighted_pfrac_2_base, axis=1)
+        weighted_pfrac_1 = lax.cummax(weighted_pfrac_1_base, axis=0)
+        weighted_pfrac_2 = lax.cummax(weighted_pfrac_2_base, axis=0)
 
-    has_hydromet = jnp.any(hydromet >= hydromet_tol[None, None, :], axis=2)
-    precip_frac_tol_2d = precip_frac_tol[:, None]
+    has_hydromet = jnp.any(hydromet >= hydromet_tol[:, None, None], axis=-3)
+    precip_frac_tol_2d = precip_frac_tol[None, :]
     mixt_frac_safe = jnp.where(mixt_frac != 0.0, mixt_frac, 1.0)
     one_minus_mixt_frac_safe = jnp.where(
         one_minus_mixt_frac != 0.0,
@@ -711,9 +711,9 @@ def component_precip_frac_specify(
     """
     del hydromet_dim
 
-    precip_frac_tol = precip_frac_tol[:, None]
+    precip_frac_tol = precip_frac_tol[..., None, :]
 
-    has_hydromet = jnp.any(hydromet >= hydromet_tol[None, None, :], axis=2)
+    has_hydromet = jnp.any(hydromet >= hydromet_tol[:, None, None], axis=-3)
     one_minus_mixt_frac = 1.0 - mixt_frac
     mixt_frac_safe = jnp.where(mixt_frac != 0.0, mixt_frac, 1.0)
     one_minus_mixt_frac_safe = jnp.where(
@@ -876,10 +876,11 @@ def precip_frac_assert_check(
     precip_frac = np.asarray(precip_frac, dtype=np.float64)
     precip_frac_1 = np.asarray(precip_frac_1, dtype=np.float64)
     precip_frac_2 = np.asarray(precip_frac_2, dtype=np.float64)
-    precip_frac_tol = float(np.asarray(precip_frac_tol, dtype=np.float64))
+    precip_frac_tol = np.broadcast_to(np.asarray(precip_frac_tol, dtype=np.float64), precip_frac.shape)
 
     # Loop over all vertical levels.
-    has_hydromet = np.any(hydromet >= hydromet_tol, axis=-1)
+    species_tol = hydromet_tol.reshape((-1,) + (1,) * (hydromet.ndim - 1))
+    has_hydromet = np.any(hydromet >= species_tol, axis=0)
     # Overall precipitation fraction cannot be less than precip_frac_tol
     # when a hydrometeor is present at a grid level.
     # Overall precipitation fraction cannot exceed 1.
@@ -939,15 +940,16 @@ def precip_frac_assert_check(
     # Header metadata is absent from this reduced signature.
     for k in np.ndindex(precip_frac.shape):
         pf, p1, p2 = precip_frac[k], precip_frac_1[k], precip_frac_2[k]
+        tol = precip_frac_tol[k]
         failures = []
         if has_hydromet[k]:
             failures = [
-                (pf < precip_frac_tol, "precip_frac < precip_frac_tol when a hydrometeor is present", "precip_frac", pf),
+                (pf < tol, "precip_frac < precip_frac_tol when a hydrometeor is present", "precip_frac", pf),
                 (pf > 1, "precip_frac > 1", "precip_frac", pf),
-                (0 < p1 < precip_frac_tol - eps, "0 < precip_frac_1 < precip_frac_tol", "precip_frac_1", p1),
+                (0 < p1 < tol - eps, "0 < precip_frac_1 < precip_frac_tol", "precip_frac_1", p1),
                 (p1 > 1, "precip_frac_1 > 1", "precip_frac_1", p1),
                 (p1 < 0, "precip_frac_1 < 0", "precip_frac_1", p1),
-                (0 < p2 < precip_frac_tol - eps, "0 < precip_frac_2 < precip_frac_tol", "precip_frac_2", p2),
+                (0 < p2 < tol - eps, "0 < precip_frac_2 < precip_frac_tol", "precip_frac_2", p2),
                 (p2 > 1, "precip_frac_2 > 1", "precip_frac_2", p2),
                 (p2 < 0, "precip_frac_2 < 0", "precip_frac_2", p2),
             ]
@@ -957,8 +959,8 @@ def precip_frac_assert_check(
         for failed, message, name, value in failures:
             if failed:
                 print(message, file=sys.stderr)
-                print("level = ", k[-1]+1, file=sys.stderr)
-                print(name + " = ", value, "precip_frac_tol = ", precip_frac_tol, file=sys.stderr)
+                print("level = ", k[0]+1, file=sys.stderr)
+                print(name + " = ", value, "precip_frac_tol = ", tol, file=sys.stderr)
                 return False
         if pf - (mixt_frac[k] * p1 + (1.0 - mixt_frac[k]) * p2) > eps:
             print(
@@ -966,7 +968,7 @@ def precip_frac_assert_check(
                 'umerical roundoff',
                 file=sys.stderr,
             )
-            print("level = ", k[-1]+1, file=sys.stderr)
+            print("level = ", k[0]+1, file=sys.stderr)
             print(
                 "mixt_frac * precip_frac_1 + ( 1 - mixt_frac ) * precip_frac_2 = ",
                 mixt_frac[k]*p1 + (1-mixt_frac[k])*p2,

@@ -77,7 +77,7 @@ def test_zero_component_variances_have_finite_derivatives():
     import jax.numpy as jnp
     def fn(variances):
         return jnp.stack(transform_pdf_chi_eta_component(
-            _TL, _RSATL, _RT, _EXNER, variances[0], variances[1], _CORR))
+            _TL, _RSATL, _RT, _EXNER, variances[0], variances[1], _CORR), axis=-1)
     for variances in (jnp.array([0., 0.]), jnp.array([0., 1e-6])):
         fwd = jax.jit(jax.jacfwd(fn))(variances)
         rev = jax.jit(jax.jacrev(fn))(variances)

@@ -45,7 +45,7 @@ from clubb_jax.src.clubb_case_initialization import (
 from clubb_jax.src.advance_clubb_to_end import advance_clubb_to_end
 from utilities.loss_metrics import (
     LOSS_METRIC_NAMES, LOSS_WEIGHT_NAMES, normalize_loss_weights, loss_metric_values_valid,
-    profile_comparison, case_rmse,
+    profile_comparison, root_mean_square,
 )
 from clubb_jax.src.CLUBB_core.advance_helper_module import sqrt_clipped
 from clubb_jax.src.CLUBB_core.interpolation import lin_interpolate_two_points
@@ -78,7 +78,7 @@ class loss_field_type:
     k_min: int = 0                               # Lower compared model level.
     k_max: int = 0                               # Upper compared model level.
     weight: float = 1.0                          # Fixed field weight in the case RMS.
-    truth_profile: object = None                 # Benchmark by window/level.
+    truth_profile: object = None                 # Benchmark by level/window.
 
 
 @dataclass
@@ -128,12 +128,13 @@ def set_invalid_field_metric_outputs():
 def calculate_profile_loss(model_profile, benchmark_profile, loss_weights):
     """Return weighted RMSE, correlation, std ratio and normalized mean bias.
 
-    Inputs mirror the native profile kernel; the final axis contains levels
-    and leading axes vectorize columns. The shared NumPy/JAX objective owns
+    Model profiles store levels first and columns last. The shared scoring
+    routine reduces its last axis. The shared NumPy/JAX objective owns
     stable moments and the flat-profile conventions, avoiding a second Python
     implementation. Fixed weights specialize only this small scoring kernel.
     """
-    comparison = profile_comparison(model_profile, benchmark_profile, loss_weights,
+    comparison = profile_comparison(jnp.moveaxis(model_profile, 0, -1),
+                                    jnp.moveaxis(benchmark_profile, 0, -1), loss_weights,
                                     array_module=jnp, sqrt=sqrt_clipped)
     return tuple(comparison['metrics'][name] for name in LOSS_METRIC_NAMES)
 
@@ -371,18 +372,18 @@ def clubb_get_loss_for_params(clubb_params_all, *, checkpoint=False):
     clubb_params_all = jnp.asarray(clubb_params_all, dtype=state['clubb_params'].dtype)
     if (
         clubb_params_all.ndim != 2
-        or clubb_params_all.shape[1] != len(PARAM_NAMES)
-        or not clubb_params_all.shape[0]
+        or clubb_params_all.shape[0] != len(PARAM_NAMES)
+        or not clubb_params_all.shape[1]
     ):
         stop_with_error(
-            f'clubb_params_all must have shape (candidates, {len(PARAM_NAMES)})'
+            f'clubb_params_all must have shape ({len(PARAM_NAMES)}, candidates)'
         )
 
     # Adaptation: variable candidate counts fit the reusable in-memory bank,
     # but cannot change the initialized NetCDF column dimension.
     if (
         state['stats_output_path']
-        and clubb_params_all.shape[0] != request.total_param_sets
+        and clubb_params_all.shape[1] != request.total_param_sets
     ):
         stop_with_error(
             'Variable candidate counts require in-memory statistics; '
@@ -394,22 +395,22 @@ def clubb_get_loss_for_params(clubb_params_all, *, checkpoint=False):
     snapshots = []
 
     # Run each parameter batch through the full case.
-    for batch_start in range(0, clubb_params_all.shape[0], runtime_batch_size):
-        params = clubb_params_all[batch_start:batch_start + runtime_batch_size]
-        num_columns = params.shape[0]
+    for batch_start in range(0, clubb_params_all.shape[1], runtime_batch_size):
+        params = clubb_params_all[:, batch_start:batch_start + runtime_batch_size]
+        num_columns = params.shape[1]
         params = jnp.concatenate((
             params,
-            jnp.repeat(params[-1:], runtime_batch_size - num_columns, axis=0),
-        ))
+            jnp.repeat(params[:, -1:], runtime_batch_size - num_columns, axis=-1),
+        ), axis=-1)
 
         # Adaptation: validate candidates before the source's host lmin fatal
         # check. Substitute defaults for invalid columns during advancement,
         # then return their finite penalties without aborting healthy neighbors.
         valid = jnp.all(
             jnp.isfinite(params)
-            & (params >= PARAMETER_HARD_BOUNDS[0])
-            & (params <= PARAMETER_HARD_BOUNDS[1]),
-            axis=1,
+            & (params >= PARAMETER_HARD_BOUNDS[:, 0, None])
+            & (params <= PARAMETER_HARD_BOUNDS[:, 1, None]),
+            axis=0,
         )
         for left, right in (
             ('C6rt', 'C6thl'),
@@ -417,16 +418,16 @@ def clubb_get_loss_for_params(clubb_params_all, *, checkpoint=False):
             ('C6rtc', 'C6thlc'),
             ('C6rt_Lscale0', 'C6thl_Lscale0'),
         ):
-            a, b = params[:, PNAME_IDX[left]], params[:, PNAME_IDX[right]]
+            a, b = params[PNAME_IDX[left], :], params[PNAME_IDX[right], :]
             valid &= (
                 jnp.abs(a - b)
                 <= jnp.abs(a + b) * 0.5 * np.finfo(np.dtype(params.dtype)).eps
             )
-        valid &= params[:, PNAME_IDX['lmin_coef']] * lmin_deltaz >= 1.0
-        params = jnp.where(valid[:, None], params, state['_initial_state']['clubb_params'])
+        valid &= params[PNAME_IDX['lmin_coef'], :] * lmin_deltaz >= 1.0
+        params = jnp.where(valid[None, :], params, state['_initial_state']['clubb_params'])
 
         # Reset the state and activate the current parameter batch.
-        if clubb_params_all.shape[0] == request.total_param_sets:
+        if clubb_params_all.shape[1] == request.total_param_sets:
             set_case_initial_conditions(
                 state,                                                        # InOut
                 params, batch_start // runtime_batch_size + 1,                 # Optional in
@@ -460,13 +461,13 @@ def clubb_get_loss_for_params(clubb_params_all, *, checkpoint=False):
             window_stats.append(state['_jax_stats'])
             itime_start = itime_end + 1
 
-        metrics = tuple(jnp.stack([values[i] for values in window_metrics]) for i in range(4))
+        metrics = tuple(jnp.stack([values[i] for values in window_metrics], axis=-1) for i in range(4))
 
         # Runtime errors remain column-local at debug level -1. Reject only
         # affected candidates after every healthy neighbor has finished once.
         valid &= ~state['err_info'].fatal_mask()
         metrics = tuple(
-            jnp.where(valid[None, None, :], values, penalty)[..., :num_columns]
+            jnp.where(valid[:, None, None], values, penalty)[:num_columns, ...]
             for values, penalty in zip(metrics, set_invalid_field_metric_outputs())
         )
         batch_metrics.append(metrics)
@@ -475,11 +476,11 @@ def clubb_get_loss_for_params(clubb_params_all, *, checkpoint=False):
     state['_loss_stats_snapshots'] = snapshots
 
     values = tuple(
-        jnp.concatenate([metrics[i] for metrics in batch_metrics], axis=2)
+        jnp.concatenate([metrics[i] for metrics in batch_metrics], axis=0)
         for i in range(4)
     )
-    loss = case_rmse(values[0], [item.weight for item in request.fields],
-                     array_module=jnp, sqrt=sqrt_clipped)
+    field_weights = jnp.asarray([item.weight for item in request.fields])[None, :, None]
+    loss = root_mean_square(values[0], field_weights, axis=(1, 2), array_module=jnp, sqrt=sqrt_clipped)
     return (*values, loss)
 
 
@@ -488,10 +489,10 @@ def evaluate_loss(clubb_params_all, *, grad=False, gradient_parameters=None, gra
     """Return four profile metrics, one case loss per candidate, and requested gradients.
 
     The prepared request fixes contribution and field weights. Metric axes are
-    (window, field, candidate); case loss has only the candidate axis. By default
+    (candidate, field, window). Case loss has only the candidate axis. By default
     grad=True differentiates that case loss with one reverse pullback. Explicit
     gradient_target='metrics' retains the explorer's per-field Jacobians.
-    Gradients add a final selected-parameter axis. Independent candidate columns
+    Gradients prepend a selected-parameter axis. Independent candidate columns
     share output seeds without introducing cross-column blocks.
 
     Forward directions use vmap; reverse mode differentiates only the selected
@@ -531,36 +532,36 @@ def evaluate_loss(clubb_params_all, *, grad=False, gradient_parameters=None, gra
     if progress:
         progress(0, len(parameters))
     if mode == 'forward':
-        directions = jnp.zeros((len(parameters), *params.shape), dtype=params.dtype)
-        directions = directions.at[jnp.arange(len(parameters)), :, indices].set(1.)
+        directions = jnp.zeros((*params.shape, len(parameters)), dtype=params.dtype)
+        directions = directions.at[indices, :, jnp.arange(len(parameters))].set(1.)
 
         def differentiate(direction):
             """Push one selected physical-parameter direction through the case objective."""
             return jax.jvp(score, (params,), (direction,), has_aux=True)
 
-        values, derivatives, auxiliary = jax.vmap(differentiate, out_axes=(None, -1, None))(directions)
+        values, derivatives, auxiliary = jax.vmap(differentiate, out_axes=(None, 0, None), in_axes=-1)(directions)
     else:
         def score_selected(selected_params):
             """Score selected parameter columns with the other model inputs fixed."""
-            return score(params.at[:, indices].set(selected_params))
+            return score(params.at[indices, :].set(selected_params))
 
-        values, pullback, auxiliary = jax.vjp(score_selected, params[:, indices], has_aux=True)
+        values, pullback, auxiliary = jax.vjp(score_selected, params[indices, :], has_aux=True)
         derivatives = []
         for output_idx, value in enumerate(values):
             gradients = []
             # Loss has no window/field prefix, so this loop executes once.
-            for prefix in np.ndindex(value.shape[:-1]):
+            for prefix in np.ndindex(value.shape[1:]):
                 seed = [jnp.zeros_like(array) for array in values]
-                seed[output_idx] = seed[output_idx].at[prefix].set(1.)
+                seed[output_idx] = seed[output_idx].at[(slice(None), *prefix)].set(1.)
                 gradient, = pullback(tuple(seed))
                 gradients.append(jax.block_until_ready(gradient))
-            derivatives.append(jnp.stack(gradients).reshape((*value.shape, len(parameters))))
+            derivatives.append(jnp.stack(gradients, axis=-1).reshape((len(parameters), *value.shape)))
         derivatives = tuple(derivatives)
     if gradient_target == 'metrics':
         # Mask only the exported Jacobians, after AD. NaN cotangents inside the
         # pullback would contaminate the valid RMSE and bias derivatives.
         derivatives = tuple(jnp.where(
-            (jnp.isfinite(value) & ((value > 0.0) if name == 'std_ratio' else True))[..., None],
+            (jnp.isfinite(value) & ((value > 0.0) if name == 'std_ratio' else True))[None, ...],
             derivative, jnp.nan,
         ) for name, value, derivative in zip(output_names, values, derivatives))
     metrics, loss, snapshots = auxiliary
@@ -676,7 +677,7 @@ def prepare_loss_request_for_scoring(
                 stop_with_error(
                     f'Requested CLUBB variable must live on zt or zm: {field.clubb_var_name}'
                 )
-            active_grid = (runtime_zt if grid_name == 'zt' else runtime_zm)[0]
+            active_grid = (runtime_zt if grid_name == 'zt' else runtime_zm)[:, 0]
 
             # Convert the requested height range into model levels.
             levels = np.flatnonzero((active_grid >= z_min) & (active_grid <= z_max))
@@ -719,8 +720,8 @@ def prepare_loss_request_for_scoring(
                         'Failed to read benchmark variable ' + field.benchmark_var_name
                     )
                 # get_netcdf_var returns every column; the source reads the first.
-                benchmark_profiles.append(benchmark_profile[0])
-            profile = jnp.asarray(np.stack(benchmark_profiles))
+                benchmark_profiles.append(benchmark_profile[:, 0])
+            profile = jnp.asarray(np.stack(benchmark_profiles, axis=1))
 
             truth_profiles = []
             for window_idx, (start, end) in enumerate(request.time_window_ranges):
@@ -746,16 +747,16 @@ def prepare_loss_request_for_scoring(
                 # Accumulate this benchmark time window directly on the CLUBB grid.
                 # Adaptation: records and compared levels use fixed array slices.
                 interpolated = jnp.where(
-                    lower_idx == upper_idx,
-                    profile[records[:, None], lower_idx],
+                    (lower_idx == upper_idx)[:, None],
+                    profile[lower_idx[:, None], records],
                     lin_interpolate_two_points(
-                        compared_grid, height_high, z[lower_idx],              # In
-                        profile[records[:, None], upper_idx],                  # In
-                        profile[records[:, None], lower_idx],                  # In
+                        compared_grid[:, None], height_high[:, None], z[lower_idx, None],              # In
+                        profile[upper_idx[:, None], records],                  # In
+                        profile[lower_idx[:, None], records],                  # In
                     ),
                 )
-                truth_profiles.append(jnp.sum(interpolated, axis=0) / len(records))
-            field.truth_profile = jnp.stack(truth_profiles)
+                truth_profiles.append(jnp.sum(interpolated, axis=1) / len(records))
+            field.truth_profile = jnp.stack(truth_profiles, axis=1)
 
     finally:
         # Close the shared benchmark file.
@@ -765,8 +766,8 @@ def prepare_loss_request_for_scoring(
 def _field_profile(field, stats_snapshot):
     """Return the sampled average for each column over the requested levels."""
     bank, slot = field.stats_var_id
-    values = stats_snapshot.buffers[bank][slot, :, field.k_min:field.k_max + 1]
-    counts = stats_snapshot.nsamples[bank][slot, :, field.k_min:field.k_max + 1]
+    values = stats_snapshot.buffers[bank][field.k_min:field.k_max + 1, :, slot]
+    counts = stats_snapshot.nsamples[bank][field.k_min:field.k_max + 1, :, slot]
     profile = jnp.where(counts > 0, values / jnp.maximum(counts, 1), 0.0)
     return profile
 
@@ -777,7 +778,7 @@ def calculate_field_loss(
     """Compute loss and Taylor diagnostics for a completed stats window.
 
     Inputs: prepared request, completed stats_snapshot and zero-based window_idx.
-    Returns: rmse, correlation, std_ratio and bias_norm, each shaped (requested variable, active batch column).
+    Returns: rmse, correlation, std_ratio and bias_norm, each shaped (active batch column, requested variable).
     Adaptation: divide JAX accumulation banks by their sample counts to obtain
     the source's averaged buffer; columns and levels are vectorized.
     """
@@ -785,20 +786,20 @@ def calculate_field_loss(
 
     # Score each prepared field independently.
     for field in request.fields:
-        benchmark_profile = field.truth_profile[window_idx]
+        benchmark_profile = field.truth_profile[:, window_idx]
         model_profile = _field_profile(field, stats_snapshot)
         metrics = calculate_profile_loss(model_profile, benchmark_profile, request.loss_weights)
         valid = (
-            jnp.all(is_finite_core_value(model_profile), axis=-1)
+            jnp.all(is_finite_core_value(model_profile), axis=0)
             & jnp.all(is_finite_core_value(benchmark_profile))
         )
         valid &= jnp.all(
             jnp.stack([loss_metric_values_valid(name, values, array_module=jnp)
-                       for name, values in zip(LOSS_METRIC_NAMES, metrics)]), axis=0
+                       for name, values in zip(LOSS_METRIC_NAMES, metrics)], axis=-1), axis=-1
         )
         field_metrics.append(tuple(
             jnp.where(valid, values, penalty)
             for values, penalty in zip(metrics, set_invalid_field_metric_outputs())
         ))
 
-    return tuple(jnp.stack([values[i] for values in field_metrics]) for i in range(4))
+    return tuple(jnp.stack([values[i] for values in field_metrics], axis=-1) for i in range(4))

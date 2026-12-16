@@ -46,7 +46,7 @@ def test_disabled_dependencies_rejected(config, reason):
 
 def test_previous_tendencies_feed_next_core_step(monkeypatch):
     from clubb_jax.src import advance_clubb_to_end as driver
-    zero=jnp.zeros((2,3)); one=jnp.ones_like(zero)
+    zero=jnp.zeros((3, 2)); one=jnp.ones_like(zero)
     state=dict(dt_main=60.,dt_rad=60.,time_initial=0.,ifinal=2,l_stats=False,
         ngrdcol=2,nzt=3,nzm=4,thlm=290.*one,rtm=.01*one,rcm=zero,
         exner=one,thv_ds_zt=290.*one,l_calc_thlp2_rad=False,radht=zero,
@@ -85,17 +85,17 @@ def test_cloud_sedimentation_closed_boundaries_conserve_column(ncol):
     from clubb_jax.src.Microphys.cloud_sed_module import cloud_drop_sed
     from clubb_jax.src.CLUBB_core.constants_clubb import Lv,Cp
     gr=setup_grid(ncol,100.,0.,600.)
-    one=jnp.ones((ncol,gr.nzt));zero=jnp.zeros_like(one)
-    rcm=one*jnp.linspace(0.,2.e-4,gr.nzt)[None,:]
+    one=jnp.ones((gr.nzt, ncol));zero=jnp.zeros_like(one)
+    rcm=one*jnp.linspace(0.,2.e-4,gr.nzt)[:, None]
     stats=JaxStats.empty(l_sample=True,names=('Fcsed','sed_rcm'),grids=('zm','zt'),
         ncol=ncol,max_nlev=gr.nzm,grid_nlev=(gr.nzt,gr.nzm,1,gr.nzt,1,gr.nzt,gr.nzt))
     def run(rc):
-        return cloud_drop_sed(gr, gr.ngrdcol, rc, 1.e8*one, jnp.ones((ncol,gr.nzm)),
+        return cloud_drop_sed(gr, gr.ngrdcol, rc, 1.e8*one, jnp.ones((gr.nzm, ncol)),
                    one, one, 1.5, stats, zero,
                    zero)
     eager=run(rcm);compiled=jax.jit(run)(rcm)
     for a,b in zip(eager[1:],compiled[1:]): np.testing.assert_allclose(a,b,rtol=1.e-13,atol=1.e-20)
-    np.testing.assert_allclose(jnp.sum(eager[1]*gr.dzt,axis=-1),0.,atol=1.e-18)
+    np.testing.assert_allclose(jnp.sum(eager[1]*gr.dzt,axis=0),0.,atol=1.e-18)
     np.testing.assert_allclose(eager[2],-Lv/Cp*eager[1],rtol=1.e-14,atol=1.e-20)
     assert np.any(np.asarray(eager[1])!=0.)
     assert np.all(np.asarray(run(zero)[1])==0.)
@@ -103,8 +103,10 @@ def test_cloud_sedimentation_closed_boundaries_conserve_column(ncol):
 
 def test_kk_adjustment_limits_depletion_and_conserves_water():
     from clubb_jax.src.Microphys.KK_microphys_module import KK_microphys_adjust
-    rcm=jnp.array([[1.e-4,1.e-5]]);rrm=jnp.array([[1.e-5,1.e-8]])
-    nr=jnp.array([[1.e4,1.e3]]);dt=60.
+    rcm = jnp.array([[1.e-4], [1.e-5]])
+    rrm = jnp.array([[1.e-5], [1.e-8]])
+    nr = jnp.array([[1.e4], [1.e3]])
+    dt = 60.
     from clubb_jax.src.Microphys.KK_microphys.KK_Nrm_tendencies import KK_Nrm_auto_mean
     def run(rc):
         return KK_microphys_adjust(
@@ -131,9 +133,9 @@ def test_scheme_startup_returns_zero_tendencies_before_start():
     from clubb_jax.src.CLUBB_core.parameter_indices import nparams
     gr=setup_grid(2,100.,0.,600.)
     args={name:None for name in inspect.signature(calc_microphys_scheme_tendcies).parameters}
-    args.update(gr=gr,ngrdcol=2,time_current=60.,rcm=jnp.ones((2,gr.nzt)),
-        hydromet=jnp.ones((2,gr.nzt,2)), wp2=jnp.ones((2,gr.nzm)),
-        wp3=jnp.ones((2,gr.nzt)), clubb_params=jnp.ones((2,nparams)))
+    args.update(gr=gr,ngrdcol=2,time_current=60.,rcm=jnp.ones((gr.nzt, 2)),
+        hydromet=jnp.ones((2, gr.nzt, 2)), wp2=jnp.ones((gr.nzm, 2)),
+        wp3=jnp.ones((gr.nzt, 2)), clubb_params=jnp.ones((nparams, 2)))
     # Skewness is prepared even before startup, but PDF/core inputs stay unused.
     result=calc_microphys_scheme_tendcies(**args)
     for tendency in result[2:-2]:assert np.all(np.asarray(tendency)==0.)
@@ -149,10 +151,10 @@ def test_hydrometeor_transport_surface_loss_and_column_independence(upwind):
     from clubb_jax.src.Microphys.advance_microphys_module import microphys_lhs,microphys_rhs,microphys_solve
     initialize(microphys_scheme='khairoutdinov_kogan',l_upwind_diff_sed=upwind)
     gr=setup_grid(2,100.,0.,600.)
-    zero=jnp.zeros((2,gr.nzt));zm=jnp.zeros((2,gr.nzm));one=jnp.ones_like(zero)
-    q=one*jnp.array([1.e-4,2.e-4])[:,None];dt=10.
-    vt=(-one).at[:,-1].set(0.)
-    vm=zt2zm(gr.nzm,gr.nzt,2,gr,vt).at[:,-1].set(0.)
+    zero=jnp.zeros((gr.nzt, 2));zm=jnp.zeros((gr.nzm, 2));one=jnp.ones_like(zero)
+    q=one*jnp.array([1.e-4,2.e-4])[None, :];dt=10.
+    vt=(-one).at[-1, :].set(0.)
+    vm=zt2zm(gr.nzm,gr.nzt,2,gr,vt).at[-1, :].set(0.)
     stats=JaxStats.empty(l_sample=False,names=(),ncol=2,max_nlev=gr.nzm)
     def run(q):
         st,ta,ma,ts,sd,lhs=microphys_lhs(gr, gr.ngrdcol, 'rrm', True, dt,
@@ -168,9 +170,9 @@ def test_hydrometeor_transport_surface_loss_and_column_independence(upwind):
     eager,err=run(q);compiled,jit_err=jax.jit(run)(q)
     assert not err.is_fatal() and not jit_err.is_fatal()
     np.testing.assert_allclose(eager,compiled,rtol=1.e-13,atol=1.e-20)
-    np.testing.assert_allclose(eager[1],2*eager[0],rtol=1.e-13)
-    loss=jnp.sum((q-eager)*gr.dzt,axis=-1)
-    np.testing.assert_allclose(loss,-dt*vt[:,0]*eager[:,0],rtol=1.e-12,atol=1.e-17)
+    np.testing.assert_allclose(eager[:, 1],2*eager[:, 0],rtol=1.e-13)
+    loss=jnp.sum((q-eager)*gr.dzt,axis=0)
+    np.testing.assert_allclose(loss,-dt*vt[0, :]*eager[..., 0, :],rtol=1.e-12,atol=1.e-17)
     assert np.all(np.asarray(eager)>=0.)
 
 
@@ -196,12 +198,12 @@ def test_predicted_cloud_number_transport_and_clipping(in_cloud):
     initialize(microphys_scheme='morrison', l_predict_Nc=True,
         specify_aerosol='morrison_no_aerosol',l_in_cloud_Nc_diff=in_cloud)
     gr=setup_grid(2,100.,0.,600.)
-    zero=jnp.zeros((2,gr.nzt)); one=jnp.ones_like(zero)
+    zero=jnp.zeros((gr.nzt, 2)); one=jnp.ones_like(zero)
     cloud=.5*one; nc=1.e8*one
     stats=JaxStats.empty(l_sample=False,names=(),ncol=2,max_nlev=gr.nzm)
     def run(source):
         return advance_Ncm(gr, gr.ngrdcol, 10., zero, cloud,
-                   jnp.zeros((2,gr.nzm)), zero, jnp.ones((2,gr.nzm)), one, one,
+                   jnp.zeros((gr.nzm, 2)), zero, jnp.ones((gr.nzm, 2)), one, one,
                    source, SimpleNamespace(nu_hm=jnp.zeros(2)), False, 2, stats,
                    cloud*nc, nc, ErrInfo.initialized(2))
     unchanged=run(zero)
@@ -210,7 +212,7 @@ def test_predicted_cloud_number_transport_and_clipping(in_cloud):
     clipped=jax.jit(run)(-nc)
     np.testing.assert_allclose(clipped[1],cloud*Nc_in_cloud_min,rtol=1.e-14)
     np.testing.assert_allclose(clipped[2],Nc_in_cloud_min,rtol=1.e-14)
-    assert np.all(np.asarray(clipped[4][:,[0,-1]])==0.)
+    assert np.all(np.asarray(clipped[4][..., [0,-1], :])==0.)
 
 
 @pytest.mark.parametrize('ncol',[1,3])
@@ -219,9 +221,9 @@ def test_local_kk_direct_statistics_and_core_contract(ncol):
     from clubb_jax.src.Microphys.KK_microphys_module import KK_local_microphys_driver, KK_local_microphys_core
     _,_,metadata,*_=initialize(microphys_scheme='khairoutdinov_kogan',l_local_kk=True)
     gr=setup_grid(ncol,100.,0.,600.)
-    one=jnp.ones((ncol,gr.nzt));zero=jnp.zeros_like(one)
-    rcm=one*jnp.arange(1,ncol+1)[:,None]*1.e-4
-    hm=jnp.stack((rcm/10.,one*2.e4),axis=-1)
+    one=jnp.ones((gr.nzt, ncol));zero=jnp.zeros_like(one)
+    rcm=one*jnp.arange(1,ncol+1)[None, :]*1.e-4
+    hm=jnp.stack((rcm/10.,one*2.e4),axis=0)
     stats=JaxStats.empty(l_sample=True,names=('rrm_auto','rrm_evap','Nrm_auto'),
         ncol=ncol,max_nlev=gr.nzt)
     def run(hydromet):
@@ -249,9 +251,9 @@ def test_local_kk_direct_statistics_and_core_contract(ncol):
     for a,b in zip(eager[1:],compiled[1:]):
         np.testing.assert_allclose(a,b,rtol=1.e-12,atol=1.e-20)
     for slot,diag in enumerate((7,9,10)):
-        np.testing.assert_array_equal(eager[0].buffers[0][slot],eager[diag])
+        np.testing.assert_array_equal(eager[0].buffers[0][..., slot],eager[diag])
     assert np.all(np.asarray(eager[0].nsamples[0])==1)
-    np.testing.assert_allclose(jnp.sum(eager[1][...,0]+eager[4]+eager[5]),0.,atol=1.e-20)
+    np.testing.assert_allclose(jnp.sum(eager[1][0, ...]+eager[4]+eager[5]),0.,atol=1.e-20)
 
 
 @pytest.mark.parametrize("mode", ["interactive", "non-interactive"])
@@ -266,9 +268,9 @@ def test_morrison_silhs_feedback_boundary_and_velocity_statistics(monkeypatch, m
 
     _, pdf_dim, metadata, *_ = initialize(microphys_scheme="morrison", lh_microphys_type=mode)
     gr = setup_grid(1, 100.0, 0.0, 500.0)
-    one = jnp.ones((1, gr.nzt))
-    zm = jnp.ones((1, gr.nzm))
-    hm = jnp.ones((1, gr.nzt, 2))
+    one = jnp.ones((gr.nzt, 1))
+    zm = jnp.ones((gr.nzm, 1))
+    hm = jnp.ones((2, gr.nzt, 1))
     stats = JaxStats.empty(l_sample=True, names=("Vrr",), grids=("zm",), ncol=1, max_nlev=gr.nzm)
 
     def sampled_tendencies(*args):
@@ -305,7 +307,7 @@ def test_morrison_silhs_feedback_boundary_and_velocity_statistics(monkeypatch, m
         wm_zm=zm,
         wp2=zm,
         wp3=one,
-        clubb_params=jnp.ones((1, nparams)),
+        clubb_params=jnp.ones((nparams, 1)),
         hydromet=hm,
         Nc_in_cloud=1.0e8 * one,
         hm_metadata=metadata,
@@ -386,8 +388,8 @@ def test_initialization_appends_source_configuration_and_correlations(
     monkeypatch.setattr(error_code, "_debug_level", debug_level)
     case_info = tmp_path / "case_setup.txt"
     case_info.write_text("Existing standalone settings\n")
-    clubb_params = jnp.zeros((1, nparams)).at[0, iomicron].set(0.2)
-    clubb_params = clubb_params.at[0, izeta_vrnce_rat].set(zeta)
+    clubb_params = jnp.zeros((nparams, 1)).at[iomicron, 0].set(0.2)
+    clubb_params = clubb_params.at[izeta_vrnce_rat, 0].set(zeta)
     config = {
         "microphys_scheme": "khairoutdinov_kogan",
         "lh_microphys_type": "interactive", "l_local_kk": True,

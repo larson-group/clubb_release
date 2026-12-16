@@ -172,7 +172,7 @@ def initialize_radiation_parameters(cfg: dict, rad_scheme: str) -> RadiationPara
         lba_zrad, lba_krad = simple_rad_lba_init(forcings_path)
     else:
         lba_zrad = jnp.zeros((33,))
-        lba_krad = jnp.zeros((33, 36))
+        lba_krad = jnp.zeros((36, 33))
 
     return RadiationParameters(
         rad_scheme=rad_scheme,

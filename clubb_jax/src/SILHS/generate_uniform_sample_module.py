@@ -36,7 +36,7 @@ def generate_uniform_lh_sample(
 
     iter is the model iteration; num_samples is n; sequence_length is n_t;
     n_vars is the number of uniform variates. X_u_one_lev has shape
-    (num_samples, n_vars), with one n_vars-dimensional sample per row.
+    (n_vars, num_samples), with one sample per column.
 
     References:
         Art B. Owen (2003), "Quasi-Monte Carlo Sampling," SIGGRAPH 2003.
@@ -66,7 +66,7 @@ def generate_uniform_lh_sample(
     one_height_time_matrix = jax.lax.cond(
         i_rmd == 0,
         lambda _: (
-            jnp.broadcast_to(jnp.arange(nt_repeat, dtype=jnp.int32)[:, None], (nt_repeat, n_vars))
+            jnp.broadcast_to(jnp.arange(nt_repeat, dtype=jnp.int32)[None, :], (n_vars, nt_repeat))
             if l_lh_deterministic_test else permute_height_time(nt_repeat, n_vars, perm_key)
         ),
         lambda _: sampling_state.one_height_time_matrix,
@@ -81,14 +81,14 @@ def generate_uniform_lh_sample(
         # zero-based sample, variate and timestep indices modulo four.
         # Each point is (stored stratum + offset)/nt_repeat.
         test_uniform_draws = jnp.array((0.125, 0.625, 0.375, 0.875))
-        j = jnp.arange(num_samples, dtype=jnp.int32)[:, None]
-        k = jnp.arange(n_vars, dtype=jnp.int32)[None, :]
+        j = jnp.arange(num_samples, dtype=jnp.int32)[None, :]
+        k = jnp.arange(n_vars, dtype=jnp.int32)[:, None]
         i_draw = (j + k + (iter - 1)) % 4
         X_u_one_lev = (1.0 / nt_repeat) * (
-            one_height_time_matrix[:num_samples] + test_uniform_draws[i_draw]
+            one_height_time_matrix[:, :num_samples] + test_uniform_draws[i_draw]
         )
     else:
-        X_u_one_lev = choose_permuted_random(nt_repeat, one_height_time_matrix[:num_samples], draw_key)
+        X_u_one_lev = choose_permuted_random(nt_repeat, one_height_time_matrix[:, :num_samples], draw_key)
 
     # Check that the iteration number increments correctly. In the source,
     # allocation initializes prior_iter; here its zero value marks the first call.
@@ -147,7 +147,7 @@ def permute_height_time(nt_repeat, n_vars, key):
         key: Native JAX random key for these draws
     """
     # Choose an integer Latin-hypercube permutation for each uniform variate.
-    return jax.vmap(lambda k: rand_permute(nt_repeat, k))(jax.random.split(key, n_vars)).T
+    return jax.vmap(lambda k: rand_permute(nt_repeat, k))(jax.random.split(key, n_vars))
 
 
 # -----------------------------------------------------------------------------

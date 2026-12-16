@@ -33,7 +33,7 @@ Branches: precip in both components / comp 1 only / comp 2 only / neither.
 
 compute_mean_stdev / norm_transform_mean_stdev (Iter131) — the orchestration that stacks
 the per-PDF-variable component means/stdevs (chi, eta, w, Ncn, then the precipitating
-hydrometeors) into the (ngrdcol, nzt, pdf_dim) arrays the rate functions index, and
+hydrometeors) into the (pdf_dim, nzt, ngrdcol) arrays the rate functions index, and
 transforms the lognormal variables (Ncn + hydrometeors) to normal (log) space. These are
 the linear/normal-space inputs assembled by setup_pdf_parameters_api before the KK rate
 calls (oracle setup_clubb_pdf_params.F90:818 + :2942). The PDF-variable index layout is
@@ -238,13 +238,13 @@ def setup_pdf_parameters_api(
     # Assertion check
     # Check that all hydrometeors are positive otherwise exit the program
     if clubb_at_least_debug_level(0):
-        negative_hydromet = jnp.any(hydromet < zero_threshold, axis=(1, 2))
+        negative_hydromet = jnp.any(hydromet < zero_threshold, axis=(-2, -3))
         def print_negative_hydromet(values, info):
             import numpy as np
-            for j, k, i in np.argwhere((values < zero_threshold).transpose(2, 1, 0)):
+            for j, k, i in np.argwhere(values < zero_threshold):
                 print(info.column_error_header_host(int(i)), file=sys.stderr)
                 print(" at beginning of setup_pdf_parameters_api: ", hm_metadata.hydromet_list[int(j)] + " = ",
-                      values[i,k,j], " < ", zero_threshold, " at k = ", k+1, file=sys.stderr)
+                      values[j, k, i], " < ", zero_threshold, " at k = ", k+1, file=sys.stderr)
         jax.lax.cond(
             jnp.any(negative_hydromet),
             lambda _: jax.debug.callback(print_negative_hydromet, hydromet, err_info, ordered=True),
@@ -314,9 +314,9 @@ def setup_pdf_parameters_api(
         # JAX adaptation: preserve the fatal code from precip_fraction, but do
         # not return early inside the traced region.
     else:
-        precip_frac = jnp.ones((ngrdcol, nzt))
-        precip_frac_1 = jnp.ones((ngrdcol, nzt))
-        precip_frac_2 = jnp.ones((ngrdcol, nzt))
+        precip_frac = jnp.ones((nzt, ngrdcol))
+        precip_frac_1 = jnp.ones((nzt, ngrdcol))
+        precip_frac_2 = jnp.ones((nzt, ngrdcol))
         precip_frac_tol = jnp.full((ngrdcol,), cloud_frac_min)
 
     precip_fracs = PrecipitationFractions(
@@ -344,7 +344,7 @@ def setup_pdf_parameters_api(
 
     const_corr_chi_Ncn_n_cloud = jnp.full_like(
         Nc_in_cloud,
-        corr_array_n_cloud[hm_metadata.iiPDF_Ncn, hm_metadata.iiPDF_chi],
+        corr_array_n_cloud[hm_metadata.iiPDF_chi, hm_metadata.iiPDF_Ncn],
     )
     const_corr_chi_Ncn = corr_NN2NL(
         const_corr_chi_Ncn_n_cloud,
@@ -366,8 +366,8 @@ def setup_pdf_parameters_api(
     hmp2_ip_on_hmm2_ip = hm_metadata.hmp2_ip_on_hmm2_ip
     precip_frac_safe = jnp.where(precip_frac > 0.0, precip_frac, 1.0)
     hydrometp2_zt = jnp.where(
-        hydromet >= hydromet_tol[None, None, :],
-        ((hmp2_ip_on_hmm2_ip[None, None, :] + 1.0) / precip_frac_safe[:, :, None] - 1.0)
+        hydromet >= hydromet_tol[:, None, None],
+        ((hmp2_ip_on_hmm2_ip[:, None, None] + 1.0) / precip_frac_safe[None, :, :] - 1.0)
         * hydromet**2,
         0.0,
     )
@@ -381,18 +381,18 @@ def setup_pdf_parameters_api(
                 nzt,
                 ngrdcol,
                 gr,
-                hydrometp2_zt[:, :, j],
+                hydrometp2_zt[j, :, :],
                 zero_threshold,
             )
-            .at[:, gr.k_ub_zm]
+            .at[gr.k_ub_zm, :]
             .set(0.0)
             for j in range(hydromet_dim)
         ],
-        axis=-1,
+        axis=0,
     )
 
-    wphydrometp_zt = jnp.zeros((ngrdcol, nzt, hydromet_dim))
-    wpNcnp_zt = jnp.zeros((ngrdcol, nzt))
+    wphydrometp_zt = jnp.zeros((hydromet_dim, nzt, ngrdcol))
+    wpNcnp_zt = jnp.zeros((nzt, ngrdcol))
 
     # Calculate correlations involving w and Ncn by first calculating the
     # overall covariance of w and Ncn using the down-gradient approximation.
@@ -409,11 +409,11 @@ def setup_pdf_parameters_api(
         )
 
         wphydrometp_zt = jnp.stack(
-            [zm2zt(nzm, nzt, ngrdcol, gr, wphydrometp[:, :, j]) for j in range(hydromet_dim)],
-            axis=-1,
+            [zm2zt(nzm, nzt, ngrdcol, gr, wphydrometp[j, :, :]) for j in range(hydromet_dim)],
+            axis=0,
         )
         wphydrometp_zt = jnp.where(
-            hydromet < hydromet_tol[None, None, :],
+            hydromet < hydromet_tol[:, None, None],
             0.0,
             wphydrometp_zt,
         )
@@ -421,22 +421,22 @@ def setup_pdf_parameters_api(
         clipped_wphydrometp_zt = []
         for j in range(hydromet_dim):
             wphydrometp_zt_j, _wphydrometp_chnge_j = clip_covar(
-                nzt, ngrdcol, clip_wphydrometp, wp2_zt, hydrometp2_zt[:, :, j],  # In
-                wphydrometp_zt[:, :, j],                                         # InOut
+                nzt, ngrdcol, clip_wphydrometp, wp2_zt, hydrometp2_zt[j, :, :],  # In
+                wphydrometp_zt[j, :, :],                                         # InOut
             )
             clipped_wphydrometp_zt.append(wphydrometp_zt_j)
-        wphydrometp_zt = jnp.stack(clipped_wphydrometp_zt, axis=-1)
+        wphydrometp_zt = jnp.stack(clipped_wphydrometp_zt, axis=0)
 
         if clubb_params.ndim == 1:
-            Kh_zm_c_K_hm = -clubb_params[ic_K_hm] * Kh_zm
+            Kh_zm_c_K_hm = -clubb_params[..., ic_K_hm] * Kh_zm
         else:
-            Kh_zm_c_K_hm = -clubb_params[:, ic_K_hm][:, None] * Kh_zm
+            Kh_zm_c_K_hm = -clubb_params[ic_K_hm, :][None, :] * Kh_zm
 
         wpNcnp_zm = calc_xpwp(nzm, nzt, ngrdcol, gr, Kh_zm_c_K_hm, Ncnm)
 
         # Boundary conditions; We are assuming zero flux.
-        wpNcnp_zm = wpNcnp_zm.at[:, 0].set(0.0)
-        wpNcnp_zm = wpNcnp_zm.at[:, nzm - 1].set(0.0)
+        wpNcnp_zm = wpNcnp_zm.at[0, :].set(0.0)
+        wpNcnp_zm = wpNcnp_zm.at[nzm - 1, :].set(0.0)
 
         # Interpolate the covariances to thermodynamic grid levels.
         wpNcnp_zt = zm2zt(nzm, nzt, ngrdcol, gr, wpNcnp_zm)
@@ -450,16 +450,16 @@ def setup_pdf_parameters_api(
 
     # Unpack CLUBB parameters.
     if clubb_params.ndim == 1:
-        omicron = clubb_params[iomicron]
-        zeta_vrnce_rat = clubb_params[izeta_vrnce_rat]
+        omicron = clubb_params[..., iomicron]
+        zeta_vrnce_rat = clubb_params[..., izeta_vrnce_rat]
     else:
-        omicron = clubb_params[:, iomicron][:, None]
-        zeta_vrnce_rat = clubb_params[:, izeta_vrnce_rat][:, None]
+        omicron = clubb_params[iomicron, :][None, :]
+        zeta_vrnce_rat = clubb_params[izeta_vrnce_rat, :][None, :]
 
     hydromets = [
         (
-            hydromet[:, :, j],
-            hydrometp2_zt[:, :, j],
+            hydromet[j, :, :],
+            hydrometp2_zt[j, :, :],
             hmp2_ip_on_hmm2_ip[j],
             hydromet_tol[j],
         )
@@ -544,7 +544,7 @@ def setup_pdf_parameters_api(
             l_calc_w_corr,                     # In
         )
         corr_array_1_n = jnp.where(
-            (rcm_pdf > rc_tol)[:, :, None, None],
+            (rcm_pdf > rc_tol)[None, None, :, :],
             corr_cloud,
             corr_below,
         )
@@ -559,13 +559,13 @@ def setup_pdf_parameters_api(
             return corr_cholesky_mtx, corr_array_n
 
         corr_cholesky_mtx_1, corr_array_1_n = jax.vmap(
-            jax.vmap(_diag_cholesky, in_axes=0),
-            in_axes=0,
-        )(corr_array_1_n)
+            jax.vmap(_diag_cholesky, in_axes=-1, out_axes=-1),
+            in_axes=-1,
+        out_axes=-1)(corr_array_1_n)
         corr_cholesky_mtx_2, corr_array_2_n = jax.vmap(
-            jax.vmap(_diag_cholesky, in_axes=0),
-            in_axes=0,
-        )(corr_array_2_n)
+            jax.vmap(_diag_cholesky, in_axes=-1, out_axes=-1),
+            in_axes=-1,
+        out_axes=-1)(corr_array_2_n)
     else:
         if l_fix_w_chi_eta_correlations and not l_calc_w_corr:
             # When the flags are set this way, the correlation matrices do not
@@ -642,18 +642,18 @@ def setup_pdf_parameters_api(
                 _corr_array_scaling, corr_cholesky_mtx, _l_corr_array_scaling = Cholesky_factor(
                     corr_array_n
                 )
-                return jnp.tril(corr_cholesky_mtx)
+                return jnp.triu(corr_cholesky_mtx)
 
             # Compute choleksy factorization for the correlation matrix of 1st PDF component
             corr_cholesky_mtx_1 = jax.vmap(
-                jax.vmap(_cholesky, in_axes=0),
-                in_axes=0,
-            )(corr_array_1_n)
+                jax.vmap(_cholesky, in_axes=-1, out_axes=-1),
+                in_axes=-1,
+            out_axes=-1)(corr_array_1_n)
             # Compute choleksy factorization for the correlation matrix of 2nd PDF component
             corr_cholesky_mtx_2 = jax.vmap(
-                jax.vmap(_cholesky, in_axes=0),
-                in_axes=0,
-            )(corr_array_2_n)
+                jax.vmap(_cholesky, in_axes=-1, out_axes=-1),
+                in_axes=-1,
+            out_axes=-1)(corr_array_2_n)
 
     # hydromet_pdf_params is optional, so if it is not present we simply skip
     # the steps to compute it.
@@ -687,7 +687,7 @@ def setup_pdf_parameters_api(
         for j in range(hydromet_dim):
             hm_type = hm_metadata.hydromet_list[j]
             var_name = f"{hm_type[:2].strip()}p2_zt"
-            stats = stats.update(var_name, hydrometp2_zt[:, :, j])
+            stats = stats.update(var_name, hydrometp2_zt[j, :, :])
 
         if corr_array_1 is not None and corr_array_2 is not None:
             stats = pdf_param_hm_stats(
@@ -716,8 +716,8 @@ def setup_pdf_parameters_api(
                 pdf_params.rt_1, pdf_params.rt_2,                                    # In
                 pdf_params.crt_1, pdf_params.crt_2,                                  # In
                 pdf_params.mixt_frac,                                                # In
-                corr_array_1_n[:, :, hm_metadata.iiPDF_chi, hm_metadata.iiPDF_eta],  # In
-                corr_array_2_n[:, :, hm_metadata.iiPDF_chi, hm_metadata.iiPDF_eta],  # In
+                corr_array_1_n[hm_metadata.iiPDF_eta, hm_metadata.iiPDF_chi, :, :],  # In
+                corr_array_2_n[hm_metadata.iiPDF_eta, hm_metadata.iiPDF_chi, :, :],  # In
             )
             rtp2_zm_from_chi = zt2zm(
                 nzm,
@@ -746,19 +746,18 @@ def setup_pdf_parameters_api(
         bad_corr = jnp.zeros((ngrdcol,), dtype=bool)
         for corr_array_n in (corr_array_1_n, corr_array_2_n):
             symmetric = jnp.all(
-                jnp.abs(corr_array_n - jnp.swapaxes(corr_array_n, -1, -2)) <= symmetry_tol, axis=(1, 2, 3)
+                jnp.abs(corr_array_n - jnp.swapaxes(corr_array_n, 0, 1)) <= symmetry_tol, axis=(-2, -3, -4)
             )
-            unit_diagonal = jnp.all(
-                jnp.abs(jnp.diagonal(corr_array_n, axis1=-2, axis2=-1) - 1.0) <= eps, axis=(1, 2)
-            )
+            diagonal = jnp.diagonal(corr_array_n, axis1=0, axis2=1)
+            unit_diagonal = jnp.all(jnp.abs(diagonal - 1.0) <= eps, axis=(0, 2))
             bad_corr = bad_corr | ~symmetric | ~unit_diagonal
         err_info = err_info.set_fatal(mask=bad_corr)
         def print_corr_errors(first, second, info):
             from clubb_jax.src.CLUBB_core.corr_varnce_module import assert_corr_symmetric
             for i in range(ngrdcol):
                 for k in range(nzt):
-                    ok_first = assert_corr_symmetric(first[i,k])
-                    ok_second = assert_corr_symmetric(second[i,k])
+                    ok_first = assert_corr_symmetric(first[..., k, i])
+                    ok_second = assert_corr_symmetric(second[..., k, i])
                     if not ok_first or not ok_second or info.err_code[i] == CLUBB_FATAL_ERROR:
                         print(info.column_error_header_host(i), file=sys.stderr)
         jax.lax.cond(
@@ -1274,7 +1273,7 @@ def calc_comp_mu_sigma_hm(hmm, hmp2, hmp2_ip_on_hmm2_ip, mixt_frac,
           sigma_hm_1_sqd_on_mu_hm_1_sqd, & ! Ratio sigma_hm_1**2 / mu_hm_1**2    [-]
           sigma_hm_2_sqd_on_mu_hm_2_sqd    ! Ratio sigma_hm_2**2 / mu_hm_2**2    [-]
     """
-    pftol = precip_frac_tol[:, None]
+    pftol = precip_frac_tol[None, :]
     oma = 1.0 - mixt_frac
 
     # Branch masks (mirror the Fortran if/elseif ladder).
@@ -1554,9 +1553,9 @@ def compute_mean_stdev(chi_1, chi_2, stdev_chi_1, stdev_chi_2,
         s2m2_1_cols.append(s1r); s2m2_2_cols.append(s2r)
         hm1_list.append(hm1); hm2_list.append(hm2)
 
-    stack = lambda cols: jnp.stack([jnp.broadcast_to(c, chi_1.shape) for c in cols], axis=-1)
-    hm_1 = jnp.stack(hm1_list, axis=-1) if hm1_list else jnp.zeros(chi_1.shape + (0,))
-    hm_2 = jnp.stack(hm2_list, axis=-1) if hm2_list else jnp.zeros(chi_1.shape + (0,))
+    stack = lambda cols: jnp.stack([jnp.broadcast_to(c, chi_1.shape) for c in cols], axis=0)
+    hm_1 = jnp.stack(hm1_list, axis=0) if hm1_list else jnp.zeros((0, *chi_1.shape))
+    hm_2 = jnp.stack(hm2_list, axis=0) if hm2_list else jnp.zeros((0, *chi_1.shape))
     return (stack(mu1_cols), stack(mu2_cols), stack(sig1_cols), stack(sig2_cols),
             hm_1, hm_2, stack(s2m2_1_cols), stack(s2m2_2_cols))
 
@@ -1627,25 +1626,25 @@ def norm_transform_mean_stdev(mu_x_1, mu_x_2, sigma_x_1, sigma_x_2,
     sigma_x_2_n = sigma_x_2
 
     # Ncn (single lognormal: components share the moments).
-    mu_Ncn_1_n, sig_Ncn_1_n = _to_n(mu_x_1_n[..., IIPDF_NCN], s2m2_1[..., IIPDF_NCN])
-    mu_Ncn_2_n, sig_Ncn_2_n = _to_n(mu_x_2_n[..., IIPDF_NCN], s2m2_2[..., IIPDF_NCN])
+    mu_Ncn_1_n, sig_Ncn_1_n = _to_n(mu_x_1_n[IIPDF_NCN, ...], s2m2_1[IIPDF_NCN, ...])
+    mu_Ncn_2_n, sig_Ncn_2_n = _to_n(mu_x_2_n[IIPDF_NCN, ...], s2m2_2[IIPDF_NCN, ...])
     if l_const_Nc_in_cloud:
         sig_Ncn_1_n = jnp.zeros_like(sig_Ncn_1_n)
         sig_Ncn_2_n = jnp.zeros_like(sig_Ncn_2_n)
-    mu_x_1_n = mu_x_1_n.at[..., IIPDF_NCN].set(mu_Ncn_1_n)
-    mu_x_2_n = mu_x_2_n.at[..., IIPDF_NCN].set(mu_Ncn_2_n)
-    sigma_x_1_n = sigma_x_1_n.at[..., IIPDF_NCN].set(sig_Ncn_1_n)
-    sigma_x_2_n = sigma_x_2_n.at[..., IIPDF_NCN].set(sig_Ncn_2_n)
+    mu_x_1_n = mu_x_1_n.at[IIPDF_NCN, ...].set(mu_Ncn_1_n)
+    mu_x_2_n = mu_x_2_n.at[IIPDF_NCN, ...].set(mu_Ncn_2_n)
+    sigma_x_1_n = sigma_x_1_n.at[IIPDF_NCN, ...].set(sig_Ncn_1_n)
+    sigma_x_2_n = sigma_x_2_n.at[IIPDF_NCN, ...].set(sig_Ncn_2_n)
 
     # Precipitating hydrometeors (pdf indices after Ncn).
     for j, _hm_tol in enumerate(hydromet_tols):
         ivar = IIPDF_NCN + 1 + j
-        m1n, s1n = _to_n(mu_x_1_n[..., ivar], s2m2_1[..., ivar])
-        m2n, s2n = _to_n(mu_x_2_n[..., ivar], s2m2_2[..., ivar])
-        mu_x_1_n = mu_x_1_n.at[..., ivar].set(m1n)
-        mu_x_2_n = mu_x_2_n.at[..., ivar].set(m2n)
-        sigma_x_1_n = sigma_x_1_n.at[..., ivar].set(s1n)
-        sigma_x_2_n = sigma_x_2_n.at[..., ivar].set(s2n)
+        m1n, s1n = _to_n(mu_x_1_n[ivar, ...], s2m2_1[ivar, ...])
+        m2n, s2n = _to_n(mu_x_2_n[ivar, ...], s2m2_2[ivar, ...])
+        mu_x_1_n = mu_x_1_n.at[ivar, ...].set(m1n)
+        mu_x_2_n = mu_x_2_n.at[ivar, ...].set(m2n)
+        sigma_x_1_n = sigma_x_1_n.at[ivar, ...].set(s1n)
+        sigma_x_2_n = sigma_x_2_n.at[ivar, ...].set(s2n)
 
     return mu_x_1_n, mu_x_2_n, sigma_x_1_n, sigma_x_2_n
 
@@ -1772,7 +1771,7 @@ def calc_corr_w_hm_n(wm, wphydrometp, mu_w_1, mu_w_2, mu_hm_1, mu_hm_2,
 
 def _corr_cloud_below(rc_1, rc_2, corr_cloud, corr_below):
     """Per-component in-precip correlation by cloud presence: rc_i > rc_tol → cloud value, else below-cloud
-    value (the shared body of component_corr_{x_hm,hmx_hmy,w_hm}_n_ip). rc_1/rc_2 are (ngrdcol,nzt)."""
+    value (the shared body of component_corr_{x_hm,hmx_hmy,w_hm}_n_ip). rc_1/rc_2 are (nzt,ngrdcol)."""
     c1 = jnp.where(rc_1 > rc_tol, corr_cloud, corr_below)
     c2 = jnp.where(rc_2 > rc_tol, corr_cloud, corr_below)
     return c1, c2
@@ -1996,16 +1995,16 @@ def comp_corr_norm(mu_x_1, mu_x_2, sigma_x_1, sigma_x_2, sigma_x_1_n, sigma_x_2_
                    pdf_params_corr=None):
     """Assemble the normal-space PDF correlation arrays.
 
-    Builds the lower-triangular (then symmetrized) (ngrdcol, nzt, pdf_dim, pdf_dim) correlation arrays for the
+    Builds the upper-triangular (then symmetrized) (pdf_dim, pdf_dim, nzt, ngrdcol) correlation arrays for the
     two PDF components from the component_corr_* routines plus calc_corr_w_hm_n (for the w-correlations when
     l_calc_w_corr). The prescribed-array index layout is chi, eta, w, Ncn, <hydrometeors> (iiPDF indices).
 
-    Arrays: mu_x_*/sigma_x_* are (ngrdcol, nzt, pdf_dim); wm_zt/rc_*/mixt_frac/precip_frac_*/wpNcnp_zt are
-    (ngrdcol, nzt); wphydrometp_zt is (ngrdcol, nzt, hydromet_dim); corr_array_n_cloud/below are
+    Arrays: mu_x_*/sigma_x_* are (pdf_dim, nzt, ngrdcol); wm_zt/rc_*/mixt_frac/precip_frac_*/wpNcnp_zt are
+    (nzt, ngrdcol); wphydrometp_zt is (hydromet_dim, nzt, ngrdcol); corr_array_n_cloud/below are
     (pdf_dim, pdf_dim). pdf2hydromet maps a pdf index to its hydromet index. pdf_params_corr (with keys
     corr_chi_eta_1/2, corr_w_chi_1/2) is required only for the l_fix_w_chi_eta_correlations=False path.
 
-    Returns (corr_array_1_n, corr_array_2_n), each (ngrdcol, nzt, pdf_dim, pdf_dim), symmetric, unit diagonal.
+    Returns (corr_array_1_n, corr_array_2_n), each (pdf_dim, pdf_dim, nzt, ngrdcol), symmetric, unit diagonal.
 
     Faithfulness note: the l_fix_w_chi_eta_correlations=False ("preferred") branch reproduces the Fortran's
     eta–w block exactly, including its quirk (F90:1560) of writing corr_w_chi into the (w, chi) slot a second
@@ -2068,15 +2067,15 @@ def comp_corr_norm(mu_x_1, mu_x_2, sigma_x_1, sigma_x_2, sigma_x_1_n, sigma_x_2_
     """
     cc = corr_array_n_cloud; cb = corr_array_n_below
 
-    ng, nzt, pdf_dim = mu_x_1.shape
-    ones = jnp.ones((ng, nzt))
+    pdf_dim, nzt, ng = mu_x_1.shape
+    ones = jnp.ones((nzt, ng))
     hm_indices = list(range(iiPDF_Ncn + 1, pdf_dim))   # hydrometeor pdf indices
 
-    A1 = jnp.zeros((ng, nzt, pdf_dim, pdf_dim))
-    A2 = jnp.zeros((ng, nzt, pdf_dim, pdf_dim))
+    A1 = jnp.zeros((pdf_dim, pdf_dim, nzt, ng))
+    A2 = jnp.zeros((pdf_dim, pdf_dim, nzt, ng))
     idx = jnp.arange(pdf_dim)
-    A1 = A1.at[:, :, idx, idx].set(1.0)
-    A2 = A2.at[:, :, idx, idx].set(1.0)
+    A1 = A1.at[idx, idx, :, :].set(1.0)
+    A2 = A2.at[idx, idx, :, :].set(1.0)
     # Normal space correlations
     # Initialize corr_w_hm_1_n and corr_w_hm_2_n arrays to 0.
     # Set ones_vector to a vector of 1s.
@@ -2088,33 +2087,33 @@ def comp_corr_norm(mu_x_1, mu_x_2, sigma_x_1, sigma_x_2, sigma_x_1_n, sigma_x_2_
     # chi, eta, w, Ncn, <hydrometeors> (indices increasing from left to right)
 
     def _set(A, r, c, val):
-        return A.at[:, :, r, c].set(val)
+        return A.at[..., c, r, :, :].set(val)
 
     # Calculate normal space correlations involving w by first calculating total
     # covariances involving w (<w'Ncn'>, etc.) using the down-gradient
     # approximation.
-    corr_w_Ncn_1 = jnp.zeros((ng, nzt)); corr_w_Ncn_2 = jnp.zeros((ng, nzt))
-    corr_w_hm_1 = {j: jnp.zeros((ng, nzt)) for j in hm_indices}
-    corr_w_hm_2 = {j: jnp.zeros((ng, nzt)) for j in hm_indices}
+    corr_w_Ncn_1 = jnp.zeros((nzt, ng)); corr_w_Ncn_2 = jnp.zeros((nzt, ng))
+    corr_w_hm_1 = {j: jnp.zeros((nzt, ng)) for j in hm_indices}
+    corr_w_hm_2 = {j: jnp.zeros((nzt, ng)) for j in hm_indices}
     if l_calc_w_corr:
         # Calculate the correlation of w and ln Ncn in each PDF component.
         # The subroutine calc_corr_w_hm_n can be used to do this as long as a
         # value of 1 is sent in for precip_frac_1 and precip_frac_2.
         corr_w_Ncn_1, corr_w_Ncn_2 = calc_corr_w_hm_n(
-            wm_zt, wpNcnp_zt, mu_x_1[:, :, iiPDF_w], mu_x_2[:, :, iiPDF_w],
-            mu_x_1[:, :, iiPDF_Ncn], mu_x_2[:, :, iiPDF_Ncn],
-            sigma_x_1[:, :, iiPDF_w], sigma_x_2[:, :, iiPDF_w],
-            sigma_x_1[:, :, iiPDF_Ncn], sigma_x_2[:, :, iiPDF_Ncn],
-            sigma_x_1_n[:, :, iiPDF_Ncn], sigma_x_2_n[:, :, iiPDF_Ncn],
+            wm_zt, wpNcnp_zt, mu_x_1[iiPDF_w, :, :], mu_x_2[iiPDF_w, :, :],
+            mu_x_1[iiPDF_Ncn, :, :], mu_x_2[iiPDF_Ncn, :, :],
+            sigma_x_1[iiPDF_w, :, :], sigma_x_2[iiPDF_w, :, :],
+            sigma_x_1[iiPDF_Ncn, :, :], sigma_x_2[iiPDF_Ncn, :, :],
+            sigma_x_1_n[iiPDF_Ncn, :, :], sigma_x_2_n[iiPDF_Ncn, :, :],
             mixt_frac, ones, ones, Ncn_tol_val)
         for j in hm_indices:
             # Calculate the correlation of w and the natural logarithm of the
             # hydrometeor for each PDF component and each hydrometeor type.
             hm_idx = int(pdf2hydromet[j])
             corr_w_hm_1[j], corr_w_hm_2[j] = calc_corr_w_hm_n(
-                wm_zt, wphydrometp_zt[:, :, hm_idx], mu_x_1[:, :, iiPDF_w], mu_x_2[:, :, iiPDF_w],
-                mu_x_1[:, :, j], mu_x_2[:, :, j], sigma_x_1[:, :, iiPDF_w], sigma_x_2[:, :, iiPDF_w],
-                sigma_x_1[:, :, j], sigma_x_2[:, :, j], sigma_x_1_n[:, :, j], sigma_x_2_n[:, :, j],
+                wm_zt, wphydrometp_zt[hm_idx, :, :], mu_x_1[iiPDF_w, :, :], mu_x_2[iiPDF_w, :, :],
+                mu_x_1[j, :, :], mu_x_2[j, :, :], sigma_x_1[iiPDF_w, :, :], sigma_x_2[iiPDF_w, :, :],
+                sigma_x_1[j, :, :], sigma_x_2[j, :, :], sigma_x_1_n[j, :, :], sigma_x_2_n[j, :, :],
                 mixt_frac, precip_frac_1, precip_frac_2, hydromet_tol[hm_idx])
 
     # In order to decompose the normal space correlation matrix,
@@ -2123,8 +2122,8 @@ def comp_corr_norm(mu_x_1, mu_x_2, sigma_x_1, sigma_x_2, sigma_x_1_n, sigma_x_2_
     if l_fix_w_chi_eta_correlations:
         # Correlation of chi (old s) and eta (old t)
         l_limit_corr_chi_eta = True  # Flag to limit the correlation of chi and eta [-]
-        c1, c2 = component_corr_chi_eta(rc_1, rc_2, cc[iiPDF_eta, iiPDF_chi],
-                                        cb[iiPDF_eta, iiPDF_chi], l_limit_corr_chi_eta)
+        c1, c2 = component_corr_chi_eta(rc_1, rc_2, cc[iiPDF_chi, iiPDF_eta],
+                                        cb[iiPDF_chi, iiPDF_eta], l_limit_corr_chi_eta)
     else:
         # Preferred, more accurate version.
         c1 = pdf_params_corr['corr_chi_eta_1']
@@ -2133,7 +2132,7 @@ def comp_corr_norm(mu_x_1, mu_x_2, sigma_x_1, sigma_x_2, sigma_x_1_n, sigma_x_2_
 
     if l_fix_w_chi_eta_correlations:
         # Correlation of chi (old s) and w
-        c1, c2 = component_corr_w_x(rc_1, rc_2, cc[iiPDF_w, iiPDF_chi], cb[iiPDF_w, iiPDF_chi],
+        c1, c2 = component_corr_w_x(rc_1, rc_2, cc[iiPDF_chi, iiPDF_w], cb[iiPDF_chi, iiPDF_w],
                                     iiPDF_type, l_follow_ADG1_PDF_standards)
     else:
         # Preferred, more accurate version.
@@ -2142,18 +2141,18 @@ def comp_corr_norm(mu_x_1, mu_x_2, sigma_x_1, sigma_x_2, sigma_x_1_n, sigma_x_2_
 
     # Correlation of chi (old s) and ln Ncn, corr_array_n_cloud used twice because
     # Ncn is an inherently in-cloud property.
-    c1, c2 = component_corr_x_hm_n_ip(rc_1, rc_2, cc[iiPDF_Ncn, iiPDF_chi], cc[iiPDF_Ncn, iiPDF_chi])
+    c1, c2 = component_corr_x_hm_n_ip(rc_1, rc_2, cc[iiPDF_chi, iiPDF_Ncn], cc[iiPDF_chi, iiPDF_Ncn])
     A1 = _set(A1, iiPDF_Ncn, iiPDF_chi, c1); A2 = _set(A2, iiPDF_Ncn, iiPDF_chi, c2)
 
     # Correlation of chi (old s) and the natural logarithm of the hydrometeors
     for j in hm_indices:
-        c1, c2 = component_corr_x_hm_n_ip(rc_1, rc_2, cc[j, iiPDF_chi], cb[j, iiPDF_chi])
+        c1, c2 = component_corr_x_hm_n_ip(rc_1, rc_2, cc[iiPDF_chi, j], cb[iiPDF_chi, j])
         A1 = _set(A1, j, iiPDF_chi, c1); A2 = _set(A2, j, iiPDF_chi, c2)
 
     # Correlation of eta (old t) and w
     if l_fix_w_chi_eta_correlations:
         # Correlation of chi (old s) and w
-        c1, c2 = component_corr_w_x(rc_1, rc_2, cc[iiPDF_w, iiPDF_eta], cb[iiPDF_w, iiPDF_eta],
+        c1, c2 = component_corr_w_x(rc_1, rc_2, cc[iiPDF_eta, iiPDF_w], cb[iiPDF_eta, iiPDF_w],
                                     iiPDF_type, l_follow_ADG1_PDF_standards)
         A1 = _set(A1, iiPDF_w, iiPDF_eta, c1); A2 = _set(A2, iiPDF_w, iiPDF_eta, c2)
     else:
@@ -2164,42 +2163,42 @@ def comp_corr_norm(mu_x_1, mu_x_2, sigma_x_1, sigma_x_2, sigma_x_1_n, sigma_x_2_
 
     # Correlation of eta (old t) and ln Ncn, corr_array_n_cloud used twice because
     # Ncn is an inherently in-cloud property.
-    c1, c2 = component_corr_x_hm_n_ip(rc_1, rc_2, cc[iiPDF_Ncn, iiPDF_eta], cc[iiPDF_Ncn, iiPDF_eta])
+    c1, c2 = component_corr_x_hm_n_ip(rc_1, rc_2, cc[iiPDF_eta, iiPDF_Ncn], cc[iiPDF_eta, iiPDF_Ncn])
     A1 = _set(A1, iiPDF_Ncn, iiPDF_eta, c1); A2 = _set(A2, iiPDF_Ncn, iiPDF_eta, c2)
 
     # Correlation of eta (old t) and the natural logarithm of the hydrometeors
     for j in hm_indices:
-        c1, c2 = component_corr_eta_hm_n_ip(A1[:, :, iiPDF_eta, iiPDF_chi], A1[:, :, j, iiPDF_chi],
-                                            A2[:, :, iiPDF_eta, iiPDF_chi], A2[:, :, j, iiPDF_chi])
+        c1, c2 = component_corr_eta_hm_n_ip(A1[iiPDF_chi, iiPDF_eta, :, :], A1[iiPDF_chi, j, :, :],
+                                            A2[iiPDF_chi, iiPDF_eta, :, :], A2[iiPDF_chi, j, :, :])
         A1 = _set(A1, j, iiPDF_eta, c1); A2 = _set(A2, j, iiPDF_eta, c2)
 
     # Correlation of w and ln Ncn
     c1, c2 = component_corr_w_hm_n_ip(corr_w_Ncn_1, rc_1, corr_w_Ncn_2, rc_2,
-                                      cc[iiPDF_Ncn, iiPDF_w], cb[iiPDF_Ncn, iiPDF_w], l_calc_w_corr)
+                                      cc[iiPDF_w, iiPDF_Ncn], cb[iiPDF_w, iiPDF_Ncn], l_calc_w_corr)
     A1 = _set(A1, iiPDF_Ncn, iiPDF_w, c1); A2 = _set(A2, iiPDF_Ncn, iiPDF_w, c2)
 
     # Correlation of w and the natural logarithm of the hydrometeors
     for j in hm_indices:
         c1, c2 = component_corr_w_hm_n_ip(corr_w_hm_1[j], rc_1, corr_w_hm_2[j], rc_2,
-                                          cc[j, iiPDF_w], cb[j, iiPDF_w], l_calc_w_corr)
+                                          cc[iiPDF_w, j], cb[iiPDF_w, j], l_calc_w_corr)
         A1 = _set(A1, j, iiPDF_w, c1); A2 = _set(A2, j, iiPDF_w, c2)
 
     # Correlation of ln Ncn and the natural logarithm of the hydrometeors
     for j in hm_indices:
-        c1, c2 = component_corr_hmx_hmy_n_ip(rc_1, rc_2, cc[j, iiPDF_Ncn], cb[j, iiPDF_Ncn])
+        c1, c2 = component_corr_hmx_hmy_n_ip(rc_1, rc_2, cc[iiPDF_Ncn, j], cb[iiPDF_Ncn, j])
         A1 = _set(A1, j, iiPDF_Ncn, c1); A2 = _set(A2, j, iiPDF_Ncn, c2)
 
     # Correlation of the natural logarithm of two hydrometeors
     for ii in range(iiPDF_Ncn + 1, pdf_dim - 1):
         for jj in range(ii + 1, pdf_dim):
-            c1, c2 = component_corr_hmx_hmy_n_ip(rc_1, rc_2, cc[jj, ii], cb[jj, ii])
+            c1, c2 = component_corr_hmx_hmy_n_ip(rc_1, rc_2, cc[ii, jj], cb[ii, jj])
             A1 = _set(A1, jj, ii, c1); A2 = _set(A2, jj, ii, c2)
 
     # For ease of use later in the code, we make the correlation arrays
     # symmetrical
-    eye = jnp.zeros((ng, nzt, pdf_dim, pdf_dim)).at[:, :, idx, idx].set(1.0)
-    A1 = A1 + jnp.swapaxes(A1, -1, -2) - eye
-    A2 = A2 + jnp.swapaxes(A2, -1, -2) - eye
+    eye = jnp.zeros((pdf_dim, pdf_dim, nzt, ng)).at[idx, idx, :, :].set(1.0)
+    A1 = A1 + jnp.swapaxes(A1, 0, 1) - eye
+    A2 = A2 + jnp.swapaxes(A2, 0, 1) - eye
     return A1, A2
 
 
@@ -2252,14 +2251,14 @@ def denorm_transform_corr(sigma_x_1_n, sigma_x_2_n, sigma2_on_mu2_ip_1, sigma2_o
     r1 = sigma2_on_mu2_ip_1; r2 = sigma2_on_mu2_ip_2
     Cn1 = corr_array_1_n; Cn2 = corr_array_2_n
 
-    ng, nzt, pdf_dim, _ = Cn1.shape
+    _, pdf_dim, nzt, ng = Cn1.shape
     idx = jnp.arange(pdf_dim)
-    A1 = jnp.zeros((ng, nzt, pdf_dim, pdf_dim)).at[:, :, idx, idx].set(1.0)
-    A2 = jnp.zeros((ng, nzt, pdf_dim, pdf_dim)).at[:, :, idx, idx].set(1.0)
+    A1 = jnp.zeros((pdf_dim, pdf_dim, nzt, ng)).at[idx, idx, :, :].set(1.0)
+    A2 = jnp.zeros((pdf_dim, pdf_dim, nzt, ng)).at[idx, idx, :, :].set(1.0)
     hm_indices = list(range(iiPDF_Ncn + 1, pdf_dim))
 
     def _s(A, r, c, val):
-        return A.at[:, :, r, c].set(val)
+        return A.at[..., c, r, :, :].set(val)
 
     # Initialize diagonal elements to one
     # The correlations in each PDF component between two of w, chi (old s), and
@@ -2268,7 +2267,7 @@ def denorm_transform_corr(sigma_x_1_n, sigma_x_2_n, sigma2_on_mu2_ip_1, sigma2_o
     # normal space correlations between any two of these variables are the same
     # as the actual correlations.
     for (rr, cc_) in ((iiPDF_eta, iiPDF_chi), (iiPDF_w, iiPDF_chi), (iiPDF_w, iiPDF_eta)):
-        A1 = _s(A1, rr, cc_, Cn1[:, :, rr, cc_]); A2 = _s(A2, rr, cc_, Cn2[:, :, rr, cc_])
+        A1 = _s(A1, rr, cc_, Cn1[cc_, rr, :, :]); A2 = _s(A2, rr, cc_, Cn2[cc_, rr, :, :])
 
     # Calculate the true correlation of variables that have an assumed normal
     # distribution and variables that have an assumed lognormal distribution
@@ -2277,8 +2276,8 @@ def denorm_transform_corr(sigma_x_1_n, sigma_x_2_n, sigma2_on_mu2_ip_1, sigma2_o
     # lognormal distribution.
     # Transform the correlations between chi/eta/w and N_cn to standard space.
     for x in (iiPDF_chi, iiPDF_eta, iiPDF_w):
-        A1 = _s(A1, iiPDF_Ncn, x, corr_NN2NL(Cn1[:, :, iiPDF_Ncn, x], s1n[:, :, iiPDF_Ncn], r1[:, :, iiPDF_Ncn]))
-        A2 = _s(A2, iiPDF_Ncn, x, corr_NN2NL(Cn2[:, :, iiPDF_Ncn, x], s2n[:, :, iiPDF_Ncn], r1[:, :, iiPDF_Ncn]))
+        A1 = _s(A1, iiPDF_Ncn, x, corr_NN2NL(Cn1[x, iiPDF_Ncn, :, :], s1n[iiPDF_Ncn, :, :], r1[iiPDF_Ncn, :, :]))
+        A2 = _s(A2, iiPDF_Ncn, x, corr_NN2NL(Cn2[x, iiPDF_Ncn, :, :], s2n[iiPDF_Ncn, :, :], r1[iiPDF_Ncn, :, :]))
 
     # Transform the correlations (in-precip) between chi/eta/w and the
     # precipitating hydrometeors to standard space.
@@ -2286,10 +2285,10 @@ def denorm_transform_corr(sigma_x_1_n, sigma_x_2_n, sigma2_on_mu2_ip_1, sigma2_o
         for j in hm_indices:
             # Transform the correlation (in-precip) between w, chi, or eta and a
             # precipitating hydrometeor, hm, to standard space in PDF component 1.
-            A1 = _s(A1, j, x, corr_NN2NL(Cn1[:, :, j, x], s1n[:, :, j], r1[:, :, j]))
+            A1 = _s(A1, j, x, corr_NN2NL(Cn1[x, j, :, :], s1n[j, :, :], r1[j, :, :]))
             # Transform the correlation (in-precip) between w, chi, or eta and a
             # precipitating hydrometeor, hm, to standard space in PDF component 2.
-            A2 = _s(A2, j, x, corr_NN2NL(Cn2[:, :, j, x], s2n[:, :, j], r2[:, :, j]))
+            A2 = _s(A2, j, x, corr_NN2NL(Cn2[x, j, :, :], s2n[j, :, :], r2[j, :, :]))
 
     # Calculate the true correlation of two variables that both have an
     # assumed lognormal distribution for the ith PDF component, given their
@@ -2300,12 +2299,12 @@ def denorm_transform_corr(sigma_x_1_n, sigma_x_2_n, sigma2_on_mu2_ip_1, sigma2_o
     for j in hm_indices:
         # Transform the correlation (in-precip) between N_cn and a precipitating
         # hydrometeor, hm, to standard space in PDF component 1.
-        A1 = _s(A1, j, iiPDF_Ncn, corr_NN2LL(Cn1[:, :, j, iiPDF_Ncn], s1n[:, :, iiPDF_Ncn], s1n[:, :, j],
-                                             r1[:, :, iiPDF_Ncn], r1[:, :, j]))
+        A1 = _s(A1, j, iiPDF_Ncn, corr_NN2LL(Cn1[iiPDF_Ncn, j, :, :], s1n[iiPDF_Ncn, :, :], s1n[j, :, :],
+                                             r1[iiPDF_Ncn, :, :], r1[j, :, :]))
         # Transform the correlation (in-precip) between N_cn and a precipitating
         # hydrometeor, hm, to standard space in PDF component 2.
-        A2 = _s(A2, j, iiPDF_Ncn, corr_NN2LL(Cn2[:, :, j, iiPDF_Ncn], s2n[:, :, iiPDF_Ncn], s2n[:, :, j],
-                                             r1[:, :, iiPDF_Ncn], r2[:, :, j]))
+        A2 = _s(A2, j, iiPDF_Ncn, corr_NN2LL(Cn2[iiPDF_Ncn, j, :, :], s2n[iiPDF_Ncn, :, :], s2n[j, :, :],
+                                             r1[iiPDF_Ncn, :, :], r2[j, :, :]))
 
     # Transform the correlations (in-precip) between two precipitating
     # hydrometeors to standard space.
@@ -2314,17 +2313,17 @@ def denorm_transform_corr(sigma_x_1_n, sigma_x_2_n, sigma2_on_mu2_ip_1, sigma2_o
             # Transform the correlation (in-precip) between two precipitating
             # hydrometeors (for example, r_r and N_r) to standard space in PDF
             # component 1.
-            A1 = _s(A1, jj, ii, corr_NN2LL(Cn1[:, :, jj, ii], s1n[:, :, ii], s1n[:, :, jj],
-                                           r1[:, :, ii], r1[:, :, jj]))
+            A1 = _s(A1, jj, ii, corr_NN2LL(Cn1[ii, jj, :, :], s1n[ii, :, :], s1n[jj, :, :],
+                                           r1[ii, :, :], r1[jj, :, :]))
             # Transform the correlation (in-precip) between two precipitating
             # hydrometeors (for example, r_r and N_r) to standard space in PDF
             # component 2.
-            A2 = _s(A2, jj, ii, corr_NN2LL(Cn2[:, :, jj, ii], s2n[:, :, ii], s2n[:, :, jj],
-                                           r2[:, :, ii], r2[:, :, jj]))
+            A2 = _s(A2, jj, ii, corr_NN2LL(Cn2[ii, jj, :, :], s2n[ii, :, :], s2n[jj, :, :],
+                                           r2[ii, :, :], r2[jj, :, :]))
 
-    eye = jnp.zeros((ng, nzt, pdf_dim, pdf_dim)).at[:, :, idx, idx].set(1.0)
-    A1 = A1 + jnp.swapaxes(A1, -1, -2) - eye
-    A2 = A2 + jnp.swapaxes(A2, -1, -2) - eye
+    eye = jnp.zeros((pdf_dim, pdf_dim, nzt, ng)).at[idx, idx, :, :].set(1.0)
+    A1 = A1 + jnp.swapaxes(A1, 0, 1) - eye
+    A2 = A2 + jnp.swapaxes(A2, 0, 1) - eye
     return A1, A2
 
 
@@ -2379,39 +2378,39 @@ def calc_corr_norm_and_cholesky_factor(corr_array_n_cloud, corr_array_n_below, r
     """
     cc = corr_array_n_cloud
     cb = corr_array_n_below
-    pdf_dim = cc.shape[0]
+    pdf_dim = cc.shape[-1]
     hm_indices = list(range(iiPDF_Ncn + 1, pdf_dim))
 
     # ADG standards fix corr(w, chi) = corr(w, eta) = 0.
     if l_follow_ADG1_PDF_standards and iiPDF_type in (IIPDF_TYPE_ADG1, IIPDF_TYPE_ADG2, IIPDF_TYPE_NEW_HYBRID):
         for (r, c) in ((iiPDF_w, iiPDF_chi), (iiPDF_w, iiPDF_eta)):
-            cc = cc.at[r, c].set(0.0); cb = cb.at[r, c].set(0.0)
+            cc = cc.at[c, r].set(0.0); cb = cb.at[c, r].set(0.0)
 
     # Ncn is inherently in-cloud: replace its below-cloud correlations with the in-cloud ones.
-    cb = cb.at[iiPDF_Ncn, iiPDF_chi].set(cc[iiPDF_Ncn, iiPDF_chi])
-    cb = cb.at[iiPDF_Ncn, iiPDF_eta].set(cc[iiPDF_Ncn, iiPDF_eta])
+    cb = cb.at[iiPDF_chi, iiPDF_Ncn].set(cc[iiPDF_chi, iiPDF_Ncn])
+    cb = cb.at[iiPDF_eta, iiPDF_Ncn].set(cc[iiPDF_eta, iiPDF_Ncn])
 
     # eta–hm correlation estimated as chi–eta * chi–hm (keeps the matrix Cholesky-decomposable).
     for j in hm_indices:
-        cc = cc.at[j, iiPDF_eta].set(cc[iiPDF_eta, iiPDF_chi] * cc[j, iiPDF_chi])
-        cb = cb.at[j, iiPDF_eta].set(cb[iiPDF_eta, iiPDF_chi] * cb[j, iiPDF_chi])
+        cc = cc.at[iiPDF_eta, j].set(cc[iiPDF_chi, iiPDF_eta] * cc[iiPDF_chi, j])
+        cb = cb.at[iiPDF_eta, j].set(cb[iiPDF_chi, iiPDF_eta] * cb[iiPDF_chi, j])
 
-    # Symmetrize from the (modified) lower triangle, then factor.
-    def _symm(M):
-        L = jnp.tril(M)
-        return L + jnp.swapaxes(L, -1, -2) - jnp.diag(jnp.diagonal(M))
+    # Mirror the updated correlations into the other half before factorization.
+    def _symm(matrix):
+        upper = jnp.triu(matrix)
+        return upper + upper.T - jnp.diag(jnp.diagonal(matrix))
 
     cc_s = _symm(cc); cb_s = _symm(cb)
     _, chol_cloud, _ = Cholesky_factor(cc_s)
     _, chol_below, _ = Cholesky_factor(cb_s)
-    chol_cloud = jnp.tril(chol_cloud)        # zero the upper triangle
-    chol_below = jnp.tril(chol_below)
+    chol_cloud = jnp.triu(chol_cloud)
+    chol_below = jnp.triu(chol_below)
 
     # Assign per column/level by rc (the "two unique arrays" selection).
     def _select(rc):
-        sel = (rc > rc_tol)[:, :, None, None]
-        corr = jnp.where(sel, cc_s, cb_s)
-        chol = jnp.where(sel, chol_cloud, chol_below)
+        sel = (rc > rc_tol)[None, None, :, :]
+        corr = jnp.where(sel, (cc_s)[..., None, None], (cb_s)[..., None, None])
+        chol = jnp.where(sel, (chol_cloud)[..., None, None], (chol_below)[..., None, None])
         return corr, chol
 
     corr_1, chol_1 = _select(rc_1)
@@ -2471,11 +2470,11 @@ def pdf_param_hm_stats(nzt, ngrdcol, pdf_dim, hydromet_dim, hm_metadata,
 
             # Mean of the precipitating hydrometeor in PDF component 1.
             var_name = f"{hm_type[:2].strip()}_1"
-            stats = stats.update(var_name, hm_1[:, :, ivar])
+            stats = stats.update(var_name, hm_1[ivar, :, :])
 
             # Mean of the precipitating hydrometeor in PDF component 2.
             var_name = f"{hm_type[:2].strip()}_2"
-            stats = stats.update(var_name, hm_2[:, :, ivar])
+            stats = stats.update(var_name, hm_2[ivar, :, :])
 
         for ivar in range(iiPDF_Ncn + 1, pdf_dim):
             hm_idx = pdf2hydromet_idx(ivar, hm_metadata)
@@ -2483,16 +2482,16 @@ def pdf_param_hm_stats(nzt, ngrdcol, pdf_dim, hydromet_dim, hm_metadata,
 
             # Mean of the precipitating hydrometeor (in-precip) in PDF component 1.
             var_name = f"mu_{hm_type[:2].strip()}_1"
-            stats = stats.update(var_name, mu_x_1[:, :, ivar])
+            stats = stats.update(var_name, mu_x_1[ivar, :, :])
 
             # Mean of the precipitating hydrometeor (in-precip) in PDF component 2.
             var_name = f"mu_{hm_type[:2].strip()}_2"
-            stats = stats.update(var_name, mu_x_2[:, :, ivar])
+            stats = stats.update(var_name, mu_x_2[ivar, :, :])
 
         # Mean of cloud nuclei concentration in PDF component 1.
-        stats = stats.update("mu_Ncn_1", mu_x_1[:, :, iiPDF_Ncn])
+        stats = stats.update("mu_Ncn_1", mu_x_1[iiPDF_Ncn, :, :])
         # Mean of cloud nuclei concentration in PDF component 2.
-        stats = stats.update("mu_Ncn_2", mu_x_2[:, :, iiPDF_Ncn])
+        stats = stats.update("mu_Ncn_2", mu_x_2[iiPDF_Ncn, :, :])
 
         for ivar in range(iiPDF_Ncn + 1, pdf_dim):
             hm_idx = pdf2hydromet_idx(ivar, hm_metadata)
@@ -2500,22 +2499,22 @@ def pdf_param_hm_stats(nzt, ngrdcol, pdf_dim, hydromet_dim, hm_metadata,
 
             # Standard deviation of the precipitating hydrometeor (in-precip) in PDF component 1.
             var_name = f"sigma_{hm_type[:2].strip()}_1"
-            stats = stats.update(var_name, sigma_x_1[:, :, ivar])
+            stats = stats.update(var_name, sigma_x_1[ivar, :, :])
 
             # Standard deviation of the precipitating hydrometeor (in-precip) in PDF component 2.
             var_name = f"sigma_{hm_type[:2].strip()}_2"
-            stats = stats.update(var_name, sigma_x_2[:, :, ivar])
+            stats = stats.update(var_name, sigma_x_2[ivar, :, :])
 
         # Standard deviation of cloud nuclei concentration in PDF component 1.
-        stats = stats.update("sigma_Ncn_1", sigma_x_1[:, :, iiPDF_Ncn])
+        stats = stats.update("sigma_Ncn_1", sigma_x_1[iiPDF_Ncn, :, :])
         # Standard deviation of cloud nuclei concentration in PDF component 2.
-        stats = stats.update("sigma_Ncn_2", sigma_x_2[:, :, iiPDF_Ncn])
+        stats = stats.update("sigma_Ncn_2", sigma_x_2[iiPDF_Ncn, :, :])
 
         # Correlations of w and chi/eta found in the correlation arrays.
-        stats = stats.update("corr_w_chi_1_ca", corr_array_1[:, :, iiPDF_w, iiPDF_chi])
-        stats = stats.update("corr_w_chi_2_ca", corr_array_2[:, :, iiPDF_w, iiPDF_chi])
-        stats = stats.update("corr_w_eta_1_ca", corr_array_1[:, :, iiPDF_w, iiPDF_eta])
-        stats = stats.update("corr_w_eta_2_ca", corr_array_2[:, :, iiPDF_w, iiPDF_eta])
+        stats = stats.update("corr_w_chi_1_ca", corr_array_1[iiPDF_chi, iiPDF_w, :, :])
+        stats = stats.update("corr_w_chi_2_ca", corr_array_2[iiPDF_chi, iiPDF_w, :, :])
+        stats = stats.update("corr_w_eta_1_ca", corr_array_1[iiPDF_eta, iiPDF_w, :, :])
+        stats = stats.update("corr_w_eta_2_ca", corr_array_2[iiPDF_eta, iiPDF_w, :, :])
 
         for ivar in range(iiPDF_Ncn + 1, pdf_dim):
             hm_idx = pdf2hydromet_idx(ivar, hm_metadata)
@@ -2523,20 +2522,20 @@ def pdf_param_hm_stats(nzt, ngrdcol, pdf_dim, hydromet_dim, hm_metadata,
 
             # Correlation (in-precip) of w and the precipitating hydrometeor in PDF component 1.
             var_name = f"corr_w_{hm_type[:2].strip()}_1"
-            stats = stats.update(var_name, corr_array_1[:, :, ivar, iiPDF_w])
+            stats = stats.update(var_name, corr_array_1[iiPDF_w, ivar, :, :])
 
             # Correlation (in-precip) of w and the precipitating hydrometeor in PDF component 2.
             var_name = f"corr_w_{hm_type[:2].strip()}_2"
-            stats = stats.update(var_name, corr_array_2[:, :, ivar, iiPDF_w])
+            stats = stats.update(var_name, corr_array_2[iiPDF_w, ivar, :, :])
 
         # Correlation of w and N_cn in PDF component 1.
-        stats = stats.update("corr_w_Ncn_1", corr_array_1[:, :, iiPDF_Ncn, iiPDF_w])
+        stats = stats.update("corr_w_Ncn_1", corr_array_1[iiPDF_w, iiPDF_Ncn, :, :])
         # Correlation of w and N_cn in PDF component 2.
-        stats = stats.update("corr_w_Ncn_2", corr_array_2[:, :, iiPDF_Ncn, iiPDF_w])
+        stats = stats.update("corr_w_Ncn_2", corr_array_2[iiPDF_w, iiPDF_Ncn, :, :])
 
         # Correlation of chi and eta in each PDF component found in the correlation arrays.
-        stats = stats.update("corr_chi_eta_1_ca", corr_array_1[:, :, iiPDF_eta, iiPDF_chi])
-        stats = stats.update("corr_chi_eta_2_ca", corr_array_2[:, :, iiPDF_eta, iiPDF_chi])
+        stats = stats.update("corr_chi_eta_1_ca", corr_array_1[iiPDF_chi, iiPDF_eta, :, :])
+        stats = stats.update("corr_chi_eta_2_ca", corr_array_2[iiPDF_chi, iiPDF_eta, :, :])
 
         for ivar in range(iiPDF_Ncn + 1, pdf_dim):
             hm_idx = pdf2hydromet_idx(ivar, hm_metadata)
@@ -2544,16 +2543,16 @@ def pdf_param_hm_stats(nzt, ngrdcol, pdf_dim, hydromet_dim, hm_metadata,
 
             # Correlation (in-precip) of chi (old s) and the precipitating hydrometeor in PDF component 1.
             var_name = f"corr_chi_{hm_type[:2].strip()}_1"
-            stats = stats.update(var_name, corr_array_1[:, :, ivar, iiPDF_chi])
+            stats = stats.update(var_name, corr_array_1[iiPDF_chi, ivar, :, :])
 
             # Correlation (in-precip) of chi (old s) and the precipitating hydrometeor in PDF component 2.
             var_name = f"corr_chi_{hm_type[:2].strip()}_2"
-            stats = stats.update(var_name, corr_array_2[:, :, ivar, iiPDF_chi])
+            stats = stats.update(var_name, corr_array_2[iiPDF_chi, ivar, :, :])
 
         # Correlation of chi (old s) and N_cn in PDF component 1.
-        stats = stats.update("corr_chi_Ncn_1", corr_array_1[:, :, iiPDF_Ncn, iiPDF_chi])
+        stats = stats.update("corr_chi_Ncn_1", corr_array_1[iiPDF_chi, iiPDF_Ncn, :, :])
         # Correlation of chi (old s) and N_cn in PDF component 2.
-        stats = stats.update("corr_chi_Ncn_2", corr_array_2[:, :, iiPDF_Ncn, iiPDF_chi])
+        stats = stats.update("corr_chi_Ncn_2", corr_array_2[iiPDF_chi, iiPDF_Ncn, :, :])
 
         for ivar in range(iiPDF_Ncn + 1, pdf_dim):
             hm_idx = pdf2hydromet_idx(ivar, hm_metadata)
@@ -2561,16 +2560,16 @@ def pdf_param_hm_stats(nzt, ngrdcol, pdf_dim, hydromet_dim, hm_metadata,
 
             # Correlation (in-precip) of eta (old t) and the precipitating hydrometeor in PDF component 1.
             var_name = f"corr_eta_{hm_type[:2].strip()}_1"
-            stats = stats.update(var_name, corr_array_1[:, :, ivar, iiPDF_eta])
+            stats = stats.update(var_name, corr_array_1[iiPDF_eta, ivar, :, :])
 
             # Correlation (in-precip) of eta (old t) and the precipitating hydrometeor in PDF component 2.
             var_name = f"corr_eta_{hm_type[:2].strip()}_2"
-            stats = stats.update(var_name, corr_array_2[:, :, ivar, iiPDF_eta])
+            stats = stats.update(var_name, corr_array_2[iiPDF_eta, ivar, :, :])
 
         # Correlation of eta (old t) and N_cn in PDF component 1.
-        stats = stats.update("corr_eta_Ncn_1", corr_array_1[:, :, iiPDF_Ncn, iiPDF_eta])
+        stats = stats.update("corr_eta_Ncn_1", corr_array_1[iiPDF_eta, iiPDF_Ncn, :, :])
         # Correlation of eta (old t) and N_cn in PDF component 2.
-        stats = stats.update("corr_eta_Ncn_2", corr_array_2[:, :, iiPDF_Ncn, iiPDF_eta])
+        stats = stats.update("corr_eta_Ncn_2", corr_array_2[iiPDF_eta, iiPDF_Ncn, :, :])
 
         for ivar in range(iiPDF_Ncn + 1, pdf_dim):
             hm_idx = pdf2hydromet_idx(ivar, hm_metadata)
@@ -2578,11 +2577,11 @@ def pdf_param_hm_stats(nzt, ngrdcol, pdf_dim, hydromet_dim, hm_metadata,
 
             # Correlation (in-precip) of N_cn and the precipitating hydrometeor in PDF component 1.
             var_name = f"corr_Ncn_{hm_type[:2].strip()}_1"
-            stats = stats.update(var_name, corr_array_1[:, :, ivar, iiPDF_Ncn])
+            stats = stats.update(var_name, corr_array_1[iiPDF_Ncn, ivar, :, :])
 
             # Correlation (in-precip) of N_cn and the precipitating hydrometeor in PDF component 2.
             var_name = f"corr_Ncn_{hm_type[:2].strip()}_2"
-            stats = stats.update(var_name, corr_array_2[:, :, ivar, iiPDF_Ncn])
+            stats = stats.update(var_name, corr_array_2[iiPDF_Ncn, ivar, :, :])
 
         for ivar in range(iiPDF_Ncn + 1, pdf_dim):
             hm_idx_ivar = pdf2hydromet_idx(ivar, hm_metadata)
@@ -2594,11 +2593,11 @@ def pdf_param_hm_stats(nzt, ngrdcol, pdf_dim, hydromet_dim, hm_metadata,
 
                 # Correlation (in-precip) of two different hydrometeors in PDF component 1.
                 var_name = f"corr_{hmx_type[:2].strip()}_{hmy_type[:2].strip()}_1"
-                stats = stats.update(var_name, corr_array_1[:, :, jvar, ivar])
+                stats = stats.update(var_name, corr_array_1[ivar, jvar, :, :])
 
                 # Correlation (in-precip) of two different hydrometeors in PDF component 2.
                 var_name = f"corr_{hmx_type[:2].strip()}_{hmy_type[:2].strip()}_2"
-                stats = stats.update(var_name, corr_array_2[:, :, jvar, ivar])
+                stats = stats.update(var_name, corr_array_2[ivar, jvar, :, :])
 
         return stats
 
@@ -2654,30 +2653,30 @@ def pdf_param_ln_hm_stats(nzt, ngrdcol, pdf_dim, hm_metadata,
 
             var_name = f"mu_{hm_type[:2].strip()}_1_n"
             if stats.var_on_stats_list(var_name):
-                stats = stats.update(var_name, mu_x_1_n[:, :, ivar])
+                stats = stats.update(var_name, mu_x_1_n[ivar, :, :])
 
             var_name = f"mu_{hm_type[:2].strip()}_2_n"
             if stats.var_on_stats_list(var_name):
-                stats = stats.update(var_name, mu_x_2_n[:, :, ivar])
+                stats = stats.update(var_name, mu_x_2_n[ivar, :, :])
 
         if stats.var_on_stats_list("mu_Ncn_1_n"):
-            stats = stats.update("mu_Ncn_1_n", mu_x_1_n[:, :, iiPDF_Ncn])
+            stats = stats.update("mu_Ncn_1_n", mu_x_1_n[iiPDF_Ncn, :, :])
 
         if stats.var_on_stats_list("mu_Ncn_2_n"):
-            stats = stats.update("mu_Ncn_2_n", mu_x_2_n[:, :, iiPDF_Ncn])
+            stats = stats.update("mu_Ncn_2_n", mu_x_2_n[iiPDF_Ncn, :, :])
 
         for ivar in range(iiPDF_Ncn + 1, pdf_dim):
             hm_idx = pdf2hydromet_idx(ivar, hm_metadata)
             hm_type = hm_metadata.hydromet_list[hm_idx]
 
             var_name = f"sigma_{hm_type[:2].strip()}_1_n"
-            stats = stats.update(var_name, sigma_x_1_n[:, :, ivar])
+            stats = stats.update(var_name, sigma_x_1_n[ivar, :, :])
 
             var_name = f"sigma_{hm_type[:2].strip()}_2_n"
-            stats = stats.update(var_name, sigma_x_2_n[:, :, ivar])
+            stats = stats.update(var_name, sigma_x_2_n[ivar, :, :])
 
-        stats = stats.update("sigma_Ncn_1_n", sigma_x_1_n[:, :, iiPDF_Ncn])
-        stats = stats.update("sigma_Ncn_2_n", sigma_x_2_n[:, :, iiPDF_Ncn])
+        stats = stats.update("sigma_Ncn_1_n", sigma_x_1_n[iiPDF_Ncn, :, :])
+        stats = stats.update("sigma_Ncn_2_n", sigma_x_2_n[iiPDF_Ncn, :, :])
 
         for ivar in range(iiPDF_Ncn + 1, pdf_dim):
             hm_idx = pdf2hydromet_idx(ivar, hm_metadata)
@@ -2685,16 +2684,16 @@ def pdf_param_ln_hm_stats(nzt, ngrdcol, pdf_dim, hm_metadata,
 
             # Correlation (in-precip) of w and ln hm in PDF component 1.
             var_name = f"corr_w_{hm_type[:2].strip()}_1_n"
-            stats = stats.update(var_name, corr_array_1_n[:, :, ivar, iiPDF_w])
+            stats = stats.update(var_name, corr_array_1_n[iiPDF_w, ivar, :, :])
 
             # Correlation (in-precip) of w and ln hm in PDF component 2.
             var_name = f"corr_w_{hm_type[:2].strip()}_2_n"
-            stats = stats.update(var_name, corr_array_2_n[:, :, ivar, iiPDF_w])
+            stats = stats.update(var_name, corr_array_2_n[iiPDF_w, ivar, :, :])
 
         # Correlation of w and ln N_cn in PDF component 1.
-        stats = stats.update("corr_w_Ncn_1_n", corr_array_1_n[:, :, iiPDF_Ncn, iiPDF_w])
+        stats = stats.update("corr_w_Ncn_1_n", corr_array_1_n[iiPDF_w, iiPDF_Ncn, :, :])
         # Correlation of w and ln N_cn in PDF component 2.
-        stats = stats.update("corr_w_Ncn_2_n", corr_array_2_n[:, :, iiPDF_Ncn, iiPDF_w])
+        stats = stats.update("corr_w_Ncn_2_n", corr_array_2_n[iiPDF_w, iiPDF_Ncn, :, :])
 
         for ivar in range(iiPDF_Ncn + 1, pdf_dim):
             hm_idx = pdf2hydromet_idx(ivar, hm_metadata)
@@ -2702,16 +2701,16 @@ def pdf_param_ln_hm_stats(nzt, ngrdcol, pdf_dim, hm_metadata,
 
             # Correlation (in-precip) of chi (old s) and ln hm in PDF component 1.
             var_name = f"corr_chi_{hm_type[:2].strip()}_1_n"
-            stats = stats.update(var_name, corr_array_1_n[:, :, ivar, iiPDF_chi])
+            stats = stats.update(var_name, corr_array_1_n[iiPDF_chi, ivar, :, :])
 
             # Correlation (in-precip) of chi (old s) and ln hm in PDF component 2.
             var_name = f"corr_chi_{hm_type[:2].strip()}_2_n"
-            stats = stats.update(var_name, corr_array_2_n[:, :, ivar, iiPDF_chi])
+            stats = stats.update(var_name, corr_array_2_n[iiPDF_chi, ivar, :, :])
 
         # Correlation of chi (old s) and ln N_cn in PDF component 1.
-        stats = stats.update("corr_chi_Ncn_1_n", corr_array_1_n[:, :, iiPDF_Ncn, iiPDF_chi])
+        stats = stats.update("corr_chi_Ncn_1_n", corr_array_1_n[iiPDF_chi, iiPDF_Ncn, :, :])
         # Correlation of chi (old s) and ln N_cn in PDF component 2.
-        stats = stats.update("corr_chi_Ncn_2_n", corr_array_2_n[:, :, iiPDF_Ncn, iiPDF_chi])
+        stats = stats.update("corr_chi_Ncn_2_n", corr_array_2_n[iiPDF_chi, iiPDF_Ncn, :, :])
 
         for ivar in range(iiPDF_Ncn + 1, pdf_dim):
             hm_idx = pdf2hydromet_idx(ivar, hm_metadata)
@@ -2719,16 +2718,16 @@ def pdf_param_ln_hm_stats(nzt, ngrdcol, pdf_dim, hm_metadata,
 
             # Correlation (in-precip) of eta (old t) and ln hm in PDF component 1.
             var_name = f"corr_eta_{hm_type[:2].strip()}_1_n"
-            stats = stats.update(var_name, corr_array_1_n[:, :, ivar, iiPDF_eta])
+            stats = stats.update(var_name, corr_array_1_n[iiPDF_eta, ivar, :, :])
 
             # Correlation (in-precip) of eta (old t) and ln hm in PDF component 2.
             var_name = f"corr_eta_{hm_type[:2].strip()}_2_n"
-            stats = stats.update(var_name, corr_array_2_n[:, :, ivar, iiPDF_eta])
+            stats = stats.update(var_name, corr_array_2_n[iiPDF_eta, ivar, :, :])
 
         # Correlation of eta (old t) and ln N_cn in PDF component 1.
-        stats = stats.update("corr_eta_Ncn_1_n", corr_array_1_n[:, :, iiPDF_Ncn, iiPDF_eta])
+        stats = stats.update("corr_eta_Ncn_1_n", corr_array_1_n[iiPDF_eta, iiPDF_Ncn, :, :])
         # Correlation of eta (old t) and ln N_cn in PDF component 2.
-        stats = stats.update("corr_eta_Ncn_2_n", corr_array_2_n[:, :, iiPDF_Ncn, iiPDF_eta])
+        stats = stats.update("corr_eta_Ncn_2_n", corr_array_2_n[iiPDF_eta, iiPDF_Ncn, :, :])
 
         for ivar in range(iiPDF_Ncn + 1, pdf_dim):
             hm_idx = pdf2hydromet_idx(ivar, hm_metadata)
@@ -2736,11 +2735,11 @@ def pdf_param_ln_hm_stats(nzt, ngrdcol, pdf_dim, hm_metadata,
 
             # Correlation (in-precip) of ln N_cn and ln hm in PDF component 1.
             var_name = f"corr_Ncn_{hm_type[:2].strip()}_1_n"
-            stats = stats.update(var_name, corr_array_1_n[:, :, ivar, iiPDF_Ncn])
+            stats = stats.update(var_name, corr_array_1_n[iiPDF_Ncn, ivar, :, :])
 
             # Correlation (in-precip) of ln N_cn and ln hm in PDF component 2.
             var_name = f"corr_Ncn_{hm_type[:2].strip()}_2_n"
-            stats = stats.update(var_name, corr_array_2_n[:, :, ivar, iiPDF_Ncn])
+            stats = stats.update(var_name, corr_array_2_n[iiPDF_Ncn, ivar, :, :])
 
         for ivar in range(iiPDF_Ncn + 1, pdf_dim):
             hm_idx_ivar = pdf2hydromet_idx(ivar, hm_metadata)
@@ -2752,11 +2751,11 @@ def pdf_param_ln_hm_stats(nzt, ngrdcol, pdf_dim, hm_metadata,
 
                 # Correlation (in-precip) of ln hmx and ln hmy in PDF component 1.
                 var_name = f"corr_{hmx_type[:2].strip()}_{hmy_type[:2].strip()}_1_n"
-                stats = stats.update(var_name, corr_array_1_n[:, :, jvar, ivar])
+                stats = stats.update(var_name, corr_array_1_n[ivar, jvar, :, :])
 
                 # Correlation (in-precip) of ln hmx and ln hmy in PDF component 2.
                 var_name = f"corr_{hmx_type[:2].strip()}_{hmy_type[:2].strip()}_2_n"
-                stats = stats.update(var_name, corr_array_2_n[:, :, jvar, ivar])
+                stats = stats.update(var_name, corr_array_2_n[ivar, jvar, :, :])
 
         return stats
 
@@ -2772,9 +2771,8 @@ def pack_hydromet_pdf_params(nzt, ngrdcol,
     """Pack the standard means and variances involving hydrometeors, as well as a
     few other variables, into the structure hydromet_pdf_params.
 
-    Fortran packs an (ngrdcol, nzt) array of derived types; the JAX object
-    stores those per-cell fields as leading array dimensions on each field of
-    one HydrometPdfParameter pytree.
+    The HydrometPdfParameter pytree holds one array per field. Each field
+    ends in (nzt, ngrdcol), with any species or correlation axes first.
 
     Fortran declarations (pack_hydromet_pdf_params in src/CLUBB_core/setup_clubb_pdf_params.F90):
 
@@ -2815,9 +2813,9 @@ def pack_hydromet_pdf_params(nzt, ngrdcol,
     iiPDF_w = hm_metadata.iiPDF_w
     iiPDF_Ncn = hm_metadata.iiPDF_Ncn
 
-    base_shape = hm_1.shape[:2]
-    hm_shape = base_shape + (MAX_HYDROMET_DIM,)
-    corr_shape = base_shape + (MAX_HYDROMET_DIM, MAX_HYDROMET_DIM)
+    base_shape = hm_1.shape[1:]
+    hm_shape = (MAX_HYDROMET_DIM, *base_shape)
+    corr_shape = (MAX_HYDROMET_DIM, MAX_HYDROMET_DIM, *base_shape)
 
     hm_1_out = jnp.zeros(hm_shape)
     hm_2_out = jnp.zeros(hm_shape)
@@ -2839,71 +2837,71 @@ def pack_hydromet_pdf_params(nzt, ngrdcol,
         pdf_idx = hydromet2pdf_idx(ivar, hm_metadata)
 
         # Mean of a hydrometeor (overall) in the 1st PDF component.
-        hm_1_out = hm_1_out.at[:, :, ivar].set(hm_1[:, :, ivar])
+        hm_1_out = hm_1_out.at[..., ivar, :, :].set(hm_1[ivar, :, :])
         # Mean of a hydrometeor (overall) in the 2nd PDF component.
-        hm_2_out = hm_2_out.at[:, :, ivar].set(hm_2[:, :, ivar])
+        hm_2_out = hm_2_out.at[..., ivar, :, :].set(hm_2[ivar, :, :])
 
         # Mean of a hydrometeor (in-precip) in the 1st PDF component.
-        mu_hm_1 = mu_hm_1.at[:, :, ivar].set(mu_x_1[:, :, pdf_idx])
+        mu_hm_1 = mu_hm_1.at[..., ivar, :, :].set(mu_x_1[pdf_idx, :, :])
         # Mean of a hydrometeor (in-precip) in the 2nd PDF component.
-        mu_hm_2 = mu_hm_2.at[:, :, ivar].set(mu_x_2[:, :, pdf_idx])
+        mu_hm_2 = mu_hm_2.at[..., ivar, :, :].set(mu_x_2[pdf_idx, :, :])
 
         # Standard deviation of a hydrometeor (in-precip) in the 1st PDF component.
-        sigma_hm_1 = sigma_hm_1.at[:, :, ivar].set(sigma_x_1[:, :, pdf_idx])
+        sigma_hm_1 = sigma_hm_1.at[..., ivar, :, :].set(sigma_x_1[pdf_idx, :, :])
         # Standard deviation of a hydrometeor (in-precip) in the 2nd PDF component.
-        sigma_hm_2 = sigma_hm_2.at[:, :, ivar].set(sigma_x_2[:, :, pdf_idx])
+        sigma_hm_2 = sigma_hm_2.at[..., ivar, :, :].set(sigma_x_2[pdf_idx, :, :])
 
         # Correlation (in-precip) of w and a hydrometeor in the 1st PDF component.
-        corr_w_hm_1 = corr_w_hm_1.at[:, :, ivar].set(corr_array_1[:, :, pdf_idx, iiPDF_w])
+        corr_w_hm_1 = corr_w_hm_1.at[..., ivar, :, :].set(corr_array_1[iiPDF_w, pdf_idx, :, :])
 
         # Correlation (in-precip) of w and a hydrometeor in the 2nd PDF component.
-        corr_w_hm_2 = corr_w_hm_2.at[:, :, ivar].set(corr_array_2[:, :, pdf_idx, iiPDF_w])
+        corr_w_hm_2 = corr_w_hm_2.at[..., ivar, :, :].set(corr_array_2[iiPDF_w, pdf_idx, :, :])
 
         # Correlation (in-precip) of chi and a hydrometeor in the 1st PDF component.
-        corr_chi_hm_1 = corr_chi_hm_1.at[:, :, ivar].set(corr_array_1[:, :, pdf_idx, iiPDF_chi])
+        corr_chi_hm_1 = corr_chi_hm_1.at[..., ivar, :, :].set(corr_array_1[iiPDF_chi, pdf_idx, :, :])
 
         # Correlation (in-precip) of chi and a hydrometeor in the 2nd PDF component.
-        corr_chi_hm_2 = corr_chi_hm_2.at[:, :, ivar].set(corr_array_2[:, :, pdf_idx, iiPDF_chi])
+        corr_chi_hm_2 = corr_chi_hm_2.at[..., ivar, :, :].set(corr_array_2[iiPDF_chi, pdf_idx, :, :])
 
         # Correlation (in-precip) of eta and a hydrometeor in the 1st PDF component.
-        corr_eta_hm_1 = corr_eta_hm_1.at[:, :, ivar].set(corr_array_1[:, :, pdf_idx, iiPDF_eta])
+        corr_eta_hm_1 = corr_eta_hm_1.at[..., ivar, :, :].set(corr_array_1[iiPDF_eta, pdf_idx, :, :])
 
         # Correlation (in-precip) of eta and a hydrometeor in the 2nd PDF component.
-        corr_eta_hm_2 = corr_eta_hm_2.at[:, :, ivar].set(corr_array_2[:, :, pdf_idx, iiPDF_eta])
+        corr_eta_hm_2 = corr_eta_hm_2.at[..., ivar, :, :].set(corr_array_2[iiPDF_eta, pdf_idx, :, :])
 
         # Correlation (in-precip) of two hydrometeors, hmx and hmy, in the 1st PDF component.
-        corr_hmx_hmy_1 = corr_hmx_hmy_1.at[:, :, ivar, ivar].set(1.0)
+        corr_hmx_hmy_1 = corr_hmx_hmy_1.at[..., ivar, ivar, :, :].set(1.0)
 
         for jvar in range(ivar + 1, hydromet_dim):
             jpdf_idx = hydromet2pdf_idx(jvar, hm_metadata)
-            corr_hmx_hmy_1 = corr_hmx_hmy_1.at[:, :, jvar, ivar].set(
-                corr_array_1[:, :, jpdf_idx, pdf_idx]
+            corr_hmx_hmy_1 = corr_hmx_hmy_1.at[..., ivar, jvar, :, :].set(
+                corr_array_1[pdf_idx, jpdf_idx, :, :]
             )
-            corr_hmx_hmy_1 = corr_hmx_hmy_1.at[:, :, ivar, jvar].set(
-                corr_hmx_hmy_1[:, :, jvar, ivar]
+            corr_hmx_hmy_1 = corr_hmx_hmy_1.at[..., jvar, ivar, :, :].set(
+                corr_hmx_hmy_1[..., ivar, jvar, :, :]
             )
 
         # Correlation (in-precip) of two hydrometeors, hmx and hmy, in the 2nd PDF component.
-        corr_hmx_hmy_2 = corr_hmx_hmy_2.at[:, :, ivar, ivar].set(1.0)
+        corr_hmx_hmy_2 = corr_hmx_hmy_2.at[..., ivar, ivar, :, :].set(1.0)
 
         for jvar in range(ivar + 1, hydromet_dim):
             jpdf_idx = hydromet2pdf_idx(jvar, hm_metadata)
-            corr_hmx_hmy_2 = corr_hmx_hmy_2.at[:, :, jvar, ivar].set(
-                corr_array_2[:, :, jpdf_idx, pdf_idx]
+            corr_hmx_hmy_2 = corr_hmx_hmy_2.at[..., ivar, jvar, :, :].set(
+                corr_array_2[pdf_idx, jpdf_idx, :, :]
             )
-            corr_hmx_hmy_2 = corr_hmx_hmy_2.at[:, :, ivar, jvar].set(
-                corr_hmx_hmy_2[:, :, jvar, ivar]
+            corr_hmx_hmy_2 = corr_hmx_hmy_2.at[..., jvar, ivar, :, :].set(
+                corr_hmx_hmy_2[..., ivar, jvar, :, :]
             )
 
     # Mean of Ncn (overall) in the 1st PDF component.
-    mu_Ncn_1 = mu_x_1[:, :, iiPDF_Ncn]
+    mu_Ncn_1 = mu_x_1[iiPDF_Ncn, :, :]
     # Mean of Ncn (overall) in the 2nd PDF component.
-    mu_Ncn_2 = mu_x_2[:, :, iiPDF_Ncn]
+    mu_Ncn_2 = mu_x_2[iiPDF_Ncn, :, :]
 
     # Standard deviation of Ncn (overall) in the 1st PDF component.
-    sigma_Ncn_1 = sigma_x_1[:, :, iiPDF_Ncn]
+    sigma_Ncn_1 = sigma_x_1[iiPDF_Ncn, :, :]
     # Standard deviation of Ncn (overall) in the 2nd PDF component.
-    sigma_Ncn_2 = sigma_x_2[:, :, iiPDF_Ncn]
+    sigma_Ncn_2 = sigma_x_2[iiPDF_Ncn, :, :]
 
     return HydrometPdfParameter(
         hm_1=hm_1_out,

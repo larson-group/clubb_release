@@ -48,7 +48,7 @@ def test_repeated_configuration_reuses_trace_but_changed_constant_is_retraced(mo
 def test_pressure_jit_preserves_eager_initialization_values():
     """Compare two-column hydrostatic profiles from eager and compiled initialization."""
     gr = setup_grid(2, 40., 0., 400.)
-    thvm = jnp.broadcast_to(jnp.linspace(290., 310., gr.nzt), (2, gr.nzt))
+    thvm = jnp.broadcast_to((jnp.linspace(290., 310., gr.nzt))[..., None], (gr.nzt, 2))
     p_sfc = jnp.asarray([100000., 99000.])
     expected = init_pressure.__wrapped__(thvm, p_sfc, gr)
     actual = init_pressure(thvm, p_sfc, gr)

@@ -73,8 +73,8 @@ def est_silhs_tndcy(
     # ---- Begin Code ----
 
     # Unpack sampled vertical velocity and Mellor (1977) s = chi [kg/kg].
-    w_all_points = X_nl_all_levs[..., hm_metadata.iiPDF_w]
-    chi_all_points = X_nl_all_levs[..., hm_metadata.iiPDF_chi]
+    w_all_points = X_nl_all_levs[hm_metadata.iiPDF_w, ...]
+    chi_all_points = X_nl_all_levs[hm_metadata.iiPDF_chi, ...]
     hydromet_all_points, Ncn_all_points = copy_X_nl_into_hydromet_all_pts(
         nzt, pdf_dim, num_samples, ngrdcol, X_nl_all_levs,  # In
         hydromet_dim, hm_metadata, hydromet,                # In
@@ -91,13 +91,13 @@ def est_silhs_tndcy(
         l_latin_hypercube = True  # We are the Latin hypercube!
         result = microphys_sub(
             gr, ngrdcol, dt, nzt, hydromet_dim, hm_metadata,          # In
-            l_latin_hypercube, lh_thl_clipped[:, sample],            # In
-            w_all_points[:, sample], p_in_Pa, exner, rho,           # In
+            l_latin_hypercube, lh_thl_clipped[..., sample, :],            # In
+            w_all_points[..., sample, :], p_in_Pa, exner, rho,           # In
             cloud_frac_unused, w_std_dev_unused, dzq,               # In
-            lh_rc_clipped[:, sample], lh_Nc_clipped[:, sample],     # In
-            chi_all_points[:, sample], lh_rv_clipped[:, sample],    # In
-            hydromet_all_points[:, sample], saturation_formula,     # In
-            lh_sample_point_weights[:, sample],                     # In
+            lh_rc_clipped[..., sample, :], lh_Nc_clipped[..., sample, :],     # In
+            chi_all_points[..., sample, :], lh_rv_clipped[..., sample, :],    # In
+            hydromet_all_points[..., sample, :], saturation_formula,     # In
+            lh_sample_point_weights[..., sample, :],                     # In
             stats,                                                   # InOut
         )
         return result[0], result[1:]
@@ -118,7 +118,7 @@ def est_silhs_tndcy(
         rrm_evap_diag_all,
         Nrm_auto_diag_all,
         Nrm_evap_diag_all,
-    ) = tuple(jnp.swapaxes(x, 0, 1) for x in all_tendencies)
+    ) = tuple(jnp.moveaxis(x, 0, -2) for x in all_tendencies)
 
     # Compute variance/covariance tendencies, if requested.
     if parameters_microphys.l_var_covar_src:
@@ -148,17 +148,17 @@ def est_silhs_tndcy(
             stats = stats.update(name, x)
     else:
         lh_rtp2_mc = lh_thlp2_mc = lh_wprtp_mc = lh_wpthlp_mc = lh_rtpthlp_mc = jnp.zeros(
-            (ngrdcol, nzm)
+            (nzm, ngrdcol)
         )
 
     # Grid-box averages of the sampled tendencies, velocities and diagnostics.
     lh_hydromet_vel = compute_sample_mean(
         nzt, num_samples, ngrdcol,                                # In
-        lh_sample_point_weights[..., None], lh_hydromet_vel_all,  # In
+        lh_sample_point_weights[None, ...], lh_hydromet_vel_all,  # In
     )
     lh_hydromet_mc = compute_sample_mean(
         nzt, num_samples, ngrdcol,                               # In
-        lh_sample_point_weights[..., None], lh_hydromet_mc_all,  # In
+        lh_sample_point_weights[None, ...], lh_hydromet_mc_all,  # In
     )
     lh_Ncm_mc = compute_sample_mean(
         nzt, num_samples, ngrdcol,               # In
@@ -212,23 +212,23 @@ def est_silhs_tndcy(
             lh_rrm_evap_adj,
             lh_Nrm_evap_adj,
         ) = adjust_KK_src_means(
-            dt, nzt, ngrdcol, exner, rcm, hydromet[..., hm_metadata.iirr],                   # In
-            hydromet[..., hm_metadata.iiNr], hydromet,                                       # In
+            dt, nzt, ngrdcol, exner, rcm, hydromet[hm_metadata.iirr, ...],                   # In
+            hydromet[hm_metadata.iiNr, ...], hydromet,                                       # In
             hydromet_dim, hm_metadata.iiri, rrm_auto_diag_avg, rrm_accr_diag_avg,            # In
             rrm_evap_diag_avg,                                                               # In
             Nrm_auto_diag_avg, Nrm_evap_diag_avg,                                            # In
-            lh_hydromet_vel[..., hm_metadata.iirr], lh_hydromet_vel[..., hm_metadata.iiNr],  # InOut
+            lh_hydromet_vel[hm_metadata.iirr, ...], lh_hydromet_vel[hm_metadata.iiNr, ...],  # InOut
         )
         lh_hydromet_vel = (
-            lh_hydromet_vel.at[..., hm_metadata.iirr]
+            lh_hydromet_vel.at[hm_metadata.iirr, ...]
             .set(lh_Vrr)
-            .at[..., hm_metadata.iiNr]
+            .at[hm_metadata.iiNr, ...]
             .set(lh_VNr)
         )
         lh_hydromet_mc = (
-            lh_hydromet_mc.at[..., hm_metadata.iirr]
+            lh_hydromet_mc.at[hm_metadata.iirr, ...]
             .set(rrm_mc)
-            .at[..., hm_metadata.iiNr]
+            .at[hm_metadata.iiNr, ...]
             .set(Nrm_mc)
         )
         for name, x in zip(
@@ -309,8 +309,8 @@ def adjust_KK_src_means(
     )
 
     # Clip positive rain mixing-ratio and number sedimentation velocities.
-    lh_Vrr = lh_Vrr.at[:, :-1].set(jnp.minimum(lh_Vrr[:, :-1], 0.0))
-    lh_VNr = lh_VNr.at[:, :-1].set(jnp.minimum(lh_VNr[:, :-1], 0.0))
+    lh_Vrr = lh_Vrr.at[:-1, :].set(jnp.minimum(lh_Vrr[:-1, :], 0.0))
+    lh_VNr = lh_VNr.at[:-1, :].set(jnp.minimum(lh_VNr[:-1, :], 0.0))
 
     # Mean sedimentation above cloud top must be zero.
     cloud_top_level = get_cloud_top_level(
@@ -318,15 +318,15 @@ def adjust_KK_src_means(
         hydromet_dim, iiri,           # In
     )
     above_cloud = (
-        (jnp.arange(nzt)[None, :] > cloud_top_level[:, None])
-        & (jnp.arange(nzt)[None, :] < nzt - 1)
-        & (jnp.arange(nzt)[None, :] >= 1)
+        (jnp.arange(nzt)[:, None] > cloud_top_level[None, :])
+        & (jnp.arange(nzt)[:, None] < nzt - 1)
+        & (jnp.arange(nzt)[:, None] >= 1)
     )
     lh_Vrr = jnp.where(above_cloud, 0.0, lh_Vrr)
     lh_VNr = jnp.where(above_cloud, 0.0, lh_VNr)
 
     # Set the upper boundary tendencies to zero.
     rrm_mc, Nrm_mc, rvm_mc, rcm_mc, thlm_mc = tuple(
-        x.at[:, -1].set(0.0) for x in (rrm_mc, Nrm_mc, rvm_mc, rcm_mc, thlm_mc)
+        x.at[..., -1, :].set(0.0) for x in (rrm_mc, Nrm_mc, rvm_mc, rcm_mc, thlm_mc)
     )
     return (lh_Vrr, lh_VNr, rrm_mc, Nrm_mc, rvm_mc, rcm_mc, thlm_mc, *adj_terms)

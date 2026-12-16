@@ -18,7 +18,8 @@ def main():
         exit_code = 0 if any(arg in ("-h", "-help", "--help") for arg in sys.argv[1:]) else 1
         return exit_code
 
-    print_loss_matrix(*clubb_get_loss(sys.argv[1]))
+    names, rmse, correlation, std_ratio, bias_norm, case_loss = clubb_get_loss(sys.argv[1])
+    print_loss_matrix(names, rmse.T, correlation.T, std_ratio.T, bias_norm.T, case_loss)
     # run_scm_loss/run_case uses 6 for a completed loss evaluation.
     return 6
 

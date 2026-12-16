@@ -8,6 +8,7 @@ warm-cloud/rain regime only.
 
 import jax
 import jax.numpy as jnp
+from clubb_jax.src import VERTICAL_UNROLL
 from clubb_jax.src.CLUBB_core.error_code import clubb_at_least_debug_level
 from clubb_jax.src.CLUBB_core.constants_clubb import Cp, Lv, Ls, grav, sec_per_day
 from clubb_jax.src.CLUBB_core import model_flags
@@ -95,7 +96,7 @@ def morrison_microphys_driver(
         ):
             return
         if l_latin_hypercube:
-            value = value * sample_weight[:, 0]
+            value = value * sample_weight[0, :]
         stats = stats.update(name, value)
 
     def print_morr_error_output():
@@ -166,15 +167,15 @@ def morrison_microphys_driver(
         Ncm_r4 = jnp.where(cold, 0.0, Ncm_r4)
 
     # Unpack hydrometeor arrays; absent species have zero extent in metadata.
-    rrm, Nrm = hydromet[..., iirr], hydromet[..., iiNr]
+    rrm, Nrm = hydromet[iirr, ...], hydromet[iiNr, ...]
     rim, Nim, rsm, Nsm, rgm, Ngm = (zero,) * 6
     species = [("qr", iirr), ("nr", iiNr)]
     if parameters.l_ice_microphys:
-        rim, Nim = hydromet[..., iiri], hydromet[..., iiNi]
-        rsm, Nsm = hydromet[..., iirs], hydromet[..., iiNs]
+        rim, Nim = hydromet[iiri, ...], hydromet[iiNi, ...]
+        rsm, Nsm = hydromet[iirs, ...], hydromet[iiNs, ...]
         species += [("qi", iiri), ("ni", iiNi), ("qs", iirs), ("ns", iiNs)]
         if parameters.l_graupel:
-            rgm, Ngm = hydromet[..., iirg], hydromet[..., iiNg]
+            rgm, Ngm = hydromet[iirg, ...], hydromet[iiNg, ...]
             species += [("qg", iirg), ("ng", iiNg)]
 
     # Moist energy and total water before microphysics, for conservation residuals.
@@ -186,7 +187,7 @@ def morrison_microphys_driver(
     )
     qto_before = rvm + rcm + rrm + rim + rsm + rgm
 
-    # Call the one-column Morrison microphysics core. The leading batch axis
+    # Call the one-column Morrison microphysics core. The trailing batch axis
     # replaces Fortran's loop over i; output-only arguments are returned by name.
     rim_r4, rsm_r4 = jnp.asarray(rim, dtype=jnp.float32), jnp.asarray(rsm, dtype=jnp.float32)
     rrm_r4 = jnp.asarray(rrm, dtype=jnp.float32)
@@ -277,7 +278,7 @@ def morrison_microphys_driver(
 
     # Pack hydrometeor arrays.
     for name, index in species:
-        hydromet_r4 = hydromet_r4.at[..., index].set(jnp.asarray(final[name], dtype=jnp.float32))
+        hydromet_r4 = hydromet_r4.at[index, ...].set(jnp.asarray(final[name], dtype=jnp.float32))
     rcm_mc, rvm_mc = diagnostic["rcm_mc"], diagnostic["rvm_mc"]
     rrm_auto, rrm_accr, rrm_evap = diagnostic["PRC"], diagnostic["PRA"], diagnostic["PRE"]
     Nrm_auto, Nrm_evap = diagnostic["NPRC1"], diagnostic["NSUBR"]
@@ -289,20 +290,21 @@ def morrison_microphys_driver(
     thlm_mc = (T_in_K2thlm(final["T"], exner, final["qc"]) - thlm) / dt
     # Sedimentation is handled within the Morrison microphysics.
     hydromet_vel_zt = jnp.zeros_like(hydromet)
-    hydromet_vel_zt = hydromet_vel_zt.at[..., iirr].set(-diagnostic["rain_vel"])
+    hydromet_vel_zt = hydromet_vel_zt.at[iirr, ...].set(-diagnostic["rain_vel"])
 
     # Integrate the snow sedimentation tendency to check its column conservation.
     # Preserve the source's level-order accumulation independently per column.
     rsm_sd_morr_int = jax.lax.fori_loop(
         0,
         nzt,
-        lambda k, integral: integral + rho[:, k] * rsm_sten[:, k] * gr.dzt[:, k],
+        lambda k, integral: integral + rho[k, :] * rsm_sten[k, :] * gr.dzt[k, :],
         jnp.zeros((ngrdcol,), dtype=rho.dtype),
+        unroll=VERTICAL_UNROLL,
     )
     update_microphys_stat_sfc("rs_sd_morr_int", rsm_sd_morr_int)
     if clubb_at_least_debug_level(1):
         jax.lax.cond(
-            jnp.any(rsm_sd_morr_int > jnp.max(rsm_sten, axis=1)),
+            jnp.any(rsm_sd_morr_int > jnp.max(rsm_sten, axis=-2)),
             lambda _: jax.debug.print(
                 "Warning: rsm_sd_morr was not conservative! "
                 "rsm_sd_morr_verical_integr = {value}",

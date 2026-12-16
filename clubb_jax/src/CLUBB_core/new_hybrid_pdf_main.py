@@ -376,18 +376,18 @@ def new_hybrid_pdf_driver(wm, rtm, thlm, um, vm, wp2, rtp2, thlp2, up2, vp2,
           pdf_implicit_coefs_terms    ! Implicit coefs / explicit terms [units vary]
     """
     if slope_coef_spread_DG_means_w.ndim == 1:
-        slope_coef_spread_DG_means_w = slope_coef_spread_DG_means_w[:, None]
+        slope_coef_spread_DG_means_w = slope_coef_spread_DG_means_w[..., None, :]
     if pdf_component_stdev_factor_w.ndim == 1:
-        pdf_component_stdev_factor_w = pdf_component_stdev_factor_w[:, None]
+        pdf_component_stdev_factor_w = pdf_component_stdev_factor_w[..., None, :]
 
     # Calculate the maximum value of the square of the correlation of w and a
     # scalar when scalars are used.
     # Initialize max_corr_w_sclr_sqd to 0.  It needs to retain this value even
     # when sclr_dim = 0.
-    if sclrm is not None and sclrm.shape[-1] > 0:
-        d = wp2[..., None] * sclrp2
+    if sclrm is not None and sclrm.shape[0] > 0:
+        d = wp2[None, ...] * sclrp2
         ratio = jnp.where(d > 0.0, wpsclrp ** 2 / jnp.where(d > 0.0, d, 1.0), 0.0)
-        max_corr_w_sclr_sqd = jnp.max(ratio, axis=-1)
+        max_corr_w_sclr_sqd = jnp.max(ratio, axis=0)
     else:
         max_corr_w_sclr_sqd = jnp.zeros_like(wp2)
 
@@ -431,7 +431,7 @@ def new_hybrid_pdf_driver(wm, rtm, thlm, um, vm, wp2, rtp2, thlp2, up2, vp2,
         coef_sigma_2_sqd[name] = c2
 
     zero = jnp.zeros_like(wp2)
-    if sclrm is not None and sclrm.shape[-1] > 0:
+    if sclrm is not None and sclrm.shape[0] > 0:
         # Calculate the PDF parameters for responder variable sclr.
         (
             out['Sksclr'],
@@ -445,8 +445,8 @@ def new_hybrid_pdf_driver(wm, rtm, thlm, um, vm, wp2, rtp2, thlp2, up2, vp2,
             lambda sclrm_s, sclrp2_s, wpsclrp_s, Sksclr_s: calc_responder_driver(
                 sclrm_s, sclrp2_s, wpsclrp_s, wp2, mixt_frac, F_w, Sksclr_s,
             ),
-            in_axes=(2, 2, 2, 2),
-            out_axes=-1,
+            in_axes=(-3, -3, -3, -3),
+            out_axes=0,
         )(sclrm, sclrp2, wpsclrp, Sksclr)
     else:
         coef_sigma_sclr_1_sqd = None
@@ -480,7 +480,7 @@ def new_hybrid_pdf_driver(wm, rtm, thlm, um, vm, wp2, rtp2, thlp2, up2, vp2,
             # <w'^2 sclr'> = coef_wp2sclrp_implicit * <w'sclr'>;
             # where each coef_wp2xp_implicit is the same as coef_wp2rtp_implicit.
             coef_wp2sclrp_implicit = jnp.broadcast_to(
-                coef_wp2rtp_implicit[..., None], coef_sigma_sclr_1_sqd.shape)
+                coef_wp2rtp_implicit[None, ...], coef_sigma_sclr_1_sqd.shape)
             term_wp2sclrp_explicit = jnp.zeros_like(coef_wp2sclrp_implicit)
         else:
             coef_wp2sclrp_implicit = pdf_implicit_coefs_terms.coef_wp2sclrp_implicit
@@ -529,8 +529,8 @@ def new_hybrid_pdf_driver(wm, rtm, thlm, um, vm, wp2, rtp2, thlp2, up2, vp2,
                 lambda coef_s1, coef_s2, wpsclrjp: calc_coefs_wpxp2_semiimpl(
                     wp2, wpsclrjp, mixt_frac, F_w, coef_s1, coef_s2,
                 ),
-                in_axes=(2, 2, 2),
-                out_axes=-1,
+                in_axes=(-3, -3, -3),
+                out_axes=0,
             )(coef_sigma_sclr_1_sqd, coef_sigma_sclr_2_sqd, wpsclrp)
             # <w'rt'sclr'> = coef_wprtpsclrp_implicit * <sclr'rt'>
             #                + term_wprtpsclrp_explicit
@@ -539,8 +539,8 @@ def new_hybrid_pdf_driver(wm, rtm, thlm, um, vm, wp2, rtp2, thlp2, up2, vp2,
                     wp2, wprtp, wpsclrjp, mixt_frac, F_w,
                     coef_sigma_1_sqd['rt'], coef_sigma_2_sqd['rt'], coef_s1, coef_s2,
                 ),
-                in_axes=(2, 2, 2),
-                out_axes=-1,
+                in_axes=(-3, -3, -3),
+                out_axes=0,
             )(coef_sigma_sclr_1_sqd, coef_sigma_sclr_2_sqd, wpsclrp)
             # <w'thl'sclr'> = coef_wpthlpsclrp_implicit * <sclr'thl'>
             #                 + term_wpthlpsclrp_explicit
@@ -549,8 +549,8 @@ def new_hybrid_pdf_driver(wm, rtm, thlm, um, vm, wp2, rtp2, thlp2, up2, vp2,
                     wp2, wpthlp, wpsclrjp, mixt_frac, F_w,
                     coef_sigma_1_sqd['thl'], coef_sigma_2_sqd['thl'], coef_s1, coef_s2,
                 ),
-                in_axes=(2, 2, 2),
-                out_axes=-1,
+                in_axes=(-3, -3, -3),
+                out_axes=0,
             )(coef_sigma_sclr_1_sqd, coef_sigma_sclr_2_sqd, wpsclrp)
         else:
             coef_wpsclrp2_implicit = pdf_implicit_coefs_terms.coef_wpsclrp2_implicit

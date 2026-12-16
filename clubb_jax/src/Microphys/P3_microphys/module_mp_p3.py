@@ -32,7 +32,7 @@ JAX representation:
   - p3_main keeps the source argument order without the output-only
     arguments; outputs and inout arguments are returned in a mapping under
     their Fortran names. Arrays carry a leading column axis (its:ite); ice
-    arrays also a trailing category axis of length nCat = 1. The column loop
+    arrays also a leading category axis of length nCat = 1. The column loop
     i_loop_main is a vmap over a one-column function, and the level loops of
     that column are array expressions over levels, since every level's
     processes depend only on that level. Sedimentation sub-stepping, the only
@@ -645,15 +645,15 @@ def p3_main(qc, nc, qr, nr, th_old, th, qv_old, qv, dt, qitot, qirim, nitot, bir
             scpf_on, _F(scpf_pfrac), _F(scpf_resfact), deltaD_init, log_predictSsat,
         )
 
-    out = jax.vmap(column)(
+    out = jax.vmap(column, in_axes=-1, out_axes=-1)(
         qc, nc, qr, nr, th_old, th, qv_old, qv,
-        qitot[..., 0], qirim[..., 0], nitot[..., 0], birim[..., 0],
+        qitot[0], qirim[0], nitot[0], birim[0],
         ssat, pres, dzq,
     )
     for name in ("qitot", "qirim", "nitot", "birim", "diag_effi", "diag_vmi", "diag_di",
                  "diag_rhoi"):
-        out[name] = out[name][..., None]
-    out["diag_2d"] = jnp.zeros((qc.shape[0], n_diag_2d), _F)
+        out[name] = out[name][None, ...]
+    out["diag_2d"] = jnp.zeros((n_diag_2d, qc.shape[-1]), _F)
 
     # Save final microphysics values of theta and qv as old values for next time step
     #  note: This is not necessary for GEM, which already has these values available
@@ -692,7 +692,7 @@ def _p3_main_column(qc, nc, qr, nr, th_old, th, qv_old, qv, dt, qitot, qirim, ni
     diag_vmi = jnp.zeros_like(qc)
     diag_di = jnp.zeros_like(qc)
     diag_rhoi = jnp.zeros_like(qc)
-    diag_3d = jnp.zeros(qc.shape + (n_diag_3d,), _F)
+    diag_3d = jnp.zeros((n_diag_3d,) + qc.shape, _F)
 
     tmparr1 = _powf(pres * _F(1.0e-5), rd * inv_cp)
     invexn = _F(1.0) / tmparr1  # inverse Exner function array
@@ -819,7 +819,7 @@ def _p3_main_column(qc, nc, qr, nr, th_old, th, qv_old, qv, dt, qitot, qirim, ni
     # initialize inverse supersaturation relaxation timescale for combined ice categories
     epsi_tot = zero
 
-    nitot = jnp.where(l_proc, impose_max_total_Ni(nitot[:, None], max_total_Ni, inv_rho)[:, 0],
+    nitot = jnp.where(l_proc, impose_max_total_Ni(nitot[None, :], max_total_Ni, inv_rho)[0],
                       nitot)
 
     # iice_loop1 (iice = 1)
@@ -1270,8 +1270,8 @@ def _p3_main_column(qc, nc, qr, nr, th_old, th, qv_old, qv, dt, qitot, qirim, ni
 
     fkcc = _F(1.0)
     eta_so16 = _F(1.0)
-    diag_3d = diag_3d.at[:, 0].set(jnp.where(qc >= _F(1.0e-8), fkcc, diag_3d[:, 0]))
-    diag_3d = diag_3d.at[:, 1].set(jnp.where(qr >= qsmall, eta_so16, diag_3d[:, 1]))
+    diag_3d = diag_3d.at[0].set(jnp.where(qc >= _F(1.0e-8), fkcc, diag_3d[0]))
+    diag_3d = diag_3d.at[1].set(jnp.where(qr >= qsmall, eta_so16, diag_3d[1]))
 
     # ................................................................
     # autoconversion
@@ -1482,8 +1482,8 @@ def _p3_main_column(qc, nc, qr, nr, th_old, th, qv_old, qv, dt, qitot, qirim, ni
     qcaut, qcacc, qcevp, qccol, qcheti, qcshd = (
         jnp.where(l_lim, rate * ratio, rate) for rate in (qcaut, qcacc, qcevp, qccol, qcheti, qcshd)
     )
-    diag_3d = diag_3d.at[:, 2].set(qcaut)
-    diag_3d = diag_3d.at[:, 3].set(qcacc)
+    diag_3d = diag_3d.at[2].set(qcaut)
+    diag_3d = diag_3d.at[3].set(qcacc)
 
     # rain
     sinks = (qrevp + qrcol + qrhetc + qrheti + qrmul) * dt
@@ -1601,13 +1601,13 @@ def _p3_main_column(qc, nc, qr, nr, th_old, th, qv_old, qv, dt, qitot, qirim, ni
     birim = jnp.where(l_clip, _F(0.0), birim)
     l_present = l_present | ~l_clip
 
-    nitot = impose_max_total_Ni(nitot[:, None], max_total_Ni, inv_rho)[:, 0]
+    nitot = impose_max_total_Ni(nitot[None, :], max_total_Ni, inv_rho)[0]
 
     # 555 continue: skipped levels keep their state
     state = dict(qc=qc, nc=nc, qr=qr, nr=nr, qitot=qitot, qirim=qirim, nitot=nitot,
                  birim=birim, qv=qv, th=th)
     state = {name: jnp.where(l_skip_555, state_555[name], value) for name, value in state.items()}
-    diag_3d = jnp.where(l_skip_555[:, None], _F(0.0), diag_3d)
+    diag_3d = jnp.where(l_skip_555[None, :], _F(0.0), diag_3d)
     log_hydrometeorsPresent = jnp.any(~l_skip_555 & l_present)
     qc, nc, qr, nr = state["qc"], state["nc"], state["qr"], state["nr"]
     qitot, qirim, nitot, birim = state["qitot"], state["qirim"], state["nitot"], state["birim"]
@@ -1958,7 +1958,7 @@ def _p3_main_column(qc, nc, qr, nr, th_old, th, qv_old, qv, dt, qitot, qirim, ni
 
     # ice:
 
-    nitot = impose_max_total_Ni(nitot[:, None], max_total_Ni, inv_rho)[:, 0]
+    nitot = impose_max_total_Ni(nitot[None, :], max_total_Ni, inv_rho)[0]
 
     # iice_loop_final_diagnostics (iice = 1)
     qi_not_small = qitot >= qsmall
@@ -2663,16 +2663,16 @@ def impose_max_total_Ni(nitot_local, max_total_Ni, inv_rho_local):
     If the sum of all nitot(:) exceeds maximum allowable, each category to preserve
     ratio of number between categories.
 
-    nitot_local has a trailing category axis.
+    nitot_local has a leading category axis.
 
     Returns:
         nitot_local
     """
-    total = jnp.sum(nitot_local, axis=-1)
+    total = jnp.sum(nitot_local, axis=0)
     l_ice = total >= _F(1.0e-20)
     dum = max_total_Ni * inv_rho_local / jnp.where(l_ice, total, _F(1.0))
     nitot_local = jnp.where(
-        l_ice[..., None], nitot_local * jnp.minimum(dum, _F(1.0))[..., None], nitot_local
+        l_ice[None, ...], nitot_local * jnp.minimum(dum, _F(1.0))[None, ...], nitot_local
     )
 
     return nitot_local

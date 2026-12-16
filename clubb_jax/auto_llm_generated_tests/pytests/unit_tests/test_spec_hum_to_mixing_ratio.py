@@ -22,9 +22,9 @@ from clubb_jax.src.Benchmark_cases.spec_hum_to_mixing_ratio import (
 
 def test_conversions():
     rng = np.random.default_rng(59)
-    rtm = rng.uniform(1e-4, 2.5e-2, (3, 20))     # total water mixing ratio
-    wpqtp = rng.uniform(-1e-4, 1e-3, (3, 20))
-    qtm_forcing = rng.uniform(-1e-7, 1e-7, (3, 20))
+    rtm = rng.uniform(1e-4, 2.5e-2, (20, 3))     # total water mixing ratio
+    wpqtp = rng.uniform(-1e-4, 1e-3, (20, 3))
+    qtm_forcing = rng.uniform(-1e-7, 1e-7, (20, 3))
 
     jf = np.asarray(flux_spec_hum_to_mixing_ratio(3, rtm, wpqtp))
     jg = np.asarray(force_spec_hum_to_mixing_ratio(3, 20, rtm, qtm_forcing))

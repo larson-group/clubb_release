@@ -170,23 +170,23 @@ def set_sclr_sfc_rtm_thlm(
         None.
     """
     # --------------------- Begin Code ---------------------
-    wpsclrp_sfc = jnp.zeros((ngrdcol, sclr_dim), dtype=wpthlp_sfc.dtype)
-    wpedsclrp_sfc = jnp.zeros((ngrdcol, edsclr_dim), dtype=wpthlp_sfc.dtype)
+    wpsclrp_sfc = jnp.zeros((sclr_dim, ngrdcol), dtype=wpthlp_sfc.dtype)
+    wpedsclrp_sfc = jnp.zeros((edsclr_dim, ngrdcol), dtype=wpthlp_sfc.dtype)
 
     if sclr_dim > 0:
         # Let passive scalars be equal to rt and theta_l for now
         if sclr_idx.iisclr_thl > 0:
-            wpsclrp_sfc = wpsclrp_sfc.at[:, sclr_idx.iisclr_thl - 1].set(wpthlp_sfc)
+            wpsclrp_sfc = wpsclrp_sfc.at[sclr_idx.iisclr_thl - 1, :].set(wpthlp_sfc)
         if sclr_idx.iisclr_rt > 0:
-            wpsclrp_sfc = wpsclrp_sfc.at[:, sclr_idx.iisclr_rt - 1].set(wprtp_sfc)
+            wpsclrp_sfc = wpsclrp_sfc.at[sclr_idx.iisclr_rt - 1, :].set(wprtp_sfc)
 
         if sclr_idx.iiedsclr_thl > 0:
-            wpedsclrp_sfc = wpedsclrp_sfc.at[:, sclr_idx.iiedsclr_thl - 1].set(wpthlp_sfc)
+            wpedsclrp_sfc = wpedsclrp_sfc.at[sclr_idx.iiedsclr_thl - 1, :].set(wpthlp_sfc)
         if sclr_idx.iiedsclr_rt > 0:
-            wpedsclrp_sfc = wpedsclrp_sfc.at[:, sclr_idx.iiedsclr_rt - 1].set(wprtp_sfc)
+            wpedsclrp_sfc = wpedsclrp_sfc.at[sclr_idx.iiedsclr_rt - 1, :].set(wprtp_sfc)
 
     if edsclr_dim > 0:
-        wpedsclrp_sfc = jnp.zeros((ngrdcol, edsclr_dim), dtype=wpthlp_sfc.dtype)
+        wpedsclrp_sfc = jnp.zeros((edsclr_dim, ngrdcol), dtype=wpthlp_sfc.dtype)
 
     return wpsclrp_sfc, wpedsclrp_sfc
 

@@ -1,5 +1,6 @@
 """Check Microphys/cloud_sed_module.py:cloud_drop_sed against Fortran."""
 
+from clubb_jax.auto_llm_generated_tests.pytests.f2py_unit_test_helpers import call_jax_from_fortran_arrays
 import jax.numpy as jnp
 import numpy as np
 
@@ -18,7 +19,7 @@ def test_f2py_oracle():
     The sedimentation flux Fcsed is zero at both boundaries and rcm_mc is its
     vertical divergence, so matching rcm_mc also pins Fcsed on every level."""
     jgr, fgr = setup_matching_grids(_NG, _DZ, _ZTOP)
-    ng, nzm = jgr.zm.shape
+    nzm, ng = jgr.zm.shape
     nzt = nzm - 1
     rng = np.random.default_rng(9)
     worst = {}
@@ -33,7 +34,7 @@ def test_f2py_oracle():
         # Nonzero incoming tendencies check that the routine adds to them.
         rcm_mc = rng.uniform(-1e-8, 1e-8, (ng, nzt))
         thlm_mc = rng.uniform(-1e-5, 1e-5, (ng, nzt))
-        _stats, *j_out = cloud_drop_sed(
+        _stats, *j_out = call_jax_from_fortran_arrays(cloud_drop_sed,
             jgr, ng, *(jnp.asarray(x) for x in (rcm, Ncm, rho_zm, rho, exner)), _SIGMA_G,
             no_stats(ng), jnp.asarray(rcm_mc), jnp.asarray(thlm_mc))
         f_out = fortran.cloud_drop_sed(nzm, nzt, ng, fgr, rcm, Ncm, rho_zm, rho, exner, _SIGMA_G,

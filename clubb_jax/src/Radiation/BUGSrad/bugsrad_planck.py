@@ -42,10 +42,10 @@ def _poly(T, c):
 
 def planck(tt, ts, nbir):
     """Blackbody emission bf [W/m^2] at the NLM+1 interfaces for IR band `nbir` (0-based, 0..11;
-    Fortran nbir is 1-based). `tt` = (ncol, NLM) layer temperatures, `ts` = (ncol,) surface temp.
-    Returns bf = (ncol, NLM+1)."""
+    Fortran nbir is 1-based). `tt` = (NLM, ncol) layer temperatures, `ts` = (ncol,) surface temp.
+    Returns bf = (NLM+1, ncol)."""
     c = _B[nbir]
-    top = _poly(tt[:, :1], c)                              # interface 0: poly(tt[0])
-    mid = _poly(0.5 * (tt[:, :-1] + tt[:, 1:]), c)         # interfaces 1..NLM-1: layer-mean temp
-    sfc = _poly(ts[:, None], c)                            # interface NLM: poly(ts)
-    return jnp.concatenate([top, mid, sfc], axis=1)
+    top = _poly(tt[:1, :], c)                              # interface 0: poly(tt[0])
+    mid = _poly(0.5 * (tt[:-1, :] + tt[1:, :]), c)         # interfaces 1..NLM-1: layer-mean temp
+    sfc = _poly(ts[None, :], c)                            # interface NLM: poly(ts)
+    return jnp.concatenate([top, mid, sfc], axis=0)

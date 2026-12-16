@@ -11,10 +11,10 @@ def _corr_matrix(n, seed):
     """A positive-definite correlation matrix (unit diagonal) built as D^{-1/2} (B Bᵀ) D^{-1/2}."""
     rng = np.random.default_rng(seed)
     B = rng.standard_normal((n, n))
-    cov = B @ B.T + n * np.eye(n)
+    cov = (B.T @ B) + n * np.eye(n)
     d = np.sqrt(np.diag(cov))
     corr = cov / np.outer(d, d)
-    return np.asfortranarray(corr)
+    return corr
 
 
 def test_reconstruction():
@@ -25,10 +25,10 @@ def test_reconstruction():
         # Unit-diagonal correlation matrix -> no equilibration.
         assert not bool(l_scaled), "correlation matrix should not be scaled"
         assert np.allclose(np.asarray(a_scaling), 1.0, atol=1e-12), "scaling should be 1 for unit diagonal"
-        Ltri = np.tril(L)
-        assert np.max(np.abs(Ltri @ Ltri.T - a)) < 1e-11, f"L Lᵀ != a (n={n})"
-        # Strict upper triangle retains the input's upper values (dpotrf leaves it untouched).
-        iu = np.triu_indices(n, 1)
+        Ltri = np.triu(L)
+        assert np.max(np.abs((Ltri.T @ Ltri) - a)) < 1e-11, f"L Lᵀ != a (n={n})"
+        # The opposite triangle retains its input values.
+        iu = np.tril_indices(n, -1)
         assert np.max(np.abs(L[iu] - a[iu])) < 1e-14, "strict upper triangle not preserved"
     print("  reconstruction L Lᵀ = a, scaling=1 / l_scaled=False, upper preserved  PASS")
 
@@ -36,11 +36,11 @@ def test_reconstruction():
 def test_non_pd_fallback():
     # A non-positive-definite symmetric matrix (negative eigenvalue) -> bare Cholesky yields NaN; the tau
     # fallback must recover a finite factor.
-    a = np.array([[1.0, 0.99, 0.99],
+    a = (np.array([[1.0, 0.99, 0.99],
                   [0.99, 1.0, 0.99],
-                  [0.99, 0.99, 1.0]])
+                  [0.99, 0.99, 1.0]])).T
     # Make it indefinite.
-    a[0, 2] = a[2, 0] = -0.99
+    a[2, 0] = a[0, 2] = -0.99
     _, L, _ = Cholesky_factor(a)
     L = np.asarray(L)
     assert np.isfinite(L).all(), "tau fallback did not produce a finite factor"

@@ -19,10 +19,10 @@ _EPS = 1.0e-5
 
 
 def cloudg(ib, pp, tt, wcont, re, pdist, cnrw, cniw, cnri, cnii, xlam, flag):
-    """Cloud optical depth/SSA/asymmetry for 0-based band `ib`. `pp`=(ncol,nlm+1) level pres [hPa];
-    `tt`/`wcont`/`re`=(ncol,nlm) temp [K]/content [g/m^3]/eff. radius [µm]; `pdist`=scalar dist. width;
+    """Cloud optical depth/SSA/asymmetry for 0-based band `ib`. `pp`=(nlm+1,ncol) level pres [hPa];
+    `tt`/`wcont`/`re`=(nlm,ncol) temp [K]/content [g/m^3]/eff. radius [µm]; `pdist`=scalar dist. width;
     `cnrw/cniw/cnri/cnii/xlam`=(mb,) refractive indices + band centers; `flag`=ice if True.
-    Returns (tcld, wcld, asycld), each (ncol, nlm)."""
+    Returns (tcld, wcld, asycld), each (nlm, ncol)."""
     cnr = float(cnri[ib]) if flag else float(cnrw[ib])
     cni = float(cnii[ib]) if flag else float(cniw[ib])
     xl = float(xlam[ib])
@@ -31,7 +31,7 @@ def cloudg(ib, pp, tt, wcont, re, pdist, cnrw, cniw, cnri, cnii, xlam, flag):
 
     on = wcont > _EPS
     wcont_s = jnp.where(on, wcont, 1.0)                 # safe positive
-    dz = 29.286 * jnp.log(pp[:, 1:] / pp[:, :-1]) * tt  # m
+    dz = 29.286 * jnp.log(pp[1:] / pp[:-1]) * tt  # m
     rm = re / p2
     no = wcont_s / ((4.0 * _PI / 3.0) * f3 * 1.0e-6 * rm ** 3)
     area = 1.0e-6 * _PI * f2 * no * rm ** 2

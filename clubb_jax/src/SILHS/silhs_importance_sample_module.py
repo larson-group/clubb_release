@@ -289,7 +289,7 @@ def pick_sample_categories(num_samples, category_prescribed_probs, rand_vect):
     # Each entry is the sum of the probabilities of all preceding categories.
     category_cumulative_probs = jnp.concatenate(
         (jnp.zeros(1), jnp.cumsum(category_prescribed_probs[:-1]))
-    )
+    , axis=-1)
 
     # Pick categories from those intervals; include rand_vect == 1 in the last
     # category, as in the source fix for CLUBB ticket 805.
@@ -374,7 +374,7 @@ def two_cluster_cp_nocp(importance_categories, category_real_probs, l_lh_var_fra
     # Fixed membership replaces the source loop; -1 pads inactive cluster slots.
     return compute_clust_category_probs(
         category_real_probs, 2, 6,                                                   # In
-        jnp.array([6, 2]), jnp.array([[0, 1, 2, 3, 4, 5], [6, 7, -1, -1, -1, -1]]),  # In
+        jnp.array([6, 2]), jnp.array([[0, 6], [1, 7], [2, -1], [3, -1], [4, -1], [5, -1]]),  # In
         jnp.array([1.0, 0.0]),                                                       # In
         l_lh_var_frac,                                                               # In
     )
@@ -403,7 +403,7 @@ def eight_cluster_allocation(importance_categories, category_real_probs, l_lh_va
     )
     return compute_clust_category_probs(
         category_real_probs, 8, 1,                              # In
-        jnp.ones(8, jnp.int32), jnp.arange(8)[:, None], probs,  # In
+        jnp.ones(8, jnp.int32), jnp.arange(8)[None, :], probs,  # In
         l_lh_var_frac,                                          # In
     )
 
@@ -425,7 +425,7 @@ def four_cluster_no_precip(importance_categories, category_real_probs, l_lh_var_
     # component cluster, preserving the prescribed 0.3, 0.3, 0.2, 0.2 allocation.
     return compute_clust_category_probs(
         category_real_probs, 4, 2,                                    # In
-        jnp.full(4, 2), jnp.array([[0, 4], [1, 5], [2, 6], [3, 7]]),  # In
+        jnp.full(4, 2), jnp.array([[0, 1, 2, 3], [4, 5, 6, 7]]),  # In
         jnp.array([0.3, 0.3, 0.2, 0.2]),                              # In
         l_lh_var_frac,                                                # In
     )
@@ -479,9 +479,9 @@ def clust_cat_probs_frm_var_fracs(
         cluster_variance_fractions: Prescribed variance fraction for each cluster
     """
     # Compute the total PDF probability for each cluster. Ignore padded slots.
-    valid = jnp.arange(max_num_categories_in_cluster)[None, :] < num_categories_in_cluster[:, None]
+    valid = jnp.arange(max_num_categories_in_cluster)[:, None] < num_categories_in_cluster[None, :]
     cluster_real_probs = jnp.sum(
-        jnp.where(valid, category_real_probs[cluster_categories], 0.0), axis=1
+        jnp.where(valid, category_real_probs[cluster_categories], 0.0), axis=-2
     )
 
     # Compute the sum of p_j * f_j across clusters.
@@ -502,7 +502,7 @@ def clust_cat_probs_frm_var_fracs(
     category_prescribed_probs = jnp.zeros(8)
     for icluster in range(num_clusters):
         mask = jnp.any(
-            (jnp.arange(8)[:, None] == cluster_categories[icluster]) & valid[icluster],
+            (jnp.arange(8)[:, None] == cluster_categories[:, icluster]) & valid[:, icluster],
             axis=1,
         )
         category_prescribed_probs += jnp.where(
@@ -540,9 +540,9 @@ def clust_cat_probs_frm_presc_prb(
         cluster_prescribed_probs: Prescribed probability sum for each cluster
     """
     # Compute total PDF probability for each cluster, excluding padded slots.
-    valid = jnp.arange(max_num_categories_in_cluster)[None, :] < num_categories_in_cluster[:, None]
+    valid = jnp.arange(max_num_categories_in_cluster)[:, None] < num_categories_in_cluster[None, :]
     cluster_real_probs = jnp.sum(
-        jnp.where(valid, category_real_probs[cluster_categories], 0.0), axis=1
+        jnp.where(valid, category_real_probs[cluster_categories], 0.0), axis=-2
     )
 
     # Do not importance sample clusters with extremely small PDF probability.
@@ -575,7 +575,7 @@ def clust_cat_probs_frm_presc_prb(
     category_prescribed_probs = jnp.zeros(8)
     for icluster in range(num_clusters):
         mask = jnp.any(
-            (jnp.arange(8)[:, None] == cluster_categories[icluster]) & valid[icluster],
+            (jnp.arange(8)[:, None] == cluster_categories[:, icluster]) & valid[:, icluster],
             axis=1,
         )
         category_prescribed_probs += jnp.where(
@@ -733,8 +733,8 @@ def cloud_weighted_sampling_driver(
     clear_rank = jnp.cumsum(~l_cloudy_sample) - 1
     mixt_rand_element = jnp.where(
         l_cloudy_sample,
-        mixt_rand_cloud[jnp.maximum(cloud_rank, 0)],
-        mixt_rand_clear[jnp.maximum(clear_rank, 0)],
+        mixt_rand_cloud[..., jnp.maximum(cloud_rank, 0)],
+        mixt_rand_clear[..., jnp.maximum(clear_rank, 0)],
     )
     X_u_dp1_scaled, X_u_chi_scaled = choose_X_u_scaled(
         l_cloudy_sample,               # In
@@ -855,8 +855,8 @@ def determine_sample_categories(
         raise ValueError("iiPDF_rr must be sampled for the category sampler")
     # Decode cloud, precipitation and component flags into the source category
     # order. Category indices are zero based; component labels remain 1 and 2.
-    l_in_cloud = X_nl_one_lev[..., hm_metadata.iiPDF_chi] >= 0.0
-    l_in_precip = X_nl_one_lev[..., hm_metadata.iiPDF_rr] > 0.0
+    l_in_cloud = X_nl_one_lev[hm_metadata.iiPDF_chi, ...] >= 0.0
+    l_in_precip = X_nl_one_lev[hm_metadata.iiPDF_rr, ...] > 0.0
     l_in_component_1 = X_mixt_comp_one_lev == 1
     int_sample_category = (
         (~l_in_precip).astype(jnp.int32) * 4

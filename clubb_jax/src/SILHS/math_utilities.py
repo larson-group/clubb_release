@@ -18,13 +18,11 @@ def compute_sample_mean(
         weight: Weights for individual points of the vector
         x_sample: Collection of sample points [units vary]
     """
-    # Preserve sample accumulation order for each column; batch columns/levels
-    # in JAX rather than using the source's contiguous innermost column loop.
-    # weight and x_sample: (ngrdcol, n_samples, n_levels) [units vary].
+    # Each sample contains the levels and columns for every input field.
     mean, _ = jax.lax.scan(
         lambda mean, xs: (mean + xs[0] * xs[1], None),
-        jnp.zeros_like(x_sample[:, 0]),
-        (jnp.swapaxes(weight, 0, 1), jnp.swapaxes(x_sample, 0, 1)),
+        jnp.zeros_like(x_sample[..., 0, :]),
+        (jnp.moveaxis(weight, -2, 0), jnp.moveaxis(x_sample, -2, 0)),
     )
     mean = mean / n_samples
     return mean
@@ -49,7 +47,7 @@ def compute_sample_variance(
     # This is the source population moment, without an n_samples - 1 correction.
     return compute_sample_mean(
         n_levels, n_samples, ngrdcol,               # In
-        weight, (x_sample - x_mean[:, None]) ** 2,  # In
+        weight, (x_sample - x_mean[..., None, :]) ** 2,  # In
     )
 
 
@@ -72,11 +70,11 @@ def compute_sample_covariance(
         y_sample: Collection of sample points [units vary]
         y_mean: Mean sample points [units vary]
     """
-    # x_mean and y_mean have shape (ngrdcol, n_levels). The means may come from
+    # x_mean and y_mean have shape (n_levels, ngrdcol). The means may come from
     # the analytic PDF rather than from the finite sample.
     return compute_sample_mean(
         n_levels, n_samples, ngrdcol,                                         # In
-        weight, (x_sample - x_mean[:, None]) * (y_sample - y_mean[:, None]),  # In
+        weight, (x_sample - x_mean[..., None, :]) * (y_sample - y_mean[..., None, :]),  # In
     )
 
 

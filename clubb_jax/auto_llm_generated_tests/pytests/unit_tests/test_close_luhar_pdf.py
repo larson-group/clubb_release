@@ -12,11 +12,11 @@ _X_TOL_SQD = 1.0e-8
 
 def _inputs(seed):
     rng = np.random.default_rng(seed)
-    xm = rng.uniform(-2, 2, (NG, NZ))
-    xp2 = rng.uniform(0.05, 2.0, (NG, NZ))      # all > x_tol_sqd
-    mixt_frac = rng.uniform(0.2, 0.8, (NG, NZ))
-    small_m = rng.uniform(0.05, 1.0, (NG, NZ))
-    wpxp = rng.uniform(-1, 1, (NG, NZ))
+    xm = rng.uniform(-2, 2, (NZ, NG))
+    xp2 = rng.uniform(0.05, 2.0, (NZ, NG))      # all > x_tol_sqd
+    mixt_frac = rng.uniform(0.2, 0.8, (NZ, NG))
+    small_m = rng.uniform(0.05, 1.0, (NZ, NG))
+    wpxp = rng.uniform(-1, 1, (NZ, NG))
     return xm, xp2, mixt_frac, small_m, wpxp
 
 

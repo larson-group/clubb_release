@@ -50,7 +50,7 @@ _CK24 = np.array([
 def parm_ckd24(iband0, amnt, patm, temp, dz):
     """CKD2.4 continuum optical depth for continuum band `iband0` (0-based, 0..11). amnt [g/cm^2],
     patm [atm], temp [K], dz [km] — same shape; returns the optical depth. Vectorized."""
-    c = _CK24[iband0]   # (2, 7) [reg][coef]
+    c = jnp.asarray(_CK24[iband0])
     h2b = float(_H2OBND[iband0])
     # thin/thick-layer pathlength correction
     factor = jnp.where(dz < 0.25, 0.25 / dz, jnp.where(dz > 1.50, 1.50 / dz, 1.0))
@@ -58,18 +58,18 @@ def parm_ckd24(iband0, amnt, patm, temp, dz):
     amnt1 = amnt * factor
     ph2o = amnt1 * (R_STAR * 1.e4 * temp) / (dz1 * 1.0e5 * MW_H2O * 1.01325e6)
     ireg = (jnp.log(amnt1) > h2b)                       # False→region 1 (idx 0), True→region 2 (idx 1)
-    creg = jnp.where(ireg[..., None], c[1], c[0])       # (..., 7)
+    creg = c.T[:, ireg.astype(jnp.int32)]
     patmx = jnp.log(patm)
-    tau_log = (creg[..., 0] + creg[..., 1] * jnp.log(amnt1) + creg[..., 2] * temp
-               + creg[..., 3] * patmx + creg[..., 4] * ph2o + creg[..., 5] * amnt1
-               + creg[..., 6] * jnp.log(ph2o))
+    tau_log = (creg[0, ...] + creg[1, ...] * jnp.log(amnt1) + creg[2, ...] * temp
+               + creg[3, ...] * patmx + creg[4, ...] * ph2o + creg[5, ...] * amnt1
+               + creg[6, ...] * jnp.log(ph2o))
     return jnp.exp(tau_log) / factor
 
 
 def gascon(ib, pp, ppl, dp, tt, rmix):
-    """H2O continuum optical depth `tgm` (ncol, nlm) for 0-based global band `ib` (0..17). 0 where
-    the band has no continuum (SW) or rmix<=0. `pp`=(ncol,nlm+1) level pres [hPa], `ppl`/`dp`/`tt`/
-    `rmix`=(ncol,nlm) layer pres/thickness [hPa]/temp [K]/vapor mixing ratio [kg/kg]."""
+    """H2O continuum optical depth `tgm` (nlm, ncol) for 0-based global band `ib` (0..17). 0 where
+    the band has no continuum (SW) or rmix<=0. `pp`=(nlm+1,ncol) level pres [hPa], `ppl`/`dp`/`tt`/
+    `rmix`=(nlm,ncol) layer pres/thickness [hPa]/temp [K]/vapor mixing ratio [kg/kg]."""
     cb = int(_IFLB[ib])
     if cb == 0:
         return jnp.zeros_like(ppl)
@@ -79,6 +79,6 @@ def gascon(ib, pp, ppl, dp, tt, rmix):
     amnt = 10.0 * dp * rmix_s / GRAVITY                 # g/cm^2
     patm = ppl / 1013.25                                # atm
     tv = tt * (1.0 + F_VIRT * rmix_s)
-    dz = (R_D / GRAVITY) * tv * jnp.log(pp[:, 1:] / pp[:, :-1]) * 0.001   # km
+    dz = (R_D / GRAVITY) * tv * jnp.log(pp[1:] / pp[:-1]) * 0.001   # km
     tgm = parm_ckd24(iband0, amnt, patm, tt, dz)
     return jnp.where(on, tgm, 0.0)

@@ -29,7 +29,7 @@ def test_monte_carlo():
     m1 = int(pick1.sum())
     w_a, x_a = _comp(w1, x1, vw1, vx1, cwx1, m1)
     w_b, x_b = _comp(w2, x2, vw2, vx2, cwx2, n - m1)
-    w = np.concatenate([w_a, w_b]); x = np.concatenate([x_a, x_b])
+    w = np.concatenate([w_a, w_b], axis=-1); x = np.concatenate([x_a, x_b], axis=-1)
     wp4 = float(call_jax(calc_wp4_pdf, wm, w1, w2, vw1, vw2, a))
     wp2xp = float(call_jax(calc_wp2xp_pdf, wm, xm, w1, w2, x1, x2, vw1, vw2, vx1, vx2, cwx1, cwx2, a))
     assert abs(wp4 - np.mean((w - wm) ** 4)) < 5e-2, f"wp4 {wp4} vs MC {np.mean((w-wm)**4)}"

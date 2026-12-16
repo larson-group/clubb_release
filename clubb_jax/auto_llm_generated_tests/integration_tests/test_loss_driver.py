@@ -45,11 +45,8 @@ ROOT = Path(__file__).resolve().parents[3]
 
 
 @pytest.fixture(scope='module')
-def prepared_loss(tmp_path_factory):
-    from clubb_jax.src.CLUBB_core import error_code
-    original_debug_level = error_code._debug_level
+def loss_input(tmp_path_factory):
     tmp_path = tmp_path_factory.mktemp('jax_loss')
-    jax.clear_caches()
     benchmark = tmp_path / 'truth.nc'
     times = np.arange(0., 601., 60.)
     z = np.arange(0., 6001., 20.)
@@ -77,6 +74,15 @@ def prepared_loss(tmp_path_factory):
                 "altitude_comparison_range": [20, 2940], "time_average_range": [0, 600]},
                 ['thlm', 'wp2'], num_time_windows=2))
     path = write_case_namelist(text, tmp_path / "bomex.in")
+    return text, path
+
+
+@pytest.fixture(scope='module')
+def prepared_loss(loss_input):
+    from clubb_jax.src.CLUBB_core import error_code
+    original_debug_level = error_code._debug_level
+    jax.clear_caches()
+    _, path = loss_input
     names, params = loss.init_clubb_loss(str(path), True)
     yield path, names, params
     loss.finalize_clubb_loss()
@@ -87,13 +93,13 @@ def prepared_loss(tmp_path_factory):
 def test_repeated_batches_reset_derived_state_and_reuse_jit(prepared_loss):
     path, names, params = prepared_loss
     assert names == ['thlm', 'wp2']
-    assert params.shape == (4, nparams)
+    assert params.shape == (nparams, 4)
     assert loss.get_loss_time_window_count() == 2
     assert loss.active_request.state['stats_writer']._ncid is None
     baseline = loss.clubb_get_loss_for_params(params)
     cache_size = advance_clubb_core._cache_size()
-    changed = params.at[:, PNAME_IDX['C8']].set(.65)
-    changed = changed.at[:, PNAME_IDX['nu1']].set(1.5)
+    changed = params.at[PNAME_IDX['C8'], :].set(.65)
+    changed = changed.at[PNAME_IDX['nu1'], :].set(1.5)
     result = loss.clubb_get_loss_for_params(changed)
     assert advance_clubb_core._cache_size() == cache_size
     assert any(np.any(np.asarray(a) != np.asarray(b)) for a, b in zip(baseline, result))
@@ -101,18 +107,18 @@ def test_repeated_batches_reset_derived_state_and_reuse_jit(prepared_loss):
     again = loss.clubb_get_loss_for_params(params)
     from utilities.loss_metrics import LOSS_METRIC_NAMES, loss_metric_values_valid
     for name, first, repeated in zip(LOSS_METRIC_NAMES, baseline[:4], again[:4]):
-        assert first.shape == (2, 2, 4)
+        assert first.shape == (4, 2, 2)
         np.testing.assert_array_equal(first, repeated)
         assert loss_metric_values_valid(name, first).all()
     assert baseline[4].shape == (4,)
     np.testing.assert_array_equal(baseline[4], again[4])
     assert np.isfinite(baseline[4]).all()
     # Odd and smaller candidate counts use the same compiled runtime shape.
-    short = loss.clubb_get_loss_for_params(params[:3])
-    single = loss.clubb_get_loss_for_params(params[:1])
+    short = loss.clubb_get_loss_for_params(params[:, :3])
+    single = loss.clubb_get_loss_for_params(params[:, :1])
     for full, partial, one in zip(baseline, short, single):
-        np.testing.assert_array_equal(full[..., :3], partial)
-        np.testing.assert_array_equal(full[..., :1], one)
+        np.testing.assert_array_equal(full[:3], partial)
+        np.testing.assert_array_equal(full[:1], one)
     assert advance_clubb_core._cache_size() == cache_size
     assert not list(path.parent.glob('*stats.nc'))
 
@@ -120,15 +126,15 @@ def test_repeated_batches_reset_derived_state_and_reuse_jit(prepared_loss):
 def test_c8_gradients_follow_bomex_loss_windows(prepared_loss):
     """Compare gradients of both BOMEX loss windows with perturbed C8 runs."""
     _, _, params = prepared_loss
-    params = params[:1]
+    params = params[:, :1]
     index = PNAME_IDX['C8']
 
     def window_losses(c8):
-        candidates = params.at[:, index].set(c8)
+        candidates = params.at[index, :].set(c8)
         # Score wp2 in each window using the ordinary in-memory stats banks.
-        return loss.clubb_get_loss_for_params(candidates)[0][:, 1, 0]
+        return loss.clubb_get_loss_for_params(candidates)[0][0, 1, :]
 
-    baseline = params[0, index]
+    baseline = params[index, 0]
     expected = window_losses(baseline)
     gradient = jax.jacfwd(window_losses)(baseline)
     step = 1.e-3
@@ -143,12 +149,12 @@ def test_c8_gradients_follow_bomex_loss_windows(prepared_loss):
 @pytest.mark.parametrize('bad_value', [np.nan, np.inf, -1.])
 def test_invalid_candidate_preserves_healthy_neighbor(prepared_loss, bad_value):
     _, _, params = prepared_loss
-    healthy = loss.clubb_get_loss_for_params(params[:2])
-    invalid = params[:2].at[0, PNAME_IDX['C8']].set(bad_value)
+    healthy = loss.clubb_get_loss_for_params(params[:, :2])
+    invalid = params[:, :2].at[PNAME_IDX['C8'], 0].set(bad_value)
     result = loss.clubb_get_loss_for_params(invalid)
     for values, expected, penalty in zip(result, healthy, loss.set_invalid_field_metric_outputs()):
-        np.testing.assert_array_equal(values[..., 1], expected[..., 1])
-        np.testing.assert_array_equal(values[..., 0], penalty)
+        np.testing.assert_array_equal(values[1], expected[1])
+        np.testing.assert_array_equal(values[0], penalty)
         assert np.isfinite(values).all()
 
 
@@ -157,8 +163,8 @@ def test_benchmark_windows_exclude_start_include_end(prepared_loss):
     # contaminate the first/second averages respectively.
     field = loss.active_request.fields[0]
     state = loss.active_request.state
-    grid = np.asarray(state['gr'].zt)[0, field.k_min:field.k_max + 1]
-    expected = 300. + grid[None, :] * .004 + np.array([180., 480.])[:, None] * .00001
+    grid = np.asarray(state['gr'].zt)[field.k_min:field.k_max + 1, 0]
+    expected = 300. + grid[:, None] * .004 + np.array([180., 480.])[None, :] * .00001
     np.testing.assert_allclose(field.truth_profile, expected, atol=1.e-12, rtol=0)
 
 
@@ -177,7 +183,7 @@ def test_loss_matches_fortran_executable(prepared_loss):
             if line.split() and line.split()[0] in names and line.split()[1].startswith('window')]
     assert len(rows) == 4, oracle.stdout
     expected = np.array([[float(value) for value in row[2:-1]] for row in rows]).reshape(2, 2, 4, 4)
-    result = np.stack(loss.clubb_get_loss_for_params(params)[:4], axis=2)
+    result = np.stack([metric.transpose(2, 1, 0) for metric in loss.clubb_get_loss_for_params(params)[:4]], axis=2)
     # The executable's text table retains 8 digits after the decimal.
     np.testing.assert_allclose(result, expected, rtol=1.e-7, atol=2.e-8)
 
@@ -196,19 +202,22 @@ def test_loss_driver_runs_without_fortran(prepared_loss):
         sys.meta_path.remove(blocker)
 
 
-@pytest.mark.parametrize('old,new,message', [
-    ('&tuner_loss_nl', '&other_nl', 'Missing'),
-    ('num_time_windows=2', 'num_time_windows=7', 'divide evenly'),
-    ('num_time_windows=2', 'num_time_windows=1.5', 'integer'),
-    ('clubb_var_names(2)="wp2"', 'clubb_var_names(2)="thlm"', 'Duplicate'),
-    ('benchmark_var_name(2)="wp2"', 'benchmark_var_name(2)=""', 'paired'),
-    ('altitude_comparison_range=20,2940', 'altitude_comparison_range=9000,9100', 'model levels'),
-    ('time_average_range=0,600', 'time_average_range=60,600', 'must match'),
+@pytest.mark.parametrize('key,value,message', [
+    (None, None, 'Missing'),
+    ('num_time_windows', 7, 'divide evenly'),
+    ('num_time_windows', 1.5, 'integer'),
+    ('clubb_var_names', ['thlm', 'thlm'], 'Duplicate'),
+    ('benchmark_var_name', ['thlm', ''], 'paired'),
+    ('altitude_comparison_range', [9000, 9100], 'model levels'),
+    ('time_average_range', [60, 600], 'must match'),
 ])
-def test_invalid_loss_configuration(prepared_loss, tmp_path, old, new, message):
-    path, _, _ = prepared_loss
-    changed = tmp_path / 'invalid.in'
-    changed.write_text(path.read_text().replace(old, new))
+def test_invalid_loss_configuration(prepared_loss, loss_input, tmp_path, key, value, message):
+    settings = loss_input[0].copy()
+    if key is None:
+        del settings['tuner_loss_nl']
+    else:
+        settings['tuner_loss_nl'] = {**settings['tuner_loss_nl'], key: value}
+    changed = write_case_namelist(settings, tmp_path / 'invalid.in')
     request = loss.loss_request_type(state=loss.active_request.state)
     with pytest.raises(ValueError, match=message):
         loss.init_loss_request(str(changed), 4, request)
@@ -216,20 +225,20 @@ def test_invalid_loss_configuration(prepared_loss, tmp_path, old, new, message):
 
 def test_nonfinite_profile_and_runtime_error_penalties(prepared_loss, monkeypatch):
     _, _, params = prepared_loss
-    healthy = loss.clubb_get_loss_for_params(params[:2])
+    healthy = loss.clubb_get_loss_for_params(params[:, :2])
     original = loss.advance_clubb_to_end
     def fail_column(state, *args, **kwargs):
         original(state, *args, **kwargs)
         state['err_info'] = state['err_info'].set_fatal(jnp.array([True, False]))
     monkeypatch.setattr(loss, 'advance_clubb_to_end', fail_column)
-    result = loss.clubb_get_loss_for_params(params[:2])
+    result = loss.clubb_get_loss_for_params(params[:, :2])
     for values, expected, penalty in zip(result, healthy, loss.set_invalid_field_metric_outputs()):
-        np.testing.assert_array_equal(values[..., 1], expected[..., 1])
-        np.testing.assert_array_equal(values[..., 0], penalty)
+        np.testing.assert_array_equal(values[1], expected[1])
+        np.testing.assert_array_equal(values[0], penalty)
     stats = loss.active_request.state['_jax_stats']
     bank, slot = loss.active_request.fields[0].stats_var_id
     buffers = list(stats.buffers)
-    buffers[bank] = buffers[bank].at[slot, 0, :].set(jnp.nan)
+    buffers[bank] = buffers[bank].at[:, 0, slot].set(jnp.nan)
     result = loss.calculate_field_loss(loss.active_request, stats._new(buffers=tuple(buffers)), 1)
     for values, penalty in zip(result, loss.set_invalid_field_metric_outputs()):
         assert np.isfinite(values).all()
@@ -241,9 +250,9 @@ def test_lifecycle_and_shape_errors(prepared_loss):
     with pytest.raises(ValueError, match='still active'):
         loss.init_clubb_loss(str(path))
     with pytest.raises(ValueError, match='shape'):
-        loss.clubb_get_loss_for_params(np.ones((2, nparams - 1)))
+        loss.clubb_get_loss_for_params(np.ones((nparams - 1, 2)))
     loss.finalize_clubb_loss()
     loss.finalize_clubb_loss()
     assert loss.get_loss_time_window_count() == 1
     with pytest.raises(ValueError, match='requires init_clubb_loss'):
-        loss.clubb_get_loss_for_params(np.ones((2, nparams)))
+        loss.clubb_get_loss_for_params(np.ones((nparams, 2)))

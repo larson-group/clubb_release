@@ -28,8 +28,8 @@ def parameter_metadata(backend):
         return names, [
             {
                 "name": name,
-                "min": float(bounds[0, i]) if bounds[0, i] > -no_bound else None,
-                "max": float(bounds[1, i]) if bounds[1, i] < no_bound else None,
+                "min": float(bounds[i, 0]) if bounds[i, 0] > -no_bound else None,
+                "max": float(bounds[i, 1]) if bounds[i, 1] < no_bound else None,
             }
             for i, name in enumerate(names)
         ]

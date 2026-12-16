@@ -1,6 +1,7 @@
 """Check the T_in_K_module port (thlm <-> absolute-T conversions)
 against Fortran."""
 
+from clubb_jax.auto_llm_generated_tests.pytests.f2py_unit_test_helpers import call_jax_from_fortran_arrays
 import numpy as np
 
 from clubb_jax.auto_llm_generated_tests.pytests.f2py_unit_test_helpers import max_abs_diff
@@ -16,7 +17,7 @@ def test_f2py_oracle():
     for _ in range(15):
         nz = 20
         thlm = rng.uniform(280.0, 320.0, nz); exner = rng.uniform(0.6, 1.0, nz); rcm = rng.uniform(0.0, 1e-3, nz)
-        j = np.asarray(thlm2T_in_K(thlm, exner, rcm))
+        j = np.asarray(call_jax_from_fortran_arrays(thlm2T_in_K, thlm, exner, rcm))
         f = np.asarray(clubb_api.thlm2t_in_k(nz, 1, thlm[None, :], exner[None, :], rcm[None, :]))
         assert f.shape == (1, nz)
         f = f[0]

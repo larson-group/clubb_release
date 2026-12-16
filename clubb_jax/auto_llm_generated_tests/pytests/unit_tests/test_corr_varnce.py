@@ -12,14 +12,14 @@ KK_PDF_TO_DEF = tuple(def_corr_idx(i, _KK_LAYOUT) for i in range(6))
 # The 6×6 prescribed lower-triangular arrays, hand-extracted from the Fortran default tables.
 # Row index = pdf var j, col index = pdf var i; entry [j,i] (j>i) = corr(j,i).
 #                            chi    eta    w     Ncn    rr     Nr
-_EXPECTED_CLOUD = np.array([[1.0,  0.0,  0.0,  0.0,  0.0,  0.0],   # chi
+_EXPECTED_CLOUD = (np.array([[1.0,  0.0,  0.0,  0.0,  0.0,  0.0],   # chi
                             [-.6,  1.0,  0.0,  0.0,  0.0,  0.0],   # eta
                             [.09,  .027, 1.0,  0.0,  0.0,  0.0],   # w
                             [.09,  .027, .34,  1.0,  0.0,  0.0],   # Ncn
                             [.788, .114, .315, 0.0,  1.0,  0.0],   # rr
-                            [.675, .115, .270, 0.0,  .821, 1.0]])  # Nr
+                            [.675, .115, .270, 0.0,  .821, 1.0]])).T  # Nr
 _EXPECTED_BELOW = _EXPECTED_CLOUD.copy()
-_EXPECTED_BELOW[II_ETA, II_CHI] = 0.3   # only difference: chi-eta -0.6 -> 0.3
+_EXPECTED_BELOW[II_CHI, II_ETA] = 0.3   # only difference: chi-eta -0.6 -> 0.3
 
 
 def test_set_corr_arrays_to_default():
@@ -29,7 +29,7 @@ def test_set_corr_arrays_to_default():
     np.testing.assert_array_equal(below, _EXPECTED_BELOW)
     # cloud and below differ ONLY in chi-eta (no rate-relevant entry).
     diff = np.abs(cloud - below)
-    assert np.isclose(diff[II_ETA, II_CHI], 0.9)
+    assert np.isclose(diff[..., II_CHI, II_ETA], 0.9)
     assert np.count_nonzero(diff) == 1   # exactly one entry differs
     print("  set_corr_arrays_to_default: 6×6 cloud/below == Fortran block; differ only in chi-eta  PASS")
 

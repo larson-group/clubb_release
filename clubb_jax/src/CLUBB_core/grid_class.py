@@ -307,29 +307,29 @@ def setup_grid(
             "thermodynamic_heights", thermodynamic_heights, ngrdcol
         )
         _validate_monotonic_increasing("thermodynamic_heights", zt_in)
-        if np.any(zt_in[:, 0] <= zm_init_arr):
+        if np.any(zt_in[0, :] <= zm_init_arr):
             print("Stretched zt grid cannot fulfill zm_init requirement", file=sys.stderr)
             print("It is recommended to check the zm grid for all columns of the chunk", file=sys.stderr)
             raise ValueError(
                 "Stretched zt grid lowest thermodynamic level must be above zm_init."
             )
-        end_idx = np.array([np.searchsorted(zt_in[i], zm_top_arr[i], side="right") - 1 for i in range(ngrdcol)])
+        end_idx = np.array([np.searchsorted(zt_in[:, i], zm_top_arr[i], side="right") - 1 for i in range(ngrdcol)])
         if np.any(end_idx < 0):
             print("Stretched zt grid cannot fulfill zm_top requirement", file=sys.stderr)
             print("It is recommended to check the zt grid for all columns of the chunk", file=sys.stderr)
             raise ValueError("Stretched zt grid cannot fulfill zm_top requirement.")
         if np.any(end_idx != end_idx[0]):
             raise ValueError("setup_grid requires the same number of levels in every column")
-        zt = zt_in[:, : int(end_idx[0]) + 1]
-        nzt = zt.shape[1]
+        zt = zt_in[:int(end_idx[0]) + 1, :]
+        nzt = zt.shape[0]
         nzm = nzt + 1
         zm = _calc_zm_from_zt(nzm, nzt, ngrdcol, zt, zm_init_arr)
     else:
         zm_in = _prepare_height_array("momentum_heights", momentum_heights, ngrdcol)
         _validate_monotonic_increasing("momentum_heights", zm_in)
-        begin_idx = np.array([np.searchsorted(zm_in[i], zm_init_arr[i], side="left") for i in range(ngrdcol)])
-        end_idx = np.array([np.searchsorted(zm_in[i], zm_top_arr[i], side="right") - 1 for i in range(ngrdcol)])
-        if np.any(begin_idx >= zm_in.shape[1]):
+        begin_idx = np.array([np.searchsorted(zm_in[:, i], zm_init_arr[i], side="left") for i in range(ngrdcol)])
+        end_idx = np.array([np.searchsorted(zm_in[:, i], zm_top_arr[i], side="right") - 1 for i in range(ngrdcol)])
+        if np.any(begin_idx >= zm_in.shape[0]):
             print("Stretched zm grid cannot fulfill zm_init requirement", file=sys.stderr)
             print("It is recommended to check the zm grid for all columns of the chunk", file=sys.stderr)
             raise ValueError("Stretched zm grid cannot fulfill zm_init requirement.")
@@ -340,14 +340,14 @@ def setup_grid(
         nzm = end_idx - begin_idx + 1
         if np.any(nzm != nzm[0]):
             raise ValueError("setup_grid requires the same number of levels in every column")
-        zm = np.stack([zm_in[i, begin_idx[i] : end_idx[i] + 1] for i in range(ngrdcol)])
-        nzm = zm.shape[1]
+        zm = np.stack([zm_in[begin_idx[i]:end_idx[i] + 1, i] for i in range(ngrdcol)], axis=1)
+        nzm = zm.shape[0]
         nzt = nzm - 1
         if nzm < 2 or nzt < 1:
             raise ValueError(
                 f"Stretched zm grid produced invalid dimensions: nzm={nzm}, nzt={nzt}."
             )
-        zt = 0.5 * (zm[:, :-1] + zm[:, 1:])
+        zt = 0.5 * (zm[:-1, :] + zm[1:, :])
 
     if nzm > 250 and clubb_at_least_debug_level(1):
         print("Warning:  running with vertical grid which is larger than", 250, "levels.", file=sys.stderr)
@@ -394,48 +394,48 @@ def _prepare_height_array(name: str, heights, ngrdcol: int):
         raise ValueError(f"{name} must be provided for stretched grid setup.")
     arr = np.asarray(heights, dtype=core_rknd)
     if arr.ndim == 1:
-        arr = np.tile(arr[None, :], (ngrdcol, 1))
+        arr = np.tile(arr[:, None], (1, ngrdcol))
     if arr.ndim != 2:
         raise ValueError(f"{name} must be 1D or 2D, got shape {arr.shape}.")
-    if arr.shape[0] != ngrdcol:
+    if arr.shape[1] != ngrdcol:
         raise ValueError(
-            f"{name} first dimension must match ngrdcol={ngrdcol}, got {arr.shape[0]}."
+            f"{name} last dimension must match ngrdcol={ngrdcol}, got {arr.shape[1]}."
         )
     return arr
 
 
 def _validate_monotonic_increasing(name: str, arr) -> None:
-    if arr.shape[1] < 1:
+    if arr.shape[0] < 1:
         raise ValueError(f"{name} must contain at least one level.")
-    if np.any(np.diff(arr, axis=1) <= 0.0):
+    if np.any(np.diff(arr, axis=0) <= 0.0):
         raise ValueError(f"{name} must be strictly increasing with level index.")
 
 
 def _setup_even_grid(nzm: int, ngrdcol: int, deltaz, zm_init):
     k_indices = np.arange(nzm, dtype=core_rknd)
-    zm = zm_init[:, None] + deltaz[:, None] * k_indices[None, :]
-    zt = 0.5 * (zm[:, :-1] + zm[:, 1:])
+    zm = zm_init[None, :] + deltaz[None, :] * k_indices[:, None]
+    zt = 0.5 * (zm[:-1, :] + zm[1:, :])
     return zm, zt
 
 
 def _calc_zm_from_zt(nzm: int, nzt: int, ngrdcol: int, zt, zm_init):
-    zm = np.zeros((ngrdcol, nzm), dtype=core_rknd)
-    zm[:, 1:-1] = 0.5 * (zt[:, :-1] + zt[:, 1:])
-    zm[:, 0] = np.asarray(zm_init, dtype=core_rknd)
+    zm = np.zeros((nzm, ngrdcol), dtype=core_rknd)
+    zm[1:-1, :] = 0.5 * (zt[:-1, :] + zt[1:, :])
+    zm[0, :] = np.asarray(zm_init, dtype=core_rknd)
     if nzt > 1:
-        zm[:, -1] = zt[:, -1] + 0.5 * (zt[:, -1] - zt[:, -2])
+        zm[-1, :] = zt[-1, :] + 0.5 * (zt[-1, :] - zt[-2, :])
     else:
-        zm[:, -1] = zt[:, -1] + (zt[:, -1] - zm[:, 0])
+        zm[-1, :] = zt[-1, :] + (zt[-1, :] - zm[0, :])
     return zm
 
 
 def _calc_grid_spacings(nzm: int, ngrdcol: int, zm, zt):
-    dzm = np.zeros((ngrdcol, nzm), dtype=core_rknd)
-    dzt = zm[:, 1:] - zm[:, :-1]
+    dzm = np.zeros((nzm, ngrdcol), dtype=core_rknd)
+    dzt = zm[1:, :] - zm[:-1, :]
 
-    dzm[:, 1:-1] = zt[:, 1:] - zt[:, :-1]
-    dzm[:, 0] = 2.0 * (zt[:, 0] - zm[:, 0])
-    dzm[:, -1] = dzm[:, -2]
+    dzm[1:-1, :] = zt[1:, :] - zt[:-1, :]
+    dzm[0, :] = 2.0 * (zt[0, :] - zm[0, :])
+    dzm[-1, :] = dzm[-2, :]
 
     invrs_dzm = np.where(np.abs(dzm) > _DZ_FLOOR, 1.0 / dzm, 0.0)
     invrs_dzt = np.where(np.abs(dzt) > _DZ_FLOOR, 1.0 / dzt, 0.0)
@@ -443,34 +443,34 @@ def _calc_grid_spacings(nzm: int, ngrdcol: int, zm, zt):
 
 
 def _calc_zt2zm_weights(nzm: int, nzt: int, ngrdcol: int, zm, zt):
-    weights = np.zeros((ngrdcol, nzm, 2), dtype=core_rknd)
+    weights = np.zeros((2, nzm, ngrdcol), dtype=core_rknd)
 
     for k in range(1, nzm - 1):
-        denom = zt[:, k] - zt[:, k - 1]
-        weights[:, k, T_ABOVE] = (zm[:, k] - zt[:, k - 1]) / (denom + _DZ_FLOOR)
-        weights[:, k, T_BELOW] = (zt[:, k] - zm[:, k]) / (denom + _DZ_FLOOR)
+        denom = zt[k, :] - zt[k - 1, :]
+        weights[T_ABOVE, k, :] = (zm[k, :] - zt[k - 1, :]) / (denom + _DZ_FLOOR)
+        weights[T_BELOW, k, :] = (zt[k, :] - zm[k, :]) / (denom + _DZ_FLOOR)
 
     if nzt >= 2:
-        denom0 = zt[:, 1] - zt[:, 0]
-        weights[:, 0, T_ABOVE] = (zm[:, 0] - zt[:, 0]) / (denom0 + _DZ_FLOOR)
-        weights[:, 0, T_BELOW] = (zt[:, 1] - zm[:, 0]) / (denom0 + _DZ_FLOOR)
+        denom0 = zt[1, :] - zt[0, :]
+        weights[T_ABOVE, 0, :] = (zm[0, :] - zt[0, :]) / (denom0 + _DZ_FLOOR)
+        weights[T_BELOW, 0, :] = (zt[1, :] - zm[0, :]) / (denom0 + _DZ_FLOOR)
 
-        denomn = zt[:, -1] - zt[:, -2]
-        weights[:, -1, T_ABOVE] = (zm[:, -1] - zt[:, -2]) / (denomn + _DZ_FLOOR)
-        weights[:, -1, T_BELOW] = (zt[:, -1] - zm[:, -1]) / (denomn + _DZ_FLOOR)
+        denomn = zt[-1, :] - zt[-2, :]
+        weights[T_ABOVE, -1, :] = (zm[-1, :] - zt[-2, :]) / (denomn + _DZ_FLOOR)
+        weights[T_BELOW, -1, :] = (zt[-1, :] - zm[-1, :]) / (denomn + _DZ_FLOOR)
     else:
-        weights[:, 0, T_ABOVE] = 1.0
-        weights[:, -1, T_ABOVE] = 1.0
+        weights[T_ABOVE, 0, :] = 1.0
+        weights[T_ABOVE, -1, :] = 1.0
 
     return weights
 
 
 def _calc_zm2zt_weights(nzt: int, ngrdcol: int, zm, zt, dzt):
-    weights = np.zeros((ngrdcol, nzt, 2), dtype=core_rknd)
+    weights = np.zeros((2, nzt, ngrdcol), dtype=core_rknd)
     for k in range(nzt):
-        total_dist = dzt[:, k] + _DZ_FLOOR
-        weights[:, k, M_ABOVE] = (zt[:, k] - zm[:, k]) / total_dist
-        weights[:, k, M_BELOW] = (zm[:, k + 1] - zt[:, k]) / total_dist
+        total_dist = dzt[k, :] + _DZ_FLOOR
+        weights[M_ABOVE, k, :] = (zt[k, :] - zm[k, :]) / total_dist
+        weights[M_BELOW, k, :] = (zm[k + 1, :] - zt[k, :]) / total_dist
     return weights
 
 
@@ -507,32 +507,32 @@ def zt2zm(nzm: int, nzt: int, ngrdcol: int, gr, azt, zm_min=None):
     # momentum level, k, between two successive thermodynamic levels using
     # linear interpolation.
     interior = (
-        gr.weights_zt2zm[:, 1:nzm - 1, T_ABOVE] * azt[:, 1:nzt]
-        + gr.weights_zt2zm[:, 1:nzm - 1, T_BELOW] * azt[:, :nzt - 1]
+        gr.weights_zt2zm[T_ABOVE, 1:nzm - 1, :] * azt[1:nzt, :]
+        + gr.weights_zt2zm[T_BELOW, 1:nzm - 1, :] * azt[:nzt - 1, :]
     )
 
     # Set the value of the thermodynamic-level variable, azt, at momentum
     # level 1.  The name of the variable when interpolated/extended to momentum
     # levels is azm.  This is the lower boundary for an ascending grid and the
     # upper boundary for a descending grid.
-    lower_ascending = azt[:, :1]
+    lower_ascending = azt[:1, :]
     upper_ascending = (
-        gr.weights_zt2zm[:, nzm - 1:nzm, T_ABOVE] * azt[:, nzt - 1:nzt]
-        + gr.weights_zt2zm[:, nzm - 1:nzm, T_BELOW] * azt[:, nzt - 2:nzt - 1]
+        gr.weights_zt2zm[T_ABOVE, nzm - 1:nzm, :] * azt[nzt - 1:nzt, :]
+        + gr.weights_zt2zm[T_BELOW, nzm - 1:nzm, :] * azt[nzt - 2:nzt - 1, :]
     )
     # Use a linear extension based on the values of azt at levels 1 and 2 to
     # find the value of azm at level 1.
     lower_descending = (
-        gr.weights_zt2zm[:, :1, T_ABOVE] * azt[:, 1:2]
-        + gr.weights_zt2zm[:, :1, T_BELOW] * azt[:, :1]
+        gr.weights_zt2zm[T_ABOVE, :1, :] * azt[1:2, :]
+        + gr.weights_zt2zm[T_BELOW, :1, :] * azt[:1, :]
     )
-    upper_descending = azt[:, nzt - 1:nzt]
+    upper_descending = azt[nzt - 1:nzt, :]
 
     is_ascending = gr.grid_dir_indx == 1
     lower = jnp.where(is_ascending, lower_ascending, lower_descending)
     upper = jnp.where(is_ascending, upper_ascending, upper_descending)
 
-    azm = jnp.concatenate([lower, interior, upper], axis=1)
+    azm = jnp.concatenate([lower, interior, upper], axis=0)
     if zm_min is not None:
         azm = jnp.maximum(azm, zm_min)
     return azm
@@ -548,8 +548,8 @@ def zm2zt(nzm: int, nzt: int, ngrdcol: int, gr, azm, zt_min=None):
     # thermodynamic level, k, between two successive momentum levels using
     # linear interpolation.
     azt = (
-        gr.weights_zm2zt[:, :, M_ABOVE] * azm[:, 1:nzm]
-        + gr.weights_zm2zt[:, :, M_BELOW] * azm[:, :nzt]
+        gr.weights_zm2zt[M_ABOVE, :, :] * azm[1:nzm, :]
+        + gr.weights_zm2zt[M_BELOW, :, :] * azm[:nzt, :]
     )
     if zt_min is not None:
         azt = jnp.maximum(azt, zt_min)
@@ -656,7 +656,7 @@ def ddzm(nzm: int, nzt: int, ngrdcol: int, gr, azm):
           ddzm    ! Vertical derivative of azm (thermo. levs.) [units vary / m]
     """
     # Vertical derivative of azm (thermo. levs.) [units vary / m]
-    ddzm = (azm[:, 1:nzm] - azm[:, :nzt]) * gr.invrs_dzt
+    ddzm = (azm[1:nzm, :] - azm[:nzt, :]) * gr.invrs_dzt
     return ddzm
 
 
@@ -686,5 +686,5 @@ def ddzt(nzm: int, nzt: int, ngrdcol: int, gr, azt):
           ddzt    ! Vertical derivative of azt (mom.levs.) [units vary / m]
     """
     # Vertical derivative of azt (mom.levs.) [units vary / m]
-    interior = (azt[:, 1:nzt] - azt[:, :nzt - 1]) * gr.invrs_dzm[:, 1:nzm - 1]
-    return jnp.concatenate([interior[:, :1], interior, interior[:, -1:]], axis=1)
+    interior = (azt[1:nzt, :] - azt[:nzt - 1, :]) * gr.invrs_dzm[1:nzm - 1, :]
+    return jnp.concatenate([interior[:1, :], interior, interior[-1:, :]], axis=0)

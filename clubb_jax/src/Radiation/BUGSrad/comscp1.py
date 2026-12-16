@@ -6,7 +6,7 @@ import jax.numpy as jnp
 
 
 def comscp1(taer, tcldi, tcldw, tgm, tray, waer, wcldi, wcldw, wray, asyaer, asycldi, asycldw):
-    """Combine scattering optical properties (comscp1.F). All inputs (ncol, nlm). Returns
+    """Combine scattering optical properties (comscp1.F). All inputs (nlm, ncol). Returns
     (tccld1, tcclr1, asycld, asyclr, fwcld, fwclr)."""
     a = jnp.asarray
     taer, tcldi, tcldw, tgm, tray = a(taer), a(tcldi), a(tcldw), a(tgm), a(tray)

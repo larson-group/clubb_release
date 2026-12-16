@@ -1,7 +1,7 @@
 """Check the JAX Luhar_3D_pdf_driver + backsolve_Luhar_params (adg1_adg2_3d_luhar_pdf.F90)
 against Fortran."""
 
-from clubb_jax.auto_llm_generated_tests.pytests.array_inputs import call_jax
+from clubb_jax.auto_llm_generated_tests.pytests.f2py_unit_test_helpers import call_jax_from_fortran_arrays as call_jax
 
 import numpy as np
 

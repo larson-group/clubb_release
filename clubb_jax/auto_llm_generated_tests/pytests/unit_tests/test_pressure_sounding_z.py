@@ -49,7 +49,7 @@ def test_real_cgils_sounding():
     _, z, _, _, _, _, _, _, _, _, _, altitude_type, _, _ = read_sounding_file(
         0, Path(_ROOT + "/input/case_data") / 'cgils_s11_sounding.in', 10000, _P_SFC, _SAT, _ZM_INIT)
     assert np.isfinite(z).all(), "non-finite altitudes"
-    assert np.all(np.diff(z) > 0.0), "altitudes not strictly increasing"
+    assert np.all(np.diff(z, axis=0) > 0.0), "altitudes not strictly increasing"
     assert abs(z[0] - _ZM_INIT) < 200.0, f"surface altitude {z[0]:.1f} not near zm_init"
     assert 8e3 < z[-1] < 60e3, f"top altitude {z[-1]:.0f} m physically implausible"
     assert altitude_type == 'Press[Pa]', "altitude_type should report the file's column, as in Fortran"
@@ -92,7 +92,7 @@ def test_hydrostatic_roundtrip():
     thvm = theta + ep1 * (theta * (1.0 + ep2 * rt) ** kappa) * rt
     ref_z = np.asarray(call_jax(calc_ref_z_linear_thvm, jnp.asarray(thvm), jnp.asarray(exner)))
     # z and ref_z differ only by a constant surface offset → their level-to-level increments must match.
-    w = np.max(np.abs(np.diff(z) - np.diff(ref_z)))
+    w = np.max(np.abs(np.diff(z, axis=0) - np.diff(ref_z, axis=0)))
     assert w < 1e-9, f"z increments inconsistent with the forward log-mean integral: {w:.2e}"
     print(f"  hydrostatic round-trip (Δz vs forward integral): worst {w:.2e} m  PASS")
 
@@ -104,8 +104,8 @@ def test_case_initialization_uses_sounding_altitudes(tmp_path):
         override="rad_scheme='simplified'",
     )
     state = init_clubb_case(str(path))
-    p_model = np.asarray(state['p_in_Pa'])[0]
-    thlm_model = np.asarray(state['thlm'])[0]
+    p_model = np.asarray(state['p_in_Pa'])[:, 0]
+    thlm_model = np.asarray(state['thlm'])[..., 0]
     _, _, theta, _, _, _, _, _, p_snd, _, _, _, _, _ = read_sounding_file(
         0, Path(_ROOT + "/input/case_data") / 'mc3e_sounding.in', 10000, _P_SFC, _SAT, _ZM_INIT)
     # np.interp needs ascending coordinates, and pressure falls with height.
@@ -138,9 +138,9 @@ def test_temperature_sounding_initializes_potential_temperature(tmp_path):
     path = create_case_namelist_file("bomex", tmp_path, max_iters=1, stats="none", debug="0",
                                      override=f"model_setting.sounding_file={tmp_path / 'bomex_sounding.in'}")
     state = init_clubb_case(str(path))
-    p_model = np.asarray(state['p_in_Pa'])[0]
+    p_model = np.asarray(state['p_in_Pa'])[:, 0]
     # The sounding is dry, so thlm is potential temperature and thlm * exner recovers T.
-    T_model = np.asarray(state['thlm'])[0] * (p_model / p0) ** kappa
+    T_model = np.asarray(state['thlm'])[..., 0] * (p_model / p0) ** kappa
     w = np.max(np.abs(T_model - np.interp(-p_model, -p_snd, T_snd)))
     assert w < 0.2, f"initial temperature departs from the T[K] sounding by {w:.2f} K"
 

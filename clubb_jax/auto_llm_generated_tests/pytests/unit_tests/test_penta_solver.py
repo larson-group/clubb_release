@@ -18,7 +18,7 @@ from clubb_jax.src.CLUBB_core.penta_lu_solver import penta_lu_solve
 
 
 def penta_lu_solve_jax(lhs, rhs):
-    return penta_lu_solve(rhs.shape[-1], lhs.shape[1], lhs, rhs)
+    return penta_lu_solve(lhs.shape[0], lhs.shape[1], lhs, rhs)
 
 
 def _dense_penta(s2, s1, d, sb1, sb2):
@@ -33,14 +33,14 @@ def _dense_penta(s2, s1, d, sb1, sb2):
 
 
 def _make_lhs(s2, s1, d, sb1, sb2):
-    """Pack 1-D band arrays into (5, 1, ndim) JAX array."""
+    """Pack 1-D band arrays into (ndim, 1, 5) JAX array."""
     return jnp.stack([
-        jnp.array(s2[None, :], dtype=jnp.float64),
-        jnp.array(s1[None, :], dtype=jnp.float64),
-        jnp.array(d[None,  :], dtype=jnp.float64),
-        jnp.array(sb1[None, :], dtype=jnp.float64),
-        jnp.array(sb2[None, :], dtype=jnp.float64),
-    ], axis=0)   # (5, 1, ndim)
+        jnp.array(s2[:, None], dtype=jnp.float64),
+        jnp.array(s1[:, None], dtype=jnp.float64),
+        jnp.array(d[:, None], dtype=jnp.float64),
+        jnp.array(sb1[:, None], dtype=jnp.float64),
+        jnp.array(sb2[:, None], dtype=jnp.float64),
+    ], axis=-1)   # (ndim, 1, 5)
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -72,10 +72,10 @@ def test_full_penta_vs_numpy_single_col(diagonal_only):
     expected = np.linalg.solve(A, b)
 
     lhs = _make_lhs(s2, s1, d, sb1, sb2)
-    rhs = jnp.array(b[None, :], dtype=jnp.float64)
+    rhs = jnp.array(b[:, None], dtype=jnp.float64)
     result = np.asarray(penta_lu_solve_jax(lhs, rhs))
     assert result.shape == rhs.shape
-    soln = result[0]
+    soln = result[:, 0]
     err = np.max(np.abs(soln - expected))
     print(f"  single-col vs numpy max_err = {err:.3e}  {'PASS' if err < 1e-12 else 'FAIL'}")
     assert err < 1e-12, f"single-col mismatch: {err}"
@@ -104,16 +104,16 @@ def test_multi_col_vs_numpy():
         expected[i] = np.linalg.solve(A, b[i])
 
     lhs = jnp.stack([
-        jnp.array(s2,  dtype=jnp.float64),
-        jnp.array(s1,  dtype=jnp.float64),
-        jnp.array(d,   dtype=jnp.float64),
-        jnp.array(sb1, dtype=jnp.float64),
-        jnp.array(sb2, dtype=jnp.float64),
-    ], axis=0)   # (5, ngrdcol, ndim)
-    rhs = jnp.array(b, dtype=jnp.float64)
+        jnp.array(s2.T,  dtype=jnp.float64),
+        jnp.array(s1.T,  dtype=jnp.float64),
+        jnp.array(d.T,   dtype=jnp.float64),
+        jnp.array(sb1.T, dtype=jnp.float64),
+        jnp.array(sb2.T, dtype=jnp.float64),
+    ], axis=-1)   # (ndim, ngrdcol, 5)
+    rhs = jnp.array(b.T, dtype=jnp.float64)
     soln = np.asarray(penta_lu_solve_jax(lhs, rhs))
     assert soln.shape == rhs.shape
-    err = np.max(np.abs(soln - expected))
+    err = np.max(np.abs(soln - expected.T))
     print(f"  multi-col vs numpy max_err = {err:.3e}  {'PASS' if err < 1e-12 else 'FAIL'}")
     assert err < 1e-12, f"multi-col mismatch: {err}"
 

@@ -1,6 +1,6 @@
 """Check the hydrostatic-pressure ports against Fortran."""
 
-from clubb_jax.auto_llm_generated_tests.pytests.array_inputs import call_jax
+from clubb_jax.auto_llm_generated_tests.pytests.f2py_unit_test_helpers import call_jax_from_fortran_arrays as call_jax
 
 import jax.numpy as jnp
 import numpy as np
@@ -16,7 +16,7 @@ _NG, _DZ, _ZTOP = 2, 40.0, 1200.0
 
 def _pressure_mismatch(jgr, fgr, rng, n_draws):
     """Return the worst relative JAX-vs-Fortran difference of init_pressure and hydrostatic outputs."""
-    ng, nzm = jgr.zm.shape
+    nzm, ng = jgr.zm.shape
     nzt = nzm - 1
     w_ip = w_hy = 0.0
     for _ in range(n_draws):
@@ -48,6 +48,6 @@ def test_f2py_oracle_stretched():
     zt1 = np.concatenate([[10.0], 10.0 + np.cumsum(dz)])[:nzt0]
     jgr, fgr = setup_matching_grids(_NG, _DZ, float(zt1[-1] + 50.0), grid_type=2,
                                     thermodynamic_heights=np.tile(zt1, (_NG, 1)))
-    assert max_abs_diff("hydrostatic", fgr.zm, jgr.zm) == 0.0, "stretched grid zm mismatch (setup)"
+    assert max_abs_diff("hydrostatic", fgr.zm, jgr.zm.T) == 0.0, "stretched grid zm mismatch (setup)"
     w_ip, w_hy = _pressure_mismatch(jgr, fgr, np.random.default_rng(1), 12)
     assert w_ip < 1e-12 and w_hy < 1e-12, f"stretched hydrostatic mismatch: init_pressure {w_ip:.2e}, hydrostatic {w_hy:.2e}"

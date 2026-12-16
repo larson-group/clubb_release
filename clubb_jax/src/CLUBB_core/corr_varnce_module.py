@@ -352,7 +352,7 @@ class hm_metadata_type:
 d_var_total = 12
 
 # Size of the default correlation arrays
-corr_array_n_cloud_def = np.array(
+corr_array_n_cloud_def = (np.array(
     [
         #  chi   eta    w      Ncn     rr      Nr      ri      Ni      rs      Ns      rg      Ng
         1.0, -0.6, 0.09, 0.09, 0.788, 0.675, 0.240, 0.222, 0.240, 0.222, 0.240, 0.222,
@@ -369,9 +369,9 @@ corr_array_n_cloud_def = np.array(
         0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0,
     ],
     dtype=np.float64,
-).reshape((d_var_total, d_var_total), order="F")
+)).T.reshape((d_var_total, d_var_total), order='C')
 
-corr_array_n_below_def = np.array(
+corr_array_n_below_def = (np.array(
     [
         #  chi   eta    w      Ncn     rr      Nr      ri      Ni      rs      Ns      rg      Ng
         1.0, 0.3, 0.09, 0.09, 0.788, 0.675, 0.240, 0.222, 0.240, 0.222, 0.240, 0.222,
@@ -388,7 +388,7 @@ corr_array_n_below_def = np.array(
         0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0,
     ],
     dtype=np.float64,
-).reshape((d_var_total, d_var_total), order="F")
+)).T.reshape((d_var_total, d_var_total), order='C')
 
 CORR_ARRAY_N_CLOUD_DEF = corr_array_n_cloud_def
 CORR_ARRAY_N_BELOW_DEF = corr_array_n_below_def
@@ -503,14 +503,14 @@ def set_corr_arrays_to_default(pdf_dim, hm_metadata):
 
             if idx_i < 0 or idx_j < 0:
                 # No default correlation; the variables are taken as uncorrelated.
-                corr_array_n_cloud[j, i] = 0.0
-                corr_array_n_below[j, i] = 0.0
+                corr_array_n_cloud[i, j] = 0.0
+                corr_array_n_below[i, j] = 0.0
             elif idx_i > idx_j:
-                corr_array_n_cloud[j, i] = corr_array_n_cloud_def[idx_i, idx_j]
-                corr_array_n_below[j, i] = corr_array_n_below_def[idx_i, idx_j]
+                corr_array_n_cloud[i, j] = corr_array_n_cloud_def[idx_j, idx_i]
+                corr_array_n_below[i, j] = corr_array_n_below_def[idx_j, idx_i]
             else:
-                corr_array_n_cloud[j, i] = corr_array_n_cloud_def[idx_j, idx_i]
-                corr_array_n_below[j, i] = corr_array_n_below_def[idx_j, idx_i]
+                corr_array_n_cloud[i, j] = corr_array_n_cloud_def[idx_i, idx_j]
+                corr_array_n_below[i, j] = corr_array_n_below_def[idx_i, idx_j]
 
     return corr_array_n_cloud, corr_array_n_below
 
@@ -518,19 +518,19 @@ def set_corr_arrays_to_default(pdf_dim, hm_metadata):
 def kk_prescribed_correlations():
     """Return prescribed normal-space correlations for the warm-rain KK PDF."""
     return {
-        "corr_chi_eta": corr_array_n_cloud_def[II_ETA, II_CHI],
-        "corr_w_chi": corr_array_n_cloud_def[II_W, II_CHI],
-        "corr_w_eta": corr_array_n_cloud_def[II_W, II_ETA],
-        "corr_w_Ncn": corr_array_n_cloud_def[II_NCN, II_W],
-        "corr_w_rr": corr_array_n_cloud_def[II_RR, II_W],
-        "corr_w_Nr": corr_array_n_cloud_def[II_NR, II_W],
-        "corr_chi_Ncn": corr_array_n_cloud_def[II_NCN, II_CHI],
-        "corr_chi_rr": corr_array_n_cloud_def[II_RR, II_CHI],
-        "corr_chi_Nr": corr_array_n_cloud_def[II_NR, II_CHI],
-        "corr_eta_Ncn": corr_array_n_cloud_def[II_NCN, II_ETA],
-        "corr_eta_rr": corr_array_n_cloud_def[II_RR, II_ETA],
-        "corr_eta_Nr": corr_array_n_cloud_def[II_NR, II_ETA],
-        "corr_rr_Nr": corr_array_n_cloud_def[II_NR, II_RR],
+        "corr_chi_eta": corr_array_n_cloud_def[II_CHI, II_ETA],
+        "corr_w_chi": corr_array_n_cloud_def[II_CHI, II_W],
+        "corr_w_eta": corr_array_n_cloud_def[II_ETA, II_W],
+        "corr_w_Ncn": corr_array_n_cloud_def[II_W, II_NCN],
+        "corr_w_rr": corr_array_n_cloud_def[II_W, II_RR],
+        "corr_w_Nr": corr_array_n_cloud_def[II_W, II_NR],
+        "corr_chi_Ncn": corr_array_n_cloud_def[II_CHI, II_NCN],
+        "corr_chi_rr": corr_array_n_cloud_def[II_CHI, II_RR],
+        "corr_chi_Nr": corr_array_n_cloud_def[II_CHI, II_NR],
+        "corr_eta_Ncn": corr_array_n_cloud_def[II_ETA, II_NCN],
+        "corr_eta_rr": corr_array_n_cloud_def[II_ETA, II_RR],
+        "corr_eta_Nr": corr_array_n_cloud_def[II_ETA, II_NR],
+        "corr_rr_Nr": corr_array_n_cloud_def[II_RR, II_NR],
     }
 
 
@@ -966,20 +966,20 @@ def setup_corr_varnce_array_api(
         )
 
     corr_array_n_cloud = (
-        np.tril(corr_array_n_cloud)
-        + np.tril(corr_array_n_cloud, -1).T
+        np.triu(corr_array_n_cloud)
+        + np.triu(corr_array_n_cloud, 1).T
     )
     corr_array_n_below = (
-        np.tril(corr_array_n_below)
-        + np.tril(corr_array_n_below, -1).T
+        np.triu(corr_array_n_below)
+        + np.triu(corr_array_n_below, 1).T
     )
 
     if clubb_at_least_debug_level(2) and not l_fix_w_chi_eta_correlations:
         index = hm_metadata.iiPDF_Ncn
         if 0 <= index < pdf_dim:
             off_diagonal = np.arange(pdf_dim) != index
-            if np.any(off_diagonal & ((np.abs(corr_array_n_cloud[:, index]) > eps)
-                                     | (np.abs(corr_array_n_below[:, index]) > eps))):
+            if np.any(off_diagonal & ((np.abs(corr_array_n_cloud[index, :]) > eps)
+                                     | (np.abs(corr_array_n_below[index, :]) > eps))):
                 print("Warning: the specified correlations for chi (old s) and Ncn are non-zero.", file=sys.stderr)
                 print(
                     "The latin hypercube code will not converge to the analytic solution using these settings.",
@@ -1010,7 +1010,7 @@ def assert_corr_symmetric(corr_array_n):
     corr_array_n = np.asarray(corr_array_n, dtype=np.float64)
 
     symmetric = np.all(np.abs(corr_array_n - corr_array_n.T) <= tol)
-    unit_diagonal = np.all(np.abs(np.diagonal(corr_array_n) - 1.0) <= eps)
+    unit_diagonal = np.all(np.abs((np.diagonal((corr_array_n).T)).T - 1.0) <= eps)
 
     # This reduced boolean interface has no err_info; source header output is
     # unavailable, but the matrix and diagnostic text need no additional state.
@@ -1041,7 +1041,7 @@ def print_corr_matrix(pdf_dim, corr_array_n, stream=None):
     for n in range(pdf_dim):
         row = []
         for m in range(pdf_dim):
-            row.append(f"{corr_array_n[m, n]:5.2f}")
+            row.append(f"{corr_array_n[n, m]:5.2f}")
         output.append(" ".join(row))
 
     text = "\n".join(output)

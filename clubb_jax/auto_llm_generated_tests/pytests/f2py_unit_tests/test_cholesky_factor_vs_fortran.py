@@ -1,5 +1,6 @@
 """Check the JAX matrix_operations.Cholesky_factor port against Fortran."""
 
+from clubb_jax.auto_llm_generated_tests.pytests.f2py_unit_test_helpers import call_jax_from_fortran_arrays
 import numpy as np
 
 from clubb_jax.auto_llm_generated_tests.pytests.f2py_unit_test_helpers import max_abs_diff
@@ -22,7 +23,7 @@ def test_f2py_oracle():
     for n, seed in ((4, 11), (6, 22), (5, 33), (7, 44)):
         a = _corr_matrix(n, seed)
         f_scaling, f_chol, f_lscaled = clubb_f2py.f2py_cholesky_factor(a.copy())
-        j_scaling, j_chol, j_lscaled = Cholesky_factor(a)
+        j_scaling, j_chol, j_lscaled = call_jax_from_fortran_arrays(Cholesky_factor, a)
         j_chol = np.asarray(j_chol); j_scaling = np.asarray(j_scaling)
         # Compare the lower triangle (incl. diagonal) + scaling + l_scaled.
         il = np.tril_indices(n)
@@ -53,9 +54,9 @@ def test_compiled_scaling_retry_and_lower_triangle_contracts():
     compiled = jax.jit(Cholesky_factor)
     for a in inputs:
         f_scaling, f_chol, f_lscaled = cholesky_factor(a.shape[0], a.copy())
-        j_scaling, j_chol, j_lscaled = compiled(jnp.asarray(a))
+        j_scaling, j_chol, j_lscaled = compiled(jnp.asarray(a.T))
         assert j_chol.shape == f_chol.shape == a.shape
         assert j_scaling.shape == f_scaling.shape == (a.shape[0],)
         np.testing.assert_allclose(j_scaling, f_scaling, atol=0.0, rtol=1e-13)
-        np.testing.assert_allclose(j_chol, f_chol, atol=1e-14, rtol=1e-13, equal_nan=True)
+        np.testing.assert_allclose(j_chol, f_chol.T, atol=1e-14, rtol=1e-13, equal_nan=True)
         assert bool(j_lscaled) == bool(f_lscaled)

@@ -5,6 +5,7 @@ zero based, output/inout values are returns, and vertical recurrences use scan.
 Fortran CUDA/MT95 generator branches are replaced by native JAX randomness.
 """
 
+from clubb_jax.src import VERTICAL_UNROLL
 import jax
 import jax.numpy as jnp
 from clubb_jax.src.CLUBB_core.clubb_precision import core_rknd
@@ -113,10 +114,9 @@ def generate_silhs_sample(
         lh_seed,                                       # In
     )
 
-    # Row-wise multiply each lower triangular correlation matrix by the standard
-    # deviations to obtain the covariance Cholesky factors.
-    Sigma_Cholesky1 = jnp.transpose(corr_cholesky_mtx_1 * sigma1[..., None], (3, 0, 1, 2))
-    Sigma_Cholesky2 = jnp.transpose(corr_cholesky_mtx_2 * sigma2[..., None], (3, 0, 1, 2))
+    # Scale each output variate by its standard deviation to obtain covariance factors.
+    Sigma_Cholesky1 = (corr_cholesky_mtx_1 * sigma1[None, ...]).transpose(1, 2, 3, 0)
+    Sigma_Cholesky2 = (corr_cholesky_mtx_2 * sigma2[None, ...]).transpose(1, 2, 3, 0)
 
     # Vertical correlation for arbitrary overlap from Lscale and level spacing.
     X_vert_corr = jnp.exp(-vert_decorr_coef * (gr.grid_dir * delta_zm / Lscale))
@@ -126,7 +126,7 @@ def generate_silhs_sample(
         err_info = err_info.set_fatal(
             jnp.any(
                 (X_vert_corr > 1.0) | (X_vert_corr < 0.0) | ~jnp.isfinite(X_vert_corr),
-                axis=1,
+                axis=-2,
             )
         )
 
@@ -159,7 +159,7 @@ def generate_silhs_sample(
 
     # Determine each sample's mixture component and precipitation membership.
     # Component labels remain 1 and 2, even though array indices are zero based.
-    first = X_u_all_levs[..., pdf_dim] < pdf_params.mixt_frac[:, None, :]
+    first = X_u_all_levs[pdf_dim, ...] < pdf_params.mixt_frac[:, None, :]
     X_mixt_comp_all_levs = jnp.where(first, 1, 2).astype(jnp.int32)
     cloud_frac = jnp.where(
         first, pdf_params.cloud_frac_1[:, None, :], pdf_params.cloud_frac_2[:, None, :]
@@ -169,7 +169,7 @@ def generate_silhs_sample(
         precip_fracs.precip_frac_1[:, None, :],
         precip_fracs.precip_frac_2[:, None, :],
     )
-    l_in_precip = X_u_all_levs[..., pdf_dim + 1] < precip_frac
+    l_in_precip = X_u_all_levs[pdf_dim + 1, ...] < precip_frac
 
     # Transform the uniform sample to the desired normal-lognormal PDF.
     X_nl_all_levs = transform_uniform_samples_to_pdf(
@@ -187,7 +187,7 @@ def generate_silhs_sample(
             """Collect this diagnostic block only on sampled timesteps."""
             stats = stats_accumulate_uniform_lh(
                 nzt, num_samples, ngrdcol, l_in_precip,                                      # In
-                X_mixt_comp_all_levs, X_u_all_levs[..., hm_metadata.iiPDF_chi], pdf_params,  # In
+                X_mixt_comp_all_levs, X_u_all_levs[hm_metadata.iiPDF_chi, ...], pdf_params,  # In
                 lh_sample_point_weights, k_lh_start,                                         # In
                 stats,                                                                       # InOut
             )
@@ -208,8 +208,8 @@ def generate_silhs_sample(
         )
         l_error |= assert_correct_cloud_normal(
             num_samples,                                # In
-            X_u_all_levs[..., hm_metadata.iiPDF_chi],   # In
-            X_nl_all_levs[..., hm_metadata.iiPDF_chi],  # In
+            X_u_all_levs[hm_metadata.iiPDF_chi, ...],   # In
+            X_nl_all_levs[hm_metadata.iiPDF_chi, ...],  # In
             X_mixt_comp_all_levs,                       # In
             pdf_params.cloud_frac_1[:, None, :],        # In
             pdf_params.cloud_frac_2[:, None, :],        # In
@@ -234,7 +234,7 @@ def generate_random_pool(
     lh_seed, gr,                                          # In
     l_lh_deterministic_test,                              # In
 ):
-    """Populate the (column, sample, level, variate) random pool.
+    """Populate the (variate, level, sample, column) random pool.
 
     Native JAX randomness replaces the source CPU/MT95 and CUDA branches.
     The explicit timestep seed preserves reproducibility for restart callers.
@@ -260,14 +260,14 @@ def generate_random_pool(
         #   0.625  0.375  0.875  0.125
         #   0.375  0.875  0.125  0.625
         test_uniform_draws = jnp.array((0.125, 0.625, 0.375, 0.875))
-        i = jnp.arange(ngrdcol, dtype=jnp.int32)[:, None, None, None]
-        sample = jnp.arange(num_samples, dtype=jnp.int32)[None, :, None, None]
-        k = jnp.arange(nzt, dtype=jnp.int32)[None, None, :, None]
-        p = jnp.arange(pdf_dim + d_uniform_extra, dtype=jnp.int32)[None, None, None, :]
+        i = jnp.arange(ngrdcol, dtype=jnp.int32)[None, None, None, :]
+        sample = jnp.arange(num_samples, dtype=jnp.int32)[None, None, :, None]
+        k = jnp.arange(nzt, dtype=jnp.int32)[None, :, None, None]
+        p = jnp.arange(pdf_dim + d_uniform_extra, dtype=jnp.int32)[:, None, None, None]
         return test_uniform_draws[(i + sample + k + p) % 4]
     return rand_uniform_real(
         jax.random.PRNGKey(lh_seed),
-        (ngrdcol, num_samples, nzt, pdf_dim + d_uniform_extra),
+        (pdf_dim + d_uniform_extra, nzt, num_samples, ngrdcol),
     )
 
 
@@ -340,14 +340,12 @@ def generate_all_uniform_samples(
             )
         return (
             X_u_all_levs,
-            jnp.ones((ngrdcol, num_samples, nzt)),
+            jnp.ones((nzt, num_samples, ngrdcol)),
             sampling_state,
             jnp.array(False),
         )
-    # This scan replaces the source column loop (or level/column loops for the
-    # all-level-weight option). It carries the source's shared permutation array.
-    count = ngrdcol * nzt if l_calc_weights_all_levs_itime else ngrdcol
-
+    # The source shares one permutation between columns and, for all-level
+    # importance sampling, carries it on to the next height.
     def sample_column(sampling_state, index):
         i = index % ngrdcol
         k = index // ngrdcol if l_calc_weights_all_levs_itime else k_lh_start[i]
@@ -370,30 +368,30 @@ def generate_all_uniform_samples(
                 )
 
                 chi, comp, weights = cloud_weighted_sampling_driver(
-                    num_samples, sampling_state.one_height_time_matrix[:, iiPDF_chi],  # In
-                    sampling_state.one_height_time_matrix[:, pdf_dim],                 # In
-                    cloud_frac_1[i, k], cloud_frac_2[i, k], mixt_frac[i, k],           # In
-                    X_u[:, iiPDF_chi], X_u[:, pdf_dim],                                # InOut
+                    num_samples, sampling_state.one_height_time_matrix[iiPDF_chi, :],  # In
+                    sampling_state.one_height_time_matrix[pdf_dim, :],                 # In
+                    cloud_frac_1[k, i], cloud_frac_2[k, i], mixt_frac[k, i],           # In
+                    X_u[..., iiPDF_chi, :], X_u[..., pdf_dim, :],                                # InOut
                     importance_key,                                                    # In
                 )
-                X_u = X_u.at[:, iiPDF_chi].set(chi).at[:, pdf_dim].set(comp)
+                X_u = X_u.at[..., iiPDF_chi, :].set(chi).at[..., pdf_dim, :].set(comp)
             else:
                 chi, comp, prec, weights, l_error = importance_sampling_driver(
                     num_samples,                                                         # In
-                    cloud_frac_1[i, k], cloud_frac_2[i, k],                              # In
-                    mixt_frac[i, k],                                                     # In
-                    precip_fracs.precip_frac_1[i, k], precip_fracs.precip_frac_2[i, k],  # In
+                    cloud_frac_1[k, i], cloud_frac_2[k, i],                              # In
+                    mixt_frac[k, i],                                                     # In
+                    precip_fracs.precip_frac_1[k, i], precip_fracs.precip_frac_2[k, i],  # In
                     cluster_allocation_strategy, l_lh_clustered_sampling,                # In
                     l_lh_limit_weights, l_lh_var_frac, l_lh_normalize_weights,           # In
-                    X_u[:, iiPDF_chi], X_u[:, pdf_dim], X_u[:, pdf_dim + 1],             # InOut
+                    X_u[..., iiPDF_chi, :], X_u[..., pdf_dim, :], X_u[..., pdf_dim + 1, :],             # InOut
                     importance_key,                                                      # In
                 )
                 X_u = (
-                    X_u.at[:, iiPDF_chi]
+                    X_u.at[..., iiPDF_chi, :]
                     .set(chi)
-                    .at[:, pdf_dim]
+                    .at[..., pdf_dim, :]
                     .set(comp)
-                    .at[:, pdf_dim + 1]
+                    .at[..., pdf_dim + 1, :]
                     .set(prec)
                 )
 
@@ -404,19 +402,25 @@ def generate_all_uniform_samples(
             l_error,
         )
 
-    sampling_state, (samples, weights, errors) = jax.lax.scan(
-        sample_column, sampling_state, jnp.arange(count)
-    )
-
     if l_calc_weights_all_levs_itime:
-        # Independent Latin-hypercube/importance sampling at every level.
-        X_u_all_levs = samples.reshape(
-            nzt, ngrdcol, num_samples, pdf_dim + d_uniform_extra
-        ).transpose(1, 2, 0, 3)
-        lh_sample_point_weights = weights.reshape(nzt, ngrdcol, num_samples).transpose(1, 2, 0)
+        def sample_level(state, indices):
+            return jax.lax.scan(sample_column, state, indices)
+
+        # The original flattened index also seeds each draw. Columns remain the
+        # inner loop, with level as the outer, independently unrollable loop.
+        indices = jnp.arange(nzt * ngrdcol).reshape(nzt, ngrdcol)
+        sampling_state, (samples, weights, errors) = jax.lax.scan(
+            sample_level, sampling_state, indices, unroll=VERTICAL_UNROLL,
+        )
+        # Each column emits (variate, sample). Place columns last in the fields.
+        X_u_all_levs = samples.transpose(2, 0, 3, 1)
+        lh_sample_point_weights = weights.swapaxes(1, 2)
     else:
+        sampling_state, (samples, weights, errors) = jax.lax.scan(
+            sample_column, sampling_state, jnp.arange(ngrdcol),
+        )
         X_u_all_levs = (
-            jnp.zeros_like(rand_pool).at[jnp.arange(ngrdcol), :, k_lh_start, :].set(samples)
+            jnp.zeros_like(rand_pool).at[:, k_lh_start, :, jnp.arange(ngrdcol)].set(samples)
         )
 
         # Generate the other levels by vertically correlating the starting sample.
@@ -426,7 +430,7 @@ def generate_all_uniform_samples(
             k_lh_start, X_vert_corr, rand_pool,                   # In
             X_u_all_levs,                                         # InOut
         )
-        lh_sample_point_weights = jnp.broadcast_to(weights[:, :, None], (ngrdcol, num_samples, nzt))
+        lh_sample_point_weights = jnp.broadcast_to(weights.T, (nzt, num_samples, ngrdcol))
     return X_u_all_levs, lh_sample_point_weights, sampling_state, jnp.any(errors)
 
 
@@ -459,9 +463,9 @@ def compute_k_lh_start(
     # Locate the maxima of within-cloud and grid-box cloud-water mixing ratio.
     rcm_in_cloud = rcm_pdf / jnp.maximum(cloud_frac_pdf, cloud_frac_min)
     k_lh_start_rcm_in_cloud = jnp.where(
-        jnp.max(rcm_in_cloud, axis=1) > 0.0, jnp.argmax(rcm_in_cloud, axis=1), default
+        jnp.max(rcm_in_cloud, axis=-2) > 0.0, jnp.argmax(rcm_in_cloud, axis=-2), default
     )
-    k_lh_start_rcm = jnp.where(jnp.max(rcm_pdf, axis=1) > 0.0, jnp.argmax(rcm_pdf, axis=1), default)
+    k_lh_start_rcm = jnp.where(jnp.max(rcm_pdf, axis=-2) > 0.0, jnp.argmax(rcm_pdf, axis=-2), default)
     if l_random_k_lh_start:
         k_lh_start = rand_integer_in_range(
             jnp.minimum(k_lh_start_rcm, k_lh_start_rcm_in_cloud),
@@ -514,18 +518,18 @@ def clip_transform_silhs_output(
         pdf_params.crt_1, pdf_params.cthl_1,                                                   # In
         pdf_params.crt_2, pdf_params.cthl_2,                                                   # In
         pdf_params.chi_1, pdf_params.chi_2,                                                    # In
-        X_nl_all_levs[..., hm_metadata.iiPDF_chi], X_nl_all_levs[..., hm_metadata.iiPDF_eta],  # In
+        X_nl_all_levs[hm_metadata.iiPDF_chi, ...], X_nl_all_levs[hm_metadata.iiPDF_eta, ...],  # In
         X_mixt_comp_all_levs,                                                                  # In
     )
 
     # Clip rt, then rc = chi * H(chi); retain at least rt_tol vapor.
     lh_rt_clipped = jnp.maximum(lh_rt_clipped, rt_tol)
-    chi = X_nl_all_levs[..., hm_metadata.iiPDF_chi]
+    chi = X_nl_all_levs[hm_metadata.iiPDF_chi, ...]
     lh_rc_clipped = jnp.minimum(jnp.maximum(chi, 0.0), lh_rt_clipped - rt_tol)
 
     # Vapor is the residual total water after cloud liquid.
     lh_rv_clipped = lh_rt_clipped - lh_rc_clipped
-    lh_Nc_clipped = X_nl_all_levs[..., hm_metadata.iiPDF_Ncn]
+    lh_Nc_clipped = X_nl_all_levs[hm_metadata.iiPDF_Ncn, ...]
 
     # Nc = Ncn * H(chi) when the cloud-nuclei-to-droplet conversion is enabled.
     if l_use_Ncn_to_Nc:
@@ -640,7 +644,7 @@ def latin_hypercube_output_init_api(
     stats, err_info,                             # InOut
 ):
     """Register optional lognormal and uniform SILHS sample fields with the
-    statistics writer. Samples are indexed by column, sample and level.
+    statistics writer. Sample fields use (level, sample, column) axes.
 
     Returns:
         (stats, err_info)
@@ -723,19 +727,16 @@ def compute_arb_overlap(
     """
     # Recompute upward and downward from the starting level for all variates.
     # Each scan carries the previous level's sample, as in the source loops.
-    start = X_u_all_levs[jnp.arange(ngrdcol), :, k_lh_start, :]
+    start = jnp.take_along_axis(X_u_all_levs, k_lh_start[None, None, None, :], axis=1)[:, 0]
+    levels = jnp.arange(nzt)[:, None]
+    half_width = 1.0 - vert_corr
+    draws = jnp.swapaxes(rand_pool, 0, 1)
 
-    def step(unbounded_point, k):
-        active = k > k_lh_start
-        half_width = 1.0 - vert_corr[:, k]
-        candidate = (
-            unbounded_point
-            - half_width[:, None, None]
-            + 2.0 * half_width[:, None, None] * rand_pool[:, :, k, :]
-        )
+    def step(unbounded_point, layer):
+        active, width, draw = layer
+        candidate = unbounded_point - width + 2.0 * width * draw
 
-        # Fold points outside [single_prec_thresh, 1 - single_prec_thresh]
-        # back into the valid interval.
+        # Reflect displaced sample points back into the allowed interval.
         candidate = jnp.where(
             candidate > 1.0 - single_prec_thresh,
             2.0 - candidate - 2.0 * single_prec_thresh,
@@ -745,40 +746,17 @@ def compute_arb_overlap(
                 candidate,
             ),
         )
-        unbounded_point = jnp.where(active[:, None, None], candidate, unbounded_point)
+        unbounded_point = jnp.where(active, candidate, unbounded_point)
         return unbounded_point, unbounded_point
 
-    _, upper = jax.lax.scan(step, start, jnp.arange(nzt))
-
-    def step_down(unbounded_point, k):
-        active = k < k_lh_start
-        half_width = 1.0 - vert_corr[:, k]
-        candidate = (
-            unbounded_point
-            - half_width[:, None, None]
-            + 2.0 * half_width[:, None, None] * rand_pool[:, :, k, :]
-        )
-        candidate = jnp.where(
-            candidate > 1.0 - single_prec_thresh,
-            2.0 - candidate - 2.0 * single_prec_thresh,
-            jnp.where(
-                candidate < single_prec_thresh,
-                -candidate + 2.0 * single_prec_thresh,
-                candidate,
-            ),
-        )
-        unbounded_point = jnp.where(active[:, None, None], candidate, unbounded_point)
-        return unbounded_point, unbounded_point
-
-    # Downward recurrence uses the same reflection and random displacement.
-    _, lower = jax.lax.scan(step_down, start, jnp.arange(nzt - 1, -1, -1))
-    upper = upper.transpose(1, 2, 0, 3)
-    lower = lower[::-1].transpose(1, 2, 0, 3)
-    X_u_all_levs = jnp.where(
-        jnp.arange(nzt)[None, None, :, None] >= k_lh_start[:, None, None, None],
-        upper,
-        lower,
+    _, upper = jax.lax.scan(
+        step, start, (levels > k_lh_start, half_width, draws), unroll=VERTICAL_UNROLL,
     )
+    _, lower = jax.lax.scan(
+        step, start, (levels < k_lh_start, half_width, draws), reverse=True, unroll=VERTICAL_UNROLL,
+    )
+    samples = jnp.where((levels >= k_lh_start)[:, None, None, :], upper, lower)
+    X_u_all_levs = jnp.swapaxes(samples, 0, 1)
     return X_u_all_levs
 
 
@@ -845,10 +823,14 @@ def stats_accumulate_lh_api(
         stats = stats.update("lh_rcm", lh_rcm)
         stats = stats.update("lh_lwp", vertical_integral(ngrdcol, nzt, rho_ds_zt, lh_rcm, gr.dzt))
         # Match Fortran SUM order: sample index varies fastest within each level.
+        def sum_level(level, total):
+            return jax.lax.fori_loop(
+                0, num_samples, lambda sample, running: running + lh_sample_point_weights[level, sample], total,
+            )
+
         weights_sum = jax.lax.fori_loop(
-            0, num_samples * nzt,
-            lambda index, total: total + lh_sample_point_weights[:, index % num_samples, index // num_samples],
-            jnp.zeros((ngrdcol,), dtype=lh_sample_point_weights.dtype),
+            0, nzt, sum_level, jnp.zeros((ngrdcol,), dtype=lh_sample_point_weights.dtype),
+            unroll=VERTICAL_UNROLL,
         )
         stats = stats.update("lh_sample_weights_sum", weights_sum)
         stats = stats.update("lh_sample_weights_avg", weights_sum / (num_samples * nzt))
@@ -863,17 +845,17 @@ def stats_accumulate_lh_api(
         )
         stats = stats.update("lh_rvm", lh_rvm)
         stats = stats.update("lh_vwp", vertical_integral(ngrdcol, nzt, rho_ds_zt, lh_rvm, gr.dzt))
-        w = X_nl_all_levs[..., hm_metadata.iiPDF_w]
+        w = X_nl_all_levs[hm_metadata.iiPDF_w, ...]
         lh_wm = compute_sample_mean(nzt, num_samples, ngrdcol, lh_sample_point_weights, w)
         stats = stats.update("lh_wm", lh_wm)
-        lh_hydromet = jnp.zeros((ngrdcol, nzt, hydromet_dim))
+        lh_hydromet = jnp.zeros((hydromet_dim, nzt, ngrdcol))
         hydromet_all_points, Ncn_all_points = copy_X_nl_into_hydromet_all_pts(
             nzt, pdf_dim, num_samples, ngrdcol, X_nl_all_levs,  # In
             hydromet_dim, hm_metadata, lh_hydromet,             # In
         )
         lh_hydromet = compute_sample_mean(
             nzt, num_samples, ngrdcol,                                # In
-            lh_sample_point_weights[..., None], hydromet_all_points,  # In
+            lh_sample_point_weights[None, ...], hydromet_all_points,  # In
         )
         lh_Ncnm = compute_sample_mean(
             nzt, num_samples, ngrdcol,                # In
@@ -887,15 +869,15 @@ def stats_accumulate_lh_api(
         stats = stats.update("lh_Ncm", lh_Ncm)
 
         # Weighted and unweighted Latin-hypercube estimates of cloud fraction.
-        cloud = (X_nl_all_levs[..., hm_metadata.iiPDF_chi] > 0.0).astype(core_rknd)
+        cloud = (X_nl_all_levs[hm_metadata.iiPDF_chi, ...] > 0.0).astype(core_rknd)
         stats = stats.update(
             "lh_cloud_frac",
             compute_sample_mean(nzt, num_samples, ngrdcol, lh_sample_point_weights, cloud),
         )
-        stats = stats.update("lh_cloud_frac_unweighted", jnp.mean(cloud, axis=1))
+        stats = stats.update("lh_cloud_frac_unweighted", jnp.mean(cloud, axis=-2))
 
         # Estimate chi, its variance, and eta.
-        chi = X_nl_all_levs[..., hm_metadata.iiPDF_chi]
+        chi = X_nl_all_levs[hm_metadata.iiPDF_chi, ...]
         lh_chi = compute_sample_mean(nzt, num_samples, ngrdcol, lh_sample_point_weights, chi)
         stats = stats.update("lh_chi", lh_chi)
         stats = stats.update(
@@ -909,7 +891,7 @@ def stats_accumulate_lh_api(
             "lh_eta",
             compute_sample_mean(
                 nzt, num_samples, ngrdcol,                                           # In
-                lh_sample_point_weights, X_nl_all_levs[..., hm_metadata.iiPDF_eta],  # In
+                lh_sample_point_weights, X_nl_all_levs[hm_metadata.iiPDF_eta, ...],  # In
             ),
         )
 
@@ -932,8 +914,8 @@ def stats_accumulate_lh_api(
                 "lh_rrp2_zt",
                 compute_sample_variance(
                     nzt, num_samples, ngrdcol,                                            # In
-                    hydromet_all_points[..., hm_metadata.iirr], lh_sample_point_weights,  # In
-                    lh_hydromet[..., hm_metadata.iirr],                                   # In
+                    hydromet_all_points[hm_metadata.iirr, ...], lh_sample_point_weights,  # In
+                    lh_hydromet[hm_metadata.iirr, ...],                                   # In
                 ),
             )
         if hm_metadata.iiPDF_Ncn >= 0:
@@ -956,8 +938,8 @@ def stats_accumulate_lh_api(
                 "lh_Nrp2_zt",
                 compute_sample_variance(
                     nzt, num_samples, ngrdcol,                                            # In
-                    hydromet_all_points[..., hm_metadata.iiNr], lh_sample_point_weights,  # In
-                    lh_hydromet[..., hm_metadata.iiNr],                                   # In
+                    hydromet_all_points[hm_metadata.iiNr, ...], lh_sample_point_weights,  # In
+                    lh_hydromet[hm_metadata.iiNr, ...],                                   # In
                 ),
             )
 
@@ -973,7 +955,7 @@ def stats_accumulate_lh_api(
             ("Ngm", hm_metadata.iiNg),
         ):
             if index >= 0:
-                stats = stats.update("lh_" + name, lh_hydromet[..., index])
+                stats = stats.update("lh_" + name, lh_hydromet[index, ...])
         return stats
 
     return stats.sampled(accumulate_stats)
@@ -1014,7 +996,7 @@ def stats_accumulate_uniform_lh(
                 lh_sample_point_weights, int_in_precip,  # In
             ),
         )
-        stats = stats.update("lh_precip_frac_unweighted", jnp.mean(int_in_precip, axis=1))
+        stats = stats.update("lh_precip_frac_unweighted", jnp.mean(int_in_precip, axis=-2))
         stats = stats.update(
             "lh_mixt_frac",
             compute_sample_mean(
@@ -1022,7 +1004,7 @@ def stats_accumulate_uniform_lh(
                 lh_sample_point_weights, int_mixt_comp,  # In
             ),
         )
-        stats = stats.update("lh_mixt_frac_unweighted", jnp.mean(int_mixt_comp, axis=1))
+        stats = stats.update("lh_mixt_frac_unweighted", jnp.mean(int_mixt_comp, axis=-2))
 
         # Diagnostics retain the source one-based level, represented as a real.
         stats = stats.update("k_lh_start", (k_lh_start + 1).astype(core_rknd))
@@ -1039,7 +1021,7 @@ def stats_accumulate_uniform_lh(
         )
         for icategory in range(8):
             # Microphysics is not run at the lower boundary level.
-            frac = jnp.mean(category == icategory, axis=1).at[:, 0].set(0.0)
+            frac = jnp.mean(category == icategory, axis=-2).at[0, :].set(0.0)
             stats = stats.update(f"lh_samp_frac_{icategory+1}", frac)
         return stats
 
@@ -1062,18 +1044,18 @@ def copy_X_nl_into_hydromet_all_pts(
     # Use mean fields for unsampled species; overwrite with PDF sample values
     # for sampled hydrometeor mixing ratios and number concentrations.
     hydromet_all_points = jnp.broadcast_to(
-        hydromet[:, None], (ngrdcol, num_samples, nzt, hydromet_dim)
+        hydromet[..., None, :], (hydromet_dim, nzt, num_samples, ngrdcol)
     )
     for ivar in range(hydromet_dim):
         pdf_hydromet_idx = hydromet2pdf_idx(ivar, hm_metadata)
         if pdf_hydromet_idx >= 0:
-            hydromet_all_points = hydromet_all_points.at[..., ivar].set(
-                X_nl_all_levs[..., pdf_hydromet_idx]
+            hydromet_all_points = hydromet_all_points.at[ivar, ...].set(
+                X_nl_all_levs[pdf_hydromet_idx, ...]
             )
     Ncn_all_points = (
-        X_nl_all_levs[..., hm_metadata.iiPDF_Ncn]
+        X_nl_all_levs[hm_metadata.iiPDF_Ncn, ...]
         if hm_metadata.iiPDF_Ncn >= 0
-        else jnp.zeros((ngrdcol, num_samples, nzt))
+        else jnp.zeros((nzt, num_samples, ngrdcol))
     )
     return hydromet_all_points, Ncn_all_points
 
@@ -1112,12 +1094,12 @@ def construct_p3_rime_samples(
     if hm_metadata.iiPDF_qirim < 0 or hm_metadata.iiPDF_birim < 0:
         raise ValueError("P3 SILHS assertion failed: missing rime PDF indices.")
 
-    ri = hydromet[..., hm_metadata.iiri]
-    qirim = hydromet[..., hm_metadata.iiqirim]
-    birim = hydromet[..., hm_metadata.iibirim]
+    ri = hydromet[hm_metadata.iiri]
+    qirim = hydromet[hm_metadata.iiqirim]
+    birim = hydromet[hm_metadata.iibirim]
 
     # Source assertion: mean rime mass exceeds total ice mass.
-    l_error = jnp.any(qirim > ri, axis=1)
+    l_error = jnp.any(qirim > ri, axis=0)
 
     # Absent/unrimed ice or a nonpositive volume cannot define rime density.
     l_rimed = (ri > 0.0) & (qirim > 0.0) & (birim > 0.0)
@@ -1127,12 +1109,12 @@ def construct_p3_rime_samples(
     rime_density = qirim / jnp.where(l_rimed, birim, 1.0)
 
     if hm_metadata.iiPDF_ri >= 0:
-        ice_sample = X_nl_all_levs[..., hm_metadata.iiPDF_ri]
+        ice_sample = X_nl_all_levs[hm_metadata.iiPDF_ri]
     else:
-        ice_sample = jnp.broadcast_to(ri[:, None, :], (ngrdcol, num_samples, nzt))
+        ice_sample = jnp.broadcast_to(ri[:, None, :], (nzt, num_samples, ngrdcol))
 
     # Source assertion: negative sampled total ice.
-    l_error |= jnp.any(l_rimed[:, None, :] & (ice_sample < 0.0), axis=(1, 2))
+    l_error |= jnp.any(l_rimed[:, None, :] & (ice_sample < 0.0), axis=(0, 1))
 
     # Rime mass sample = mean rime mass fraction * total ice sample.
     qirim_sample = rime_mass_fraction[:, None, :] * ice_sample
@@ -1141,10 +1123,10 @@ def construct_p3_rime_samples(
     birim_sample = qirim_sample / jnp.where(l_rimed, rime_density, 1.0)[:, None, :]
 
     l_rimed = l_rimed[:, None, :]
-    X_nl_all_levs = X_nl_all_levs.at[..., hm_metadata.iiPDF_qirim].set(
+    X_nl_all_levs = X_nl_all_levs.at[hm_metadata.iiPDF_qirim].set(
         jnp.where(l_rimed, qirim_sample, 0.0)
     )
-    X_nl_all_levs = X_nl_all_levs.at[..., hm_metadata.iiPDF_birim].set(
+    X_nl_all_levs = X_nl_all_levs.at[hm_metadata.iiPDF_birim].set(
         jnp.where(l_rimed, birim_sample, 0.0)
     )
     return X_nl_all_levs, l_error

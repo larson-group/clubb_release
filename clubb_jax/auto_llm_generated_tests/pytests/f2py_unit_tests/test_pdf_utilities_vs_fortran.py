@@ -1,6 +1,7 @@
 """Check the JAX pdf_utilities ports (lognormal/normal moment and correlation conversions)
 against Fortran."""
 
+from clubb_jax.auto_llm_generated_tests.pytests.f2py_unit_test_helpers import call_jax_from_fortran_arrays
 import numpy as np
 
 from clubb_jax.auto_llm_generated_tests.pytests.f2py_unit_test_helpers import max_abs_diff, max_rel_diff
@@ -25,11 +26,11 @@ def test_mean_stdev_L2N_bit_to_bit():
     mu_vals = [1e2, 1e4, 1e6, 1e8, 1e-5, 3.3e7]
     worst_mean = worst_std = 0.0
     for s2m2 in s2m2_vals:
-        sj = float(stdev_L2N(s2m2))
+        sj = float(call_jax_from_fortran_arrays(stdev_L2N, s2m2))
         sf = float(f.f2py_stdev_l2n(s2m2))
         worst_std = max(worst_std, max_rel_diff("stdev_L2N", sj, sf, 1e-300))
         for mu in mu_vals:
-            mj = float(mean_L2N(mu, s2m2))
+            mj = float(call_jax_from_fortran_arrays(mean_L2N, mu, s2m2))
             mf = float(f.f2py_mean_l2n(mu, s2m2))
             worst_mean = max(worst_mean, max_rel_diff("mean_L2N", mj, mf, 1e-300))
     assert worst_mean < 1e-14, f"mean_L2N vs f2py worst rel {worst_mean:.2e}"
@@ -48,7 +49,7 @@ def test_corr_NN2NL_NN2LL_calc_corr_chi_x_bit_to_bit():
         schi = rng.choice([0.0, rng.uniform(1e-9, 1e-3)])   # exercise sigma_chi=0 branch
         crx, ctx = rng.uniform(-0.9, 0.9), rng.uniform(-0.9, 0.9)
         fo = float(f.f2py_calc_corr_chi_x(crt, cthl, srt, sthl, schi, crx, ctx))
-        jo = float(calc_corr_chi_x(crt, cthl, srt, sthl, schi, crx, ctx))
+        jo = float(call_jax_from_fortran_arrays(calc_corr_chi_x, crt, cthl, srt, sthl, schi, crx, ctx))
         worst_chi = max(worst_chi, max_rel_diff("calc_corr_chi_x", jo, fo, 1e-30))
     assert worst_chi < 1e-13, f"calc_corr_chi_x vs f2py {worst_chi:.2e}"
     # corr_NN2NL / corr_NN2LL (array): inverse of corr_NL2NN / corr_LL2NN
@@ -56,11 +57,11 @@ def test_corr_NN2NL_NN2LL_calc_corr_chi_x_bit_to_bit():
     cxyn = rng.uniform(-0.9, 0.9, (N, 1)); syn = np.abs(rng.uniform(0, 1.5, (N, 1)))
     ys2 = np.abs(rng.uniform(0, 3, (N, 1))); sxn = np.abs(rng.uniform(0, 1.5, (N, 1)))
     xs2 = np.abs(rng.uniform(0, 3, (N, 1)))
-    d_nl = np.max(np.abs(np.asarray(f.f2py_corr_nn2nl(cxyn, syn, ys2)) - np.asarray(corr_NN2NL(cxyn, syn, ys2))))
-    d_ll = np.max(np.abs(np.asarray(f.f2py_corr_nn2ll(cxyn, sxn, syn, xs2, ys2)) - np.asarray(corr_NN2LL(cxyn, sxn, syn, xs2, ys2))))
+    d_nl = np.max(np.abs(np.asarray(f.f2py_corr_nn2nl(cxyn, syn, ys2)) - np.asarray(call_jax_from_fortran_arrays(corr_NN2NL, cxyn, syn, ys2))))
+    d_ll = np.max(np.abs(np.asarray(f.f2py_corr_nn2ll(cxyn, sxn, syn, xs2, ys2)) - np.asarray(call_jax_from_fortran_arrays(corr_NN2LL, cxyn, sxn, syn, xs2, ys2))))
     assert d_nl < 1e-13 and d_ll < 1e-13, f"NN2NL {d_nl:.2e}, NN2LL {d_ll:.2e}"
     # round-trip: corr_NL2NN -> corr_NN2NL recovers the linear corr (for valid sigma_n)
-    rt = float(corr_NN2NL(corr_NL2NN(0.5, 0.4, 0.2), 0.4, 0.2))
+    rt = float(call_jax_from_fortran_arrays(corr_NN2NL, call_jax_from_fortran_arrays(corr_NL2NN, 0.5, 0.4, 0.2), 0.4, 0.2))
     assert abs(rt - 0.5) < 1e-12, f"NL2NN/NN2NL round-trip {rt}"
 
 
@@ -85,13 +86,13 @@ def test_corr_chi_eta_rt_thl_roundtrip():
         c_rt_x, c_thl_x = rng.uniform(-0.5, 0.5), rng.uniform(-0.5, 0.5)
         # eta vs f2py
         eo = float(f.f2py_calc_corr_eta_x(crt, cthl, s_rt, s_thl, s_eta, c_rt_x, c_thl_x))
-        ej = float(calc_corr_eta_x(crt, cthl, s_rt, s_thl, s_eta, c_rt_x, c_thl_x))
+        ej = float(call_jax_from_fortran_arrays(calc_corr_eta_x, crt, cthl, s_rt, s_thl, s_eta, c_rt_x, c_thl_x))
         worst_eta = max(worst_eta, max_rel_diff("calc_corr_eta_x", ej, eo, 1e-30))
         # round-trip
-        c_chi = float(calc_corr_chi_x(crt, cthl, s_rt, s_thl, s_chi, c_rt_x, c_thl_x))
-        c_eta = float(calc_corr_eta_x(crt, cthl, s_rt, s_thl, s_eta, c_rt_x, c_thl_x))
-        rt_back = float(calc_corr_rt_x(crt, s_rt, s_chi, s_eta, c_chi, c_eta))
-        thl_back = float(calc_corr_thl_x(cthl, s_thl, s_chi, s_eta, c_chi, c_eta))
+        c_chi = float(call_jax_from_fortran_arrays(calc_corr_chi_x, crt, cthl, s_rt, s_thl, s_chi, c_rt_x, c_thl_x))
+        c_eta = float(call_jax_from_fortran_arrays(calc_corr_eta_x, crt, cthl, s_rt, s_thl, s_eta, c_rt_x, c_thl_x))
+        rt_back = float(call_jax_from_fortran_arrays(calc_corr_rt_x, crt, s_rt, s_chi, s_eta, c_chi, c_eta))
+        thl_back = float(call_jax_from_fortran_arrays(calc_corr_thl_x, cthl, s_thl, s_chi, s_eta, c_chi, c_eta))
         if abs(c_chi) < 0.99 and abs(c_eta) < 0.99:   # skip clipped cases
             worst_rt = max(worst_rt, max_abs_diff("calc_corr_rt_x round trip", rt_back, c_rt_x))
             worst_thl = max(worst_thl, max_abs_diff("calc_corr_thl_x round trip", thl_back, c_thl_x))

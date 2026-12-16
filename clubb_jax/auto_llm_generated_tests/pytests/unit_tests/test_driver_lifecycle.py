@@ -33,8 +33,8 @@ from input.scripts.create_case_namelist import (
 def _grid():
     return SimpleNamespace(
         nzt=3, nzm=4, k_lb_zt=0, k_ub_zt=2, k_lb_zm=0, k_ub_zm=3,
-        zt=jnp.array([[10., 30., 50.], [20., 100., 180.]]),
-        zm=jnp.array([[0., 20., 40., 60.], [0., 80., 160., 240.]]),
+        zt=jnp.array([[10., 20.], [30., 100.], [50., 180.]]),
+        zm=jnp.array([[0., 0.], [20., 80.], [40., 160.], [60., 240.]]),
     )
 
 
@@ -56,15 +56,15 @@ def _writer(tmp_path, *, total_columns=2):
 def lifecycle_state(tmp_path, monkeypatch):
     monkeypatch.setattr(error_code, '_debug_level', -1)
     params = jnp.asarray(init_clubb_params(4, ''))
-    params = params.at[:, PNAME_IDX['C8']].set(jnp.array([.2, .4, .6, .8]))
+    params = params.at[PNAME_IDX['C8'], :].set(jnp.array([.2, .4, .6, .8]))
     state = dict(
         ngrdcol=2, total_param_sets=4, clubb_params_all=params,
-        clubb_params=params[:2], gr=_grid(),
+        clubb_params=params[:, :2], gr=_grid(),
         cfg=dict(grid_type=1, deltaz_nl=20.),
         flags=SimpleNamespace(l_prescribed_avg_deltaz=False, l_do_expldiff_rtm_thlm=False),
         edsclr_dim=0, sclr_idx=SclrIdx(-1, -1, -1, -1, -1, -1),
         stats_writer=_writer(tmp_path, total_columns=4), err_info=ErrInfo.initialized(2),
-        iinit=4, thlm=jnp.ones((2, 3)),
+        iinit=4, thlm=jnp.ones((3, 2)),
         sampling_state=SimpleNamespace(prior_iter=3, perm=jnp.arange(4)),
     )
     state['_initial_state'] = dict(state)
@@ -88,13 +88,13 @@ def test_parameter_namelist_assigns_source_selected_elements(tmp_path, monkeypat
     path = tmp_path / 'parameters.in'
     path.write_text(f'&clubb_params_nl\n {assignment}\n/\n')
     params = init_clubb_params(4, str(path))
-    np.testing.assert_array_equal(params[:, PNAME_IDX['C8']], expected)
+    np.testing.assert_array_equal(params[PNAME_IDX['C8'], :], expected)
 
 
 def test_parameter_defaults_and_assignment_bounds(tmp_path):
     defaults = init_clubb_params(2, '')
-    np.testing.assert_array_equal(defaults[0], defaults[1])
-    assert defaults[0, PNAME_IDX['C8']] == .5
+    np.testing.assert_array_equal(defaults[:, 0], defaults[:, 1])
+    assert defaults[PNAME_IDX['C8'], 0] == .5
     path = tmp_path / 'overflow.in'
     path.write_text('&clubb_params_nl\n C8=.2,.4,.6\n/\n')
     with pytest.raises(ValueError, match='exceeds ngrdcol'):
@@ -122,14 +122,14 @@ def test_parameter_sections_reject_invalid_or_unhandled_syntax(tmp_path, monkeyp
 ])
 def test_derived_parameters_follow_source_grid_branches(grid_type, prescribed, expected_spacing):
     params = jnp.asarray(init_clubb_params(2, ''))
-    params = params.at[:, PNAME_IDX['mult_coef']].set(jnp.array([.25, .75]))
+    params = params.at[PNAME_IDX['mult_coef'], :].set(jnp.array([.25, .75]))
     nu, _, _ = calc_derived_params(
         _grid(), 2, grid_type, jnp.array([20., 40.]), params, prescribed,
     )
     spacing = np.asarray(expected_spacing)
     factor = np.where(spacing > 40., 1. + np.array([.25, .75]) * np.log(spacing / 40.), 1.)
     for name in ('nu1', 'nu2', 'nu6', 'nu8', 'nu9', 'nu10', 'nu_hm'):
-        np.testing.assert_allclose(getattr(nu, name), params[:, PNAME_IDX[name]] * factor, rtol=1.e-14)
+        np.testing.assert_allclose(getattr(nu, name), params[PNAME_IDX[name], :] * factor, rtol=1.e-14)
 
 
 def test_derived_parameters_compile_and_differentiate():
@@ -143,7 +143,7 @@ def test_derived_parameters_compile_and_differentiate():
 
     gradient = jax.jit(jax.grad(value))(params)
     assert np.isfinite(gradient).all()
-    np.testing.assert_allclose(gradient[:, PNAME_IDX['nu1']], [1., 1. + .5 * np.log(2.)])
+    np.testing.assert_allclose(gradient[PNAME_IDX['nu1'], :], [1., 1. + .5 * np.log(2.)])
 
 
 def test_reset_restores_fields_sampling_state_and_restart_clock(lifecycle_state):
@@ -164,7 +164,7 @@ def test_reset_restores_fields_sampling_state_and_restart_clock(lifecycle_state)
 
 def test_reset_retains_current_parameters_and_recomputes_derived_state(lifecycle_state):
     state = lifecycle_state
-    changed = state['clubb_params'].at[:, PNAME_IDX['nu1']].set(3.)
+    changed = state['clubb_params'].at[PNAME_IDX['nu1'], :].set(3.)
     initialization.set_case_initial_conditions(state, changed)
     state['thlm'] = state['thlm'] + 1.
     initialization.set_case_initial_conditions(state)
@@ -177,7 +177,7 @@ def test_batch_selection_and_repeated_batch_cycle(lifecycle_state):
     writer = state['stats_writer']
     for batch_num, offset, expected in [(1, 0, [.2, .4]), (2, 2, [.6, .8]), (1, 0, [.2, .4])]:
         initialization.set_case_initial_conditions(state, batch_num=batch_num)
-        np.testing.assert_array_equal(state['clubb_params'][:, PNAME_IDX['C8']], expected)
+        np.testing.assert_array_equal(state['clubb_params'][PNAME_IDX['C8'], :], expected)
         assert writer.active_batch_offset == offset
         assert writer._time_index == 0
         assert not writer.l_sample
@@ -191,11 +191,11 @@ def test_reset_rejects_invalid_batch_number(lifecycle_state, batch_num):
 
 def test_explicit_parameters_take_precedence_and_keep_runtime_shape(lifecycle_state):
     state = lifecycle_state
-    changed = state['clubb_params'].at[:, PNAME_IDX['C8']].set(.9)
+    changed = state['clubb_params'].at[PNAME_IDX['C8'], :].set(.9)
     initialization.set_case_initial_conditions(state, changed, batch_num=2)
     np.testing.assert_array_equal(state['clubb_params'], changed)
     with pytest.raises(ValueError, match='shape'):
-        initialization.set_case_initial_conditions(state, changed[:1])
+        initialization.set_case_initial_conditions(state, changed[:, :1])
 
 
 @pytest.mark.parametrize('debug_level,raises', [(-1, False), (0, True), (1, True), (2, True)])
@@ -204,7 +204,7 @@ def test_reset_validates_replacement_parameters_at_source_debug_level(
 ):
     monkeypatch.setattr(error_code, '_debug_level', debug_level)
     state = lifecycle_state
-    changed = state['clubb_params'].at[:, PNAME_IDX['C_uu_shr']].set(1.5)
+    changed = state['clubb_params'].at[PNAME_IDX['C_uu_shr'], :].set(1.5)
     if raises:
         with pytest.raises(RuntimeError, match='check_clubb_settings'):
             initialization.set_case_initial_conditions(state, changed)
@@ -225,7 +225,7 @@ def _driver_state(tmp_path):
         'wprtp_forcing', 'wpthlp_forcing', 'rtp2_forcing', 'thlp2_forcing',
         'rtpthlp_forcing', 'wprtp_mc', 'wpthlp_mc', 'rtp2_mc', 'thlp2_mc', 'rtpthlp_mc',
     ):
-        state[name] = jnp.zeros((2, 3))
+        state[name] = jnp.zeros((3, 2))
     return state
 
 
@@ -289,7 +289,7 @@ def test_source_stats_suppression_preserves_layout_for_later_window(tmp_path, pa
     assert all(not np.asarray(count).any() for count in state['_jax_stats'].nsamples)
     driver.advance_clubb_to_end(state, False, itime_start=3, itime_end=4)
     assert state['stats_writer']._time_index == 1
-    np.testing.assert_array_equal(state['thlm'], np.full((2, 3), 4.))
+    np.testing.assert_array_equal(state['thlm'], np.full((3, 2), 4.))
 
 
 @pytest.mark.parametrize('write_netcdf', [False, True])

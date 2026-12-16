@@ -36,7 +36,7 @@ def test_dispatcher_matches_leaves():
 def test_svp_reference_values():
     """SVP over liquid at 0 degC ~ 611 Pa; both formulas agree to ~1% near 0-20 degC."""
     T0 = jnp.array([_T_FREEZE])
-    es_flatau = float(sat_vapor_press_liq_flatau(T0)[0])
+    es_flatau = float(sat_vapor_press_liq_flatau(T0)[..., 0])
     es_bolton = float(sat_vapor_press_liq_bolton(T0)[0])
     assert 605.0 < es_flatau < 615.0, f"Flatau SVP(0C)={es_flatau}"
     assert 605.0 < es_bolton < 615.0, f"Bolton SVP(0C)={es_bolton}"
@@ -54,11 +54,11 @@ def test_sat_mixrat_liq_consistency_and_grad():
     rsat = sat_mixrat_liq(p, T, SATURATION_FLATAU)
     assert bool(jnp.all(jnp.isfinite(rsat))) and bool(jnp.all(rsat > 0.0))
     # rsat increases monotonically with T at fixed p
-    assert bool(jnp.all(jnp.diff(rsat) > 0.0)), "rsat not monotonic in T"
+    assert bool(jnp.all(jnp.diff(rsat, axis=0) > 0.0)), "rsat not monotonic in T"
     # ice rsat < liquid rsat below freezing
     Tc = jnp.full((10,), 260.0)
     pc = jnp.full((10,), 90000.0)
-    assert float(sat_mixrat_ice(pc, Tc)[0]) < float(sat_mixrat_liq(pc, Tc, SATURATION_FLATAU)[0])
+    assert float(sat_mixrat_ice(pc, Tc)[..., 0]) < float(sat_mixrat_liq(pc, Tc, SATURATION_FLATAU)[..., 0])
     g = jax.grad(lambda t: jnp.sum(sat_mixrat_liq(jnp.atleast_1d(90000.0),
                                                   jnp.atleast_1d(t), SATURATION_FLATAU)))(290.0)
     assert bool(jnp.isfinite(g)), "sat_mixrat_liq grad not finite"

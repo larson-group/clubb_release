@@ -78,8 +78,8 @@ def advance_clubb_radiation(
         # This modifies the soil and vegetation temperatures at the surface, so
         # we need only _sfc arrays or surface slices, e.g (:,1)
         stats, deep_soil_T_in_K, sfc_soil_T_in_K, veg_T_in_K = advance_soil_veg(
-            ngrdcol, dt_main, rho_zm[:, 0],
-            Frad_SW_up[:, 0], Frad_SW_down[:, 0], Frad_LW_down[:, 0],
+            ngrdcol, dt_main, rho_zm[0, :],
+            Frad_SW_up[..., 0, :], Frad_SW_down[..., 0, :], Frad_LW_down[..., 0, :],
             wpthlp_sfc, wprtp_sfc, p_sfc, stats,
             deep_soil_T_in_K, sfc_soil_T_in_K, veg_T_in_K,
         )
@@ -146,12 +146,12 @@ def radiation_driver(
     # ------------------------ Begin Code ------------------------
 
     # Initialize all outputs to 0.
-    Frad = jnp.zeros((ngrdcol, gr.nzm), dtype=rho.dtype)
+    Frad = jnp.zeros((gr.nzm, ngrdcol), dtype=rho.dtype)
     Frad_SW_up = jnp.zeros_like(Frad)
     Frad_LW_up = jnp.zeros_like(Frad)
     Frad_SW_down = jnp.zeros_like(Frad)
     Frad_LW_down = jnp.zeros_like(Frad)
-    radht = jnp.zeros((ngrdcol, gr.nzt), dtype=rho.dtype)
+    radht = jnp.zeros((gr.nzt, ngrdcol), dtype=rho.dtype)
     radht_SW = jnp.zeros_like(radht)
     radht_LW = jnp.zeros_like(radht)
     Frad_SW = jnp.zeros_like(Frad)

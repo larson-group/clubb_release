@@ -9,13 +9,14 @@ The thermodynamic factors (saturation, S_i, the diffusion denominator) do not de
 carried mass, so they are precomputed vectorized; only the mass integration and the
 mass-dependent rates live in the scan.
 
-The last axis is vertical; leading column axes are batched. Grid spacing is taken independently
-for each column. Stats and output tendencies are returned in order. Pure jnp → differentiable.
+The first profile axis contains vertical levels and the second contains columns. Each column
+uses its own grid spacing. Stats and output tendencies are returned in order. Pure jnp → differentiable.
 Validated in `clubb_jax/auto_llm_generated_tests/pytests/unit_tests/test_ice_dfsn.py` against a literal NumPy transcription (rel ~1e-14),
 conservation of the rcm/thlm tendency coupling, the in-cloud/below-freezing branch, the
 over-depletion cap, and a finite `jax.grad`.
 """
 
+from clubb_jax.src import VERTICAL_UNROLL
 import jax
 import jax.numpy as jnp
 
@@ -42,16 +43,16 @@ def ice_dfsn(
     """Time tendencies of rcm and thlm from ice diffusional growth.
 
     Args:
-        gr:                 JAX grid with gr.invrs_dzm shaped (ngrdcol, nzm).
+        gr:                 JAX grid with gr.invrs_dzm shaped (nzm, ngrdcol).
         ngrdcol:            Number of grid columns.
         dt:                 Model timestep [s].
-        thlm, rcm, exner, p_in_Pa, rho: Arrays shaped (ngrdcol, nzt) on the thermodynamic grid.
+        thlm, rcm, exner, p_in_Pa, rho: Arrays shaped (nzt, ngrdcol) on the thermodynamic grid.
         saturation_formula: SATURATION_* integer for sat_mixrat_liq.
         stats:              Immutable statistics state; return its updated value.
 
     Returns:
         (stats, rcm_icedfsn, thlm_icedfsn): updated statistics and tendencies
-        shaped (ngrdcol, nzt), in [kg/kg/s] and [K/s].
+        shaped (nzt, ngrdcol), in [kg/kg/s] and [K/s].
     """
     # Description:
     #   This subroutine is based on a COAMPS subroutine (nov11_icedfs)
@@ -94,7 +95,7 @@ def ice_dfsn(
     #     midlevel, mixed-phase clouds", J. Atmos. Sci., Vol. 59,
     #     pp. 1779--1804.
     # -------------------------------------------------------------------------------
-    nzt = thlm.shape[-1]
+    nzt = thlm.shape[0]
 
     # --- Vectorized thermodynamic factors (mass-independent) ---
     T_in_K = thlm2T_in_K(thlm, exner, rcm)
@@ -109,8 +110,8 @@ def ice_dfsn(
     # Lagged momentum-grid spacing used by dmass:
     # Fortran gr%invrs_dzm(icol,k-1) -> zero-based [k-2] = [j-1].
     inv_dzm = gr.invrs_dzm
-    lag_idx = jnp.clip(jnp.arange(nzt) - 1, 0, inv_dzm.shape[-1] - 1)
-    inv_dzm_lag = jnp.broadcast_to(inv_dzm[:, lag_idx], thlm.shape)
+    lag_idx = jnp.clip(jnp.arange(nzt) - 1, 0, inv_dzm.shape[0] - 1)
+    inv_dzm_lag = jnp.broadcast_to(inv_dzm[lag_idx, :], thlm.shape)
 
     # --- Sequential downward mass integration (top j=nzt-1 -> bottom j=0) ---
     def step(mass, inp):
@@ -134,22 +135,18 @@ def ice_dfsn(
         next_mass = jnp.where(cloud, mass + dmass, mass)
         return next_mass, (rcm_ice, mass, diam, u_T_cm)
 
-    # JAX scan-boundary adapters: the recurrent vertical axis must be first and
-    # run top -> bottom. These two local transforms only change scan layout;
-    # they do not wrap physics or replace source routines.
-    rev = lambda a: jnp.moveaxis(a[..., ::-1], -1, 0)
-    restore = lambda a: jnp.moveaxis(a, 0, -1)[..., ::-1]
-    xs = (rev(in_cloud), rev(factor), rev(rho), rev(rcm), rev(inv_dzm_lag))
-    _, (rcm_ice_r, mass_r, diam_r, u_T_cm_r) = jax.lax.scan(
-        step, jnp.full(thlm.shape[:-1], _MASS_INIT), xs
+    # Ice mass enters at the top and carries downward through each column.
+    _, (rcm_icedfsn, mass, diam, u_T_cm) = jax.lax.scan(
+        step, jnp.full(thlm.shape[1:], _MASS_INIT), (in_cloud, factor, rho, rcm, inv_dzm_lag),
+        reverse=True, unroll=VERTICAL_UNROLL,
     )
-    rcm_icedfsn = restore(rcm_ice_r)
+
     def accumulate_stats(stats):
         """Collect this diagnostic block only on sampled timesteps."""
         stats = stats.update("rcm_icedfs", rcm_icedfsn)
-        stats = stats.update("diam", restore(diam_r))
-        stats = stats.update("mass_ice_cryst", restore(mass_r))
-        stats = stats.update("u_T_cm", restore(u_T_cm_r))
+        stats = stats.update("diam", diam)
+        stats = stats.update("mass_ice_cryst", mass)
+        stats = stats.update("u_T_cm", u_T_cm)
 
         return stats
 

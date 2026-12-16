@@ -75,7 +75,7 @@ def cloud_drop_sed(
         0.0,
     )
     # Boundary conditions.
-    Fcsed = Fcsed.at[:, 0].set(0.0).at[:, -1].set(0.0)
+    Fcsed = Fcsed.at[0, :].set(0.0).at[-1, :].set(0.0)
     # Find drc/dt due to cloud water sedimentation flux.
     sed_rcm = ddzm(gr.nzm, gr.nzt, gr.ngrdcol, gr, Fcsed)
     sed_rcm = (1.0 / rho) * sed_rcm

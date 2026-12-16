@@ -18,10 +18,10 @@ Usage:
     These three routines are private in the Fortran module.
 
 Understanding:
-  Fields have shape ``(ngrdcol, nzt)`` on thermodynamic levels or
-  ``(ngrdcol, nzm)`` on momentum levels. Lengths are in m, time scales in s,
+  Fields have shape ``(nzt, ngrdcol)`` on thermodynamic levels or
+  ``(nzm, ngrdcol)`` on momentum levels. Lengths are in m, time scales in s,
   inverse times in 1/s, temperatures in K, and water mixing ratios in kg/kg.
-  Column parameters have no height axis. Callers provide initialized grid,
+  The parameter table has axes (parameter, column). Callers provide initialized grid,
   PDF (probability density function), statistics, and error structures.
   Updated statistics and per-column errors are returned as immutable state;
   callers must retain them. Parcel histories are local to each call.
@@ -52,6 +52,7 @@ import sys
 
 import jax.numpy as jnp
 
+from clubb_jax.src import VERTICAL_UNROLL
 from clubb_jax.src.CLUBB_core.advance_helper_module import (
     sqrt_clipped,
     calc_Ri_zm,
@@ -120,7 +121,10 @@ COHERENT_CPU_GROUP_MIN_COLUMNS = 5
 COHERENT_CPU_OFFSET_BLOCK_SIZE = 8
 COHERENT_GPU_LAUNCH_GROUP_SIZE = 0
 COHERENT_GPU_GROUP_MIN_COLUMNS = 1
+# Check whether any parcels remain active once per block on the GPU.
+# Each parcel still stops at its own layer within the block.
 COHERENT_GPU_OFFSET_BLOCK_SIZE = 16
+COHERENT_TAIL_LAUNCH_WIDTH = 16
 
 
 #===============================================================================
@@ -155,6 +159,9 @@ def calc_Lscale(
           invrs_tau_wp3_zt, invrs_tau_C1_zm, invrs_tau_C4_zm, invrs_tau_C6_zm,
           invrs_tau_C14_zm, tau_max_zm, tau_max_zt, tau_zm, Lscale, Lscale_zm,
           Lscale_up, Lscale_down, stats)
+
+    Vertical fields and returned profiles have JAX axes (level, column).
+    The tunable parameter table has axes (parameter, column).
 
     Fortran declarations (calc_Lscale in src/CLUBB_core/mixing_length.F90):
 
@@ -325,13 +332,13 @@ def calc_Lscale(
         em_zt = zm2zt(nzm, nzt, ngrdcol, gr, em, em_min)
         tau_zt = jnp.minimum(
             Lscale / jnp.sqrt(em_zt),
-            clubb_params[:, itaumax][:, None],
+            clubb_params[itaumax],
         )
 
         Lscale_zm = zt2zm(nzm, nzt, ngrdcol, gr, Lscale, zero_threshold)
         tau_zm = jnp.minimum(
             Lscale_zm / jnp.sqrt(jnp.maximum(em_min, em)),
-            clubb_params[:, itaumax][:, None],
+            clubb_params[itaumax],
         )
 
         invrs_tau_zm = one / tau_zm
@@ -339,13 +346,13 @@ def calc_Lscale(
         invrs_tau_xp2_zm = invrs_tau_zm
         invrs_tau_wpxp_zm = invrs_tau_zm
         invrs_tau_wp3_zm = invrs_tau_zm
-        tau_max_zm = jnp.broadcast_to(clubb_params[:, itaumax][:, None], (ngrdcol, nzm))
+        tau_max_zm = jnp.broadcast_to(clubb_params[itaumax], (nzm, ngrdcol))
 
         invrs_tau_zt = one / tau_zt
         invrs_tau_wp3_zt = invrs_tau_zt
-        tau_max_zt = jnp.broadcast_to(clubb_params[:, itaumax][:, None], (ngrdcol, nzt))
+        tau_max_zt = jnp.broadcast_to(clubb_params[itaumax], (nzt, ngrdcol))
 
-        invrs_tau_N2_iso = jnp.zeros((ngrdcol, nzm))
+        invrs_tau_N2_iso = jnp.zeros((nzm, ngrdcol))
     else:
         # Diagnose simple tau and Lscale.
         (
@@ -566,6 +573,8 @@ def compute_mixing_length(
     Returns:
         (err_info, Lscale, Lscale_up, Lscale_down)
 
+    Vertical fields and returned profiles have JAX axes (level, column).
+
     Fortran declarations (compute_mixing_length in src/CLUBB_core/mixing_length.F90):
 
         !--------------------------------- Input Variables ---------------------------------
@@ -644,61 +653,61 @@ def compute_mixing_length(
     # Index adaptation: traverse physical height bottom-to-top on either storage
     # orientation. Interpolation above uses the original grid's native weights.
     step = gr.grid_dir_indx
-    tke_i = tke_i[:, ::step]
-    thvm = thvm[:, ::step]
-    thlm = thlm[:, ::step]
-    rtm = rtm[:, ::step]
-    p_in_Pa = p_in_Pa[:, ::step]
-    exner = exner[:, ::step]
-    thv_ds = thv_ds[:, ::step]
-    zt = gr.zt[:, ::step]
-    dzm = gr.grid_dir * gr.dzm[:, ::step]
-    invrs_dzm = gr.grid_dir * gr.invrs_dzm[:, ::step]
+    tke_i = tke_i[::step]
+    thvm = thvm[::step]
+    thlm = thlm[::step]
+    rtm = rtm[::step]
+    p_in_Pa = p_in_Pa[::step]
+    exner = exner[::step]
+    thv_ds = thv_ds[::step]
+    zt = gr.zt[::step]
+    dzm = gr.grid_dir * gr.dzm[::step]
+    invrs_dzm = gr.grid_dir * gr.invrs_dzm[::step]
 
     # Initialize arrays and precalculate values for computational efficiency.
-    Lscale_up = jnp.full((ngrdcol, nzt), zlmin)
-    Lscale_down = jnp.full((ngrdcol, nzt), zlmin)
+    Lscale_up = jnp.full((nzt, ngrdcol), zlmin)
+    Lscale_down = jnp.full((nzt, ngrdcol), zlmin)
     grav_on_thvm = grav / thvm
     Lv_coef = Lv / (exner * Cp) - ep2 * thv_ds
-    exp_mu_dzm = jnp.exp(-Lscale_mu_entrain[:, None] * dzm)
-    invrs_dzm_on_mu = invrs_dzm / Lscale_mu_entrain[:, None]
+    exp_mu_dzm = jnp.exp(-Lscale_mu_entrain * dzm)
+    invrs_dzm_on_mu = invrs_dzm / Lscale_mu_entrain
     entrain_coef = (one - exp_mu_dzm) * invrs_dzm_on_mu
     Lv2_coef = ep * Lv**2 / (Rd * Cp)
 
     # ---------------- Upwards Length Scale Calculation ----------------
 
     # Precalculate values for upward Lscale, useful only beyond the first layer.
-    thl_par_j_precalc = thlm[:, 1:-1] - thlm[:, :-2] * exp_mu_dzm[:, 1:nzt-1] \
-        - (thlm[:, 1:-1] - thlm[:, :-2]) * entrain_coef[:, 1:nzt-1]
-    rt_par_j_precalc = rtm[:, 1:-1] - rtm[:, :-2] * exp_mu_dzm[:, 1:nzt-1] \
-        - (rtm[:, 1:-1] - rtm[:, :-2]) * entrain_coef[:, 1:nzt-1]
+    thl_par_j_precalc = thlm[1:-1] - thlm[:-2] * exp_mu_dzm[1:nzt-1] \
+        - (thlm[1:-1] - thlm[:-2]) * entrain_coef[1:nzt-1]
+    rt_par_j_precalc = rtm[1:-1] - rtm[:-2] * exp_mu_dzm[1:nzt-1] \
+        - (rtm[1:-1] - rtm[:-2]) * entrain_coef[1:nzt-1]
 
     # Calculate the initial change in TKE for each level in parallel.
-    thl_par_1 = thlm[:, 1:-1] \
-        - (thlm[:, 1:-1] - thlm[:, :-2]) * entrain_coef[:, 1:nzt-1]
-    tl_par_1 = thl_par_1 * exner[:, 1:-1]
-    rt_par_1 = rtm[:, 1:-1] \
-        - (rtm[:, 1:-1] - rtm[:, :-2]) * entrain_coef[:, 1:nzt-1]
+    thl_par_1 = thlm[1:-1] \
+        - (thlm[1:-1] - thlm[:-2]) * entrain_coef[1:nzt-1]
+    tl_par_1 = thl_par_1 * exner[1:-1]
+    rt_par_1 = rtm[1:-1] \
+        - (rtm[1:-1] - rtm[:-2]) * entrain_coef[1:nzt-1]
     # The source start_index selects this same subarray for saturation. Shared
     # saturation supports selectors 1--3; selector 4's lookup table remains
     # explicitly gated in saturation.py, outside this module's ownership.
-    rsatl_par_1 = sat_mixrat_liq(p_in_Pa[:, 1:-1], tl_par_1, saturation_formula)
+    rsatl_par_1 = sat_mixrat_liq(p_in_Pa[1:-1], tl_par_1, saturation_formula)
     tl_par_j_sqd = tl_par_1**2
     # Lewellen and Yoh (1993): multiply by tl^2 to avoid a division.
     s_par_1 = (rt_par_1 - rsatl_par_1) * tl_par_j_sqd \
         / (tl_par_j_sqd + Lv2_coef * rsatl_par_1)
     rc_par_1 = jnp.maximum(s_par_1, zero_threshold)
-    thv_par_1 = thl_par_1 + ep1 * thv_ds[:, 1:-1] * rt_par_1 \
-        + Lv_coef[:, 1:-1] * rc_par_1
-    dCAPE_dz_1 = grav_on_thvm[:, 1:-1] * (thv_par_1 - thvm[:, 1:-1])
+    thv_par_1 = thl_par_1 + ep1 * thv_ds[1:-1] * rt_par_1 \
+        + Lv_coef[1:-1] * rc_par_1
+    dCAPE_dz_1 = grav_on_thvm[1:-1] * (thv_par_1 - thvm[1:-1])
     # Trapezoidal estimate with dCAPE at the launch point equal to zero.
-    CAPE_incr_1 = one_half * dCAPE_dz_1 * dzm[:, 1:nzt-1]
+    CAPE_incr_1 = one_half * dCAPE_dz_1 * dzm[1:nzt-1]
 
     if nzt > 2:
-        k = jnp.arange(nzt - 2)[None, :]
-        tke = tke_i[:, :-2] + CAPE_incr_1
+        k = jnp.arange(nzt - 2)[:, None]
+        tke = tke_i[:-2] + CAPE_incr_1
         alive = tke > zero
-        j_last = jnp.broadcast_to(k + 1, (ngrdcol, nzt - 2))
+        j_last = jnp.broadcast_to(k + 1, (nzt - 2, ngrdcol))
         initial = (tke, thl_par_1, rt_par_1, dCAPE_dz_1, alive, j_last,
                    jnp.zeros_like(alive), j_last, tke, dCAPE_dz_1, dCAPE_dz_1)
 
@@ -719,24 +728,24 @@ def compute_mixing_length(
                     """Return masked upward parcel updates and the first energy-exhaustion data."""
                     # thl, rt of parcel are conserved except for entrainment in a
                     # layer-linear environment: d(thl_par)/dz = -mu*(thl_par-thl_env).
-                    thl_next = jnp.take_along_axis(thl_par_j_precalc, j-1, axis=1)
-                    thl_next = thl_next + thl_par_j * jnp.take_along_axis(exp_mu_dzm, j, axis=1)
-                    rt_next = jnp.take_along_axis(rt_par_j_precalc, j-1, axis=1) \
-                        + rt_par_j * jnp.take_along_axis(exp_mu_dzm, j, axis=1)
+                    thl_next = jnp.take_along_axis(thl_par_j_precalc, j-1, axis=0)
+                    thl_next = thl_next + thl_par_j * jnp.take_along_axis(exp_mu_dzm, j, axis=0)
+                    rt_next = jnp.take_along_axis(rt_par_j_precalc, j-1, axis=0) \
+                        + rt_par_j * jnp.take_along_axis(exp_mu_dzm, j, axis=0)
                     # Include latent heating using Bougeault (1981), then Lewellen/Yoh.
-                    tl_par_j = thl_next * jnp.take_along_axis(exner, j, axis=1)
+                    tl_par_j = thl_next * jnp.take_along_axis(exner, j, axis=0)
                     rsatl_par_j = sat_mixrat_liq(
-                        jnp.take_along_axis(p_in_Pa, j, axis=1), tl_par_j, saturation_formula,
+                        jnp.take_along_axis(p_in_Pa, j, axis=0), tl_par_j, saturation_formula,
                     )
                     tl_par_j_sqd = tl_par_j**2
                     s_par_j = (rt_next - rsatl_par_j) * tl_par_j_sqd \
                         / (tl_par_j_sqd + Lv2_coef * rsatl_par_j)
                     rc_par_j = jnp.maximum(s_par_j, zero_threshold)
-                    thv_par_j = thl_next + ep1 * jnp.take_along_axis(thv_ds, j, axis=1) * rt_next \
-                        + jnp.take_along_axis(Lv_coef, j, axis=1) * rc_par_j
-                    dCAPE_dz_j = jnp.take_along_axis(grav_on_thvm, j, axis=1) \
-                        * (thv_par_j - jnp.take_along_axis(thvm, j, axis=1))
-                    CAPE_incr = one_half * (dCAPE_dz_j + dCAPE_dz_j_minus_1) * jnp.take_along_axis(dzm, j, axis=1)
+                    thv_par_j = thl_next + ep1 * jnp.take_along_axis(thv_ds, j, axis=0) * rt_next \
+                        + jnp.take_along_axis(Lv_coef, j, axis=0) * rc_par_j
+                    dCAPE_dz_j = jnp.take_along_axis(grav_on_thvm, j, axis=0) \
+                        * (thv_par_j - jnp.take_along_axis(thvm, j, axis=0))
+                    CAPE_incr = one_half * (dCAPE_dz_j + dCAPE_dz_j_minus_1) * jnp.take_along_axis(dzm, j, axis=0)
                     # Preserve the first layer that exhausts TKE; later trips are masked.
                     stops = active & (tke + CAPE_incr <= zero)
                     passes = active & ~stops
@@ -761,11 +770,15 @@ def compute_mixing_length(
                 """
                 def advance(s):
                     """Scan eight upward offsets from start and return the final parcel carry."""
-                    return jax.lax.scan(jax.checkpoint(upward_layer, prevent_cse=False),
-                                        s, start + jnp.arange(8))[0]
+                    return jax.lax.scan(
+                        jax.checkpoint(upward_layer, prevent_cse=False),
+                        s, start + jnp.arange(8), unroll=VERTICAL_UNROLL,
+                    )[0]
                 return jax.lax.cond(state[-1], advance, lambda s: s, state), None
 
-            final, _ = jax.lax.scan(offset_block, initial, jnp.arange(2, nzt - 1, 8))
+            final, _ = jax.lax.scan(
+                offset_block, initial, jnp.arange(2, nzt - 1, 8), unroll=VERTICAL_UNROLL,
+            )
             return final[:-1]
 
         # CPU launch groups avoid evaluating all stopped parcels whenever one
@@ -776,14 +789,14 @@ def compute_mixing_length(
             padding = groups * launch_block - (nzt - 2)
 
             def pack_launches(a):
-                """Pad column/launch data and return it as (group, column, launch-within-group)."""
-                return jnp.pad(a, ((0, 0), (0, padding))).reshape(
-                    a.shape[0], groups, launch_block).transpose(1, 0, 2)
+                """Pad column/launch data and return it as (group, launch-within-group, column)."""
+                return jnp.pad(a, ((0, padding), (0, 0))).reshape(
+                    groups, launch_block, a.shape[-1])
 
             grouped = jax.tree.map(pack_launches, (k, initial))
             final = jax.lax.map(jax.checkpoint(upward_launch_group, prevent_cse=False), grouped)
-            final = jax.tree.map(lambda a: a.transpose(1, 0, 2).reshape(
-                ngrdcol, groups * launch_block)[:, :nzt-2], final)
+            final = jax.tree.map(lambda a: a.reshape(
+                groups * launch_block, ngrdcol)[:nzt-2], final)
         else:
             final = upward_launch_group((k, initial))
         _, _, _, _, _, j_last, exhausted, j, tke_exit, dCAPE_prev, dCAPE_j = final
@@ -793,47 +806,47 @@ def compute_mixing_length(
         # must not contaminate the first-passage gradient.
         invrs_dCAPE_diff = one / jnp.where(exhausted & ~linear, dCAPE_diff, one)
         frac_linear = -tke_exit / jnp.where(exhausted & linear, dCAPE_j, one)
-        discriminant = dCAPE_prev**2 - two * tke_exit * jnp.take_along_axis(invrs_dzm, j, axis=1) * dCAPE_diff
+        discriminant = dCAPE_prev**2 - two * tke_exit * jnp.take_along_axis(invrs_dzm, j, axis=0) * dCAPE_diff
         frac_quadratic = (-dCAPE_prev - sqrt_clipped(discriminant)) \
-            * invrs_dCAPE_diff * jnp.take_along_axis(dzm, j, axis=1)
+            * invrs_dCAPE_diff * jnp.take_along_axis(dzm, j, axis=0)
         frac_exhausted = jnp.where(exhausted, jnp.where(linear, frac_linear, frac_quadratic), zero)
         # Full passed distance plus the fractional impassable layer.
-        full_length = zlmin + jnp.take_along_axis(zt, j_last, axis=1) - zt[:, :-2] + frac_exhausted
-        frac_first = -sqrt_clipped(-two * tke_i[:, :-2] * dzm[:, 1:nzt-1] * dCAPE_dz_1) \
+        full_length = zlmin + jnp.take_along_axis(zt, j_last, axis=0) - zt[:-2] + frac_exhausted
+        frac_first = -sqrt_clipped(-two * tke_i[:-2] * dzm[1:nzt-1] * dCAPE_dz_1) \
             / jnp.where(dCAPE_dz_1 != zero, dCAPE_dz_1, one)
-        values = jnp.where(tke_i[:, :-2] + CAPE_incr_1 > zero, full_length, zlmin + frac_first)
+        values = jnp.where(tke_i[:-2] + CAPE_incr_1 > zero, full_length, zlmin + frac_first)
 
         # If a lower-starting parcel can rise higher, extend this one's endpoint.
-        parcel_top = zt[:, :-2] + values
+        parcel_top = zt[:-2] + values
         previous_top = jnp.maximum.accumulate(
-            jnp.concatenate((jnp.zeros((ngrdcol, 1)), parcel_top), axis=1), axis=1,
-        )[:, :-1]
-        values = jnp.where(parcel_top < previous_top, previous_top - zt[:, :-2], values)
-        Lscale_up = jnp.concatenate((values, Lscale_up[:, -2:]), axis=1)
+            jnp.concatenate((jnp.zeros((1, ngrdcol)), parcel_top), axis=0), axis=0,
+        )[:-1]
+        values = jnp.where(parcel_top < previous_top, previous_top - zt[:-2], values)
+        Lscale_up = jnp.concatenate((values, Lscale_up[-2:]), axis=0)
 
     # ---------------- Downwards Length Scale Calculation ----------------
 
     # Precalculate values for downward Lscale beyond the first layer.
-    thl_par_j_precalc = thlm[:, :-1] - thlm[:, 1:] * exp_mu_dzm[:, 1:nzt] \
-        - (thlm[:, :-1] - thlm[:, 1:]) * entrain_coef[:, 1:nzt]
-    rt_par_j_precalc = rtm[:, :-1] - rtm[:, 1:] * exp_mu_dzm[:, 1:nzt] \
-        - (rtm[:, :-1] - rtm[:, 1:]) * entrain_coef[:, 1:nzt]
-    thl_par_1 = thlm[:, :-1] - (thlm[:, :-1] - thlm[:, 1:]) * entrain_coef[:, 1:nzt]
-    tl_par_1 = thl_par_1 * exner[:, :-1]
-    rt_par_1 = rtm[:, :-1] - (rtm[:, :-1] - rtm[:, 1:]) * entrain_coef[:, 1:nzt]
-    rsatl_par_1 = sat_mixrat_liq(p_in_Pa[:, :-1], tl_par_1, saturation_formula)
+    thl_par_j_precalc = thlm[:-1] - thlm[1:] * exp_mu_dzm[1:nzt] \
+        - (thlm[:-1] - thlm[1:]) * entrain_coef[1:nzt]
+    rt_par_j_precalc = rtm[:-1] - rtm[1:] * exp_mu_dzm[1:nzt] \
+        - (rtm[:-1] - rtm[1:]) * entrain_coef[1:nzt]
+    thl_par_1 = thlm[:-1] - (thlm[:-1] - thlm[1:]) * entrain_coef[1:nzt]
+    tl_par_1 = thl_par_1 * exner[:-1]
+    rt_par_1 = rtm[:-1] - (rtm[:-1] - rtm[1:]) * entrain_coef[1:nzt]
+    rsatl_par_1 = sat_mixrat_liq(p_in_Pa[:-1], tl_par_1, saturation_formula)
     tl_par_j_sqd = tl_par_1**2
     s_par_1 = (rt_par_1 - rsatl_par_1) * tl_par_j_sqd \
         / (tl_par_j_sqd + Lv2_coef * rsatl_par_1)
     rc_par_1 = jnp.maximum(s_par_1, zero_threshold)
-    thv_par_1 = thl_par_1 + ep1 * thv_ds[:, :-1] * rt_par_1 + Lv_coef[:, :-1] * rc_par_1
-    dCAPE_dz_1 = grav_on_thvm[:, :-1] * (thv_par_1 - thvm[:, :-1])
-    CAPE_incr_1 = one_half * dCAPE_dz_1 * dzm[:, 1:nzt]
+    thv_par_1 = thl_par_1 + ep1 * thv_ds[:-1] * rt_par_1 + Lv_coef[:-1] * rc_par_1
+    dCAPE_dz_1 = grav_on_thvm[:-1] * (thv_par_1 - thvm[:-1])
+    CAPE_incr_1 = one_half * dCAPE_dz_1 * dzm[1:nzt]
 
-    k = jnp.arange(1, nzt)[None, :]
-    tke = tke_i[:, 1:] - CAPE_incr_1
+    k = jnp.arange(1, nzt)[:, None]
+    tke = tke_i[1:] - CAPE_incr_1
     alive = tke > zero
-    j_last = jnp.broadcast_to(k - 1, (ngrdcol, nzt - 1))
+    j_last = jnp.broadcast_to(k - 1, (nzt - 1, ngrdcol))
     initial = (tke, thl_par_1, rt_par_1, dCAPE_dz_1, alive, j_last,
                jnp.zeros_like(alive), j_last, tke, dCAPE_dz_1, dCAPE_dz_1)
 
@@ -853,22 +866,22 @@ def compute_mixing_length(
             def advance(_):
                 """Return masked downward parcel updates and the first energy-exhaustion data."""
                 # d(thl_par)/dz and d(rt_par)/dz conserve properties except entrainment.
-                thl_next = jnp.take_along_axis(thl_par_j_precalc, j, axis=1) \
-                    + thl_par_j * jnp.take_along_axis(exp_mu_dzm, j+1, axis=1)
-                rt_next = jnp.take_along_axis(rt_par_j_precalc, j, axis=1) \
-                    + rt_par_j * jnp.take_along_axis(exp_mu_dzm, j+1, axis=1)
-                tl_par_j = thl_next * jnp.take_along_axis(exner, j, axis=1)
+                thl_next = jnp.take_along_axis(thl_par_j_precalc, j, axis=0) \
+                    + thl_par_j * jnp.take_along_axis(exp_mu_dzm, j+1, axis=0)
+                rt_next = jnp.take_along_axis(rt_par_j_precalc, j, axis=0) \
+                    + rt_par_j * jnp.take_along_axis(exp_mu_dzm, j+1, axis=0)
+                tl_par_j = thl_next * jnp.take_along_axis(exner, j, axis=0)
                 rsatl_par_j = sat_mixrat_liq(
-                    jnp.take_along_axis(p_in_Pa, j, axis=1), tl_par_j, saturation_formula,
+                    jnp.take_along_axis(p_in_Pa, j, axis=0), tl_par_j, saturation_formula,
                 )
                 tl_par_j_sqd = tl_par_j**2
                 s_par_j = (rt_next - rsatl_par_j) * tl_par_j_sqd \
                     / (tl_par_j_sqd + Lv2_coef * rsatl_par_j)
                 rc_par_j = jnp.maximum(s_par_j, zero_threshold)
-                thv_par_j = thl_next + ep1 * jnp.take_along_axis(thv_ds, j, axis=1) * rt_next + jnp.take_along_axis(Lv_coef, j, axis=1) * rc_par_j
-                dCAPE_dz_j = jnp.take_along_axis(grav_on_thvm, j, axis=1) \
-                    * (thv_par_j - jnp.take_along_axis(thvm, j, axis=1))
-                CAPE_incr = one_half * (dCAPE_dz_j + dCAPE_dz_j_plus_1) * jnp.take_along_axis(dzm, j+1, axis=1)
+                thv_par_j = thl_next + ep1 * jnp.take_along_axis(thv_ds, j, axis=0) * rt_next + jnp.take_along_axis(Lv_coef, j, axis=0) * rc_par_j
+                dCAPE_dz_j = jnp.take_along_axis(grav_on_thvm, j, axis=0) \
+                    * (thv_par_j - jnp.take_along_axis(thvm, j, axis=0))
+                CAPE_incr = one_half * (dCAPE_dz_j + dCAPE_dz_j_plus_1) * jnp.take_along_axis(dzm, j+1, axis=0)
                 stops = active & (tke - CAPE_incr <= zero)
                 passes = active & ~stops
                 return (
@@ -889,11 +902,15 @@ def compute_mixing_length(
             """Skip an inactive eight-offset block, or return the carry after its downward steps."""
             def advance(s):
                 """Scan eight downward offsets from start and return the final parcel carry."""
-                return jax.lax.scan(jax.checkpoint(downward_layer, prevent_cse=False),
-                                    s, start + jnp.arange(8))[0]
+                return jax.lax.scan(
+                    jax.checkpoint(downward_layer, prevent_cse=False),
+                    s, start + jnp.arange(8), unroll=VERTICAL_UNROLL,
+                )[0]
             return jax.lax.cond(state[-1], advance, lambda s: s, state), None
 
-        final, _ = jax.lax.scan(offset_block, initial, jnp.arange(2, nzt, 8))
+        final, _ = jax.lax.scan(
+            offset_block, initial, jnp.arange(2, nzt, 8), unroll=VERTICAL_UNROLL,
+        )
         return final[:-1]
 
     if ngrdcol > 4 and jax.default_backend() == "cpu":
@@ -902,14 +919,14 @@ def compute_mixing_length(
         padding = groups * launch_block - (nzt - 1)
 
         def pack_launches(a):
-            """Pad column/launch data and return it as (group, column, launch-within-group)."""
-            return jnp.pad(a, ((0, 0), (0, padding))).reshape(
-                a.shape[0], groups, launch_block).transpose(1, 0, 2)
+            """Pad column/launch data and return it as (group, launch-within-group, column)."""
+            return jnp.pad(a, ((0, padding), (0, 0))).reshape(
+                groups, launch_block, a.shape[-1])
 
         grouped = jax.tree.map(pack_launches, (k, initial))
         final = jax.lax.map(jax.checkpoint(downward_launch_group, prevent_cse=False), grouped)
-        final = jax.tree.map(lambda a: a.transpose(1, 0, 2).reshape(
-            ngrdcol, groups * launch_block)[:, :nzt-1], final)
+        final = jax.tree.map(lambda a: a.reshape(
+            groups * launch_block, ngrdcol)[:nzt-1], final)
     else:
         final = downward_launch_group((k, initial))
     _, _, _, _, _, j_last, exhausted, j, tke_exit, dCAPE_next, dCAPE_j = final
@@ -917,47 +934,47 @@ def compute_mixing_length(
     linear = jnp.abs(dCAPE_diff) * two <= jnp.abs(dCAPE_j + dCAPE_next) * eps
     invrs_dCAPE_diff = one / jnp.where(exhausted & ~linear, dCAPE_diff, one)
     frac_linear = tke_exit / jnp.where(exhausted & linear, dCAPE_j, one)
-    discriminant = dCAPE_next**2 + two * tke_exit * jnp.take_along_axis(invrs_dzm, j+1, axis=1) * dCAPE_diff
+    discriminant = dCAPE_next**2 + two * tke_exit * jnp.take_along_axis(invrs_dzm, j+1, axis=0) * dCAPE_diff
     frac_quadratic = (-dCAPE_next + sqrt_clipped(discriminant)) \
-        * invrs_dCAPE_diff * jnp.take_along_axis(dzm, j+1, axis=1)
+        * invrs_dCAPE_diff * jnp.take_along_axis(dzm, j+1, axis=0)
     frac_exhausted = jnp.where(exhausted, jnp.where(linear, frac_linear, frac_quadratic), zero)
-    full_length = zlmin + zt[:, 1:] - jnp.take_along_axis(zt, j_last, axis=1) + frac_exhausted
-    frac_first = sqrt_clipped(two * tke_i[:, 1:] * dzm[:, 1:nzt] * dCAPE_dz_1) \
+    full_length = zlmin + zt[1:] - jnp.take_along_axis(zt, j_last, axis=0) + frac_exhausted
+    frac_first = sqrt_clipped(two * tke_i[1:] * dzm[1:nzt] * dCAPE_dz_1) \
         / jnp.where(dCAPE_dz_1 != zero, dCAPE_dz_1, one)
-    values = jnp.where(tke_i[:, 1:] - CAPE_incr_1 > zero, full_length, zlmin + frac_first)
+    values = jnp.where(tke_i[1:] - CAPE_incr_1 > zero, full_length, zlmin + frac_first)
     # Extend downward endpoints from higher launches, starting at the top lid.
-    parcel_bottom = zt[:, 1:] - values
+    parcel_bottom = zt[1:] - values
     previous_bottom = jnp.minimum.accumulate(
-        jnp.concatenate((zt[:, -1:], parcel_bottom[:, ::-1]), axis=1), axis=1,
-    )[:, :-1][:, ::-1]
-    values = jnp.where(parcel_bottom > previous_bottom, zt[:, 1:] - previous_bottom, values)
-    Lscale_down = jnp.concatenate((Lscale_down[:, :1], values), axis=1)
+        jnp.concatenate((zt[-1:], parcel_bottom[::-1]), axis=0), axis=0,
+    )[:-1][::-1]
+    values = jnp.where(parcel_bottom > previous_bottom, zt[1:] - previous_bottom, values)
+    Lscale_down = jnp.concatenate((Lscale_down[:1], values), axis=0)
 
     # ---------------- Final Lscale Calculation ----------------
 
     # Make lminh linear from lmin at the bottom to zero at 500 m altitude.
     if l_implemented:
         # Within a host model, measure height above ground.
-        lminh = jnp.maximum(zero_threshold, Lscale_sfclyr_depth - (zt - gr.zm[:, gr.k_lb_zm, None])) \
-            * lmin[..., None] * invrs_Lscale_sfclyr_depth
+        lminh = jnp.maximum(zero_threshold, Lscale_sfclyr_depth - (zt - gr.zm[gr.k_lb_zm])) \
+            * lmin * invrs_Lscale_sfclyr_depth
     else:
         # In standalone mode, measure height above mean sea level.
-        lminh = jnp.maximum(zero_threshold, Lscale_sfclyr_depth - zt) * lmin[..., None] * invrs_Lscale_sfclyr_depth
+        lminh = jnp.maximum(zero_threshold, Lscale_sfclyr_depth - zt) * lmin * invrs_Lscale_sfclyr_depth
     Lscale_up = jnp.maximum(lminh, Lscale_up)
     Lscale_down = jnp.maximum(lminh, Lscale_down)
     # A geometric mean becomes small if either directional length is small.
     Lscale = jnp.sqrt(Lscale_up * Lscale_down)
-    Lscale = Lscale.at[:, -1].set(Lscale[:, -2])
+    Lscale = Lscale.at[-1].set(Lscale[-2])
     # Allow the host model to take over deep convection (Larson, 13 Feb 2008).
-    Lscale = jnp.minimum(Lscale, Lscale_max[:, None])
-    Lscale, Lscale_up, Lscale_down = Lscale[:, ::step], Lscale_up[:, ::step], Lscale_down[:, ::step]
+    Lscale = jnp.minimum(Lscale, Lscale_max)
+    Lscale, Lscale_up, Lscale_down = Lscale[::step], Lscale_up[::step], Lscale_down[::step]
 
     # Ensure that no Lscale values are NaN. Keep the JAX finite predicate
     # per column; the source array dump runs only at the host I/O boundary.
     if clubb_at_least_debug_level(1):
-        invalid_length = (~jnp.all(jnp.isfinite(Lscale), axis=1)
-                          | ~jnp.all(jnp.isfinite(Lscale_up), axis=1)
-                          | ~jnp.all(jnp.isfinite(Lscale_down), axis=1))
+        invalid_length = (~jnp.all(jnp.isfinite(Lscale), axis=0)
+                          | ~jnp.all(jnp.isfinite(Lscale_up), axis=0)
+                          | ~jnp.all(jnp.isfinite(Lscale_down), axis=0))
         err_info = err_info.set_fatal(mask=invalid_length)
         def print_length_errors(info, inputs, outputs):
             """Print source nonfinite-field messages and full bad-column arrays on the host."""
@@ -965,24 +982,24 @@ def compute_mixing_length(
             from clubb_jax.src.CLUBB_core.numerical_check import length_check
             with np.printoptions(threshold=np.inf):
                 for i in range(ngrdcol):
-                    length_check(outputs["Lscale"][i], outputs["Lscale_up"][i], outputs["Lscale_down"][i])
+                    length_check(outputs["Lscale"][:, i], outputs["Lscale_up"][:, i], outputs["Lscale_down"][:, i])
                     if info.err_code[i] != CLUBB_FATAL_ERROR:
                         continue
                     print(info.column_error_header_host(i), file=sys.stderr)
                     print("Errors in compute_mixing_length subroutine in grid column ", i+1, file=sys.stderr)
                     print("Intent(in)", file=sys.stderr)
                     for name in ("thvm", "thlm", "rtm", "em", "exner", "p_in_Pa", "thv_ds"):
-                        print(name + " = ", inputs[name][i, :], file=sys.stderr)
+                        print(name + " = ", inputs[name][:, i], file=sys.stderr)
                     print("Intent(out)", file=sys.stderr)
                     for name in ("Lscale", "Lscale_up", "Lscale_down"):
-                        print(name + " = ", outputs[name][i, :], file=sys.stderr)
+                        print(name + " = ", outputs[name][:, i], file=sys.stderr)
         jax.lax.cond(
             err_info.any_fatal(),
             lambda _: jax.debug.callback(
                 print_length_errors, err_info,
-                {"thvm": thvm[:, ::step], "thlm": thlm[:, ::step],
-                 "rtm": rtm[:, ::step], "em": em, "exner": exner[:, ::step],
-                 "p_in_Pa": p_in_Pa[:, ::step], "thv_ds": thv_ds[:, ::step]},
+                {"thvm": thvm[::step], "thlm": thlm[::step],
+                 "rtm": rtm[::step], "em": em, "exner": exner[::step],
+                 "p_in_Pa": p_in_Pa[::step], "thv_ds": thv_ds[::step]},
                 {"Lscale": Lscale, "Lscale_up": Lscale_up, "Lscale_down": Lscale_down},
                 ordered=True,
             ),
@@ -1010,6 +1027,9 @@ def calc_Lscale_directly(
     and downward lengths [m], updating stats and err_info.
     If source constant l_avg_Lscale is enabled, compute perturbed launches
     before the mean launch so the directional outputs describe the mean.
+
+    Vertical fields and returned profiles have JAX axes (level, column).
+    The tunable parameter table has axes (parameter, column).
 
     Fortran declarations (calc_Lscale_directly in src/CLUBB_core/mixing_length.F90):
 
@@ -1079,8 +1099,8 @@ def calc_Lscale_directly(
                           file=sys.stderr), ordered=True,
         )
         err_info = err_info.set_fatal()
-        return (err_info, jnp.zeros((ngrdcol, nzt)), jnp.zeros((ngrdcol, nzt)),
-                jnp.zeros((ngrdcol, nzt)), stats)
+        return (err_info, jnp.zeros((nzt, ngrdcol)), jnp.zeros((nzt, ngrdcol)),
+                jnp.zeros((nzt, ngrdcol)), stats)
     if clubb_at_least_debug_level(0):
         if l_Lscale_plume_centered and not l_avg_Lscale:
             # l_Lscale_plume_centered requires l_avg_Lscale.
@@ -1092,15 +1112,15 @@ def calc_Lscale_directly(
                 err_info, ordered=True,
             )
             err_info = err_info.set_fatal()
-            return (err_info, jnp.zeros((ngrdcol, nzt)), jnp.zeros((ngrdcol, nzt)),
-                    jnp.zeros((ngrdcol, nzt)), stats)
+            return (err_info, jnp.zeros((nzt, ngrdcol)), jnp.zeros((nzt, ngrdcol)),
+                    jnp.zeros((nzt, ngrdcol)), stats)
 
     if l_avg_Lscale and not l_Lscale_plume_centered:
         # Call compute length twice with perturbed rtm/thlm before the mean call.
         sign_rtpthlp_zt = jnp.where(rtpthlp_zt >= zero, one, -one)
-        rtm_pert_1 = rtm + clubb_params[:, iLscale_pert_coef, None] * jnp.sqrt(jnp.maximum(rtp2_zt, rt_tol**2))
-        thlm_pert_1 = thlm + sign_rtpthlp_zt * clubb_params[:, iLscale_pert_coef, None] * jnp.sqrt(jnp.maximum(thlp2_zt, thl_tol**2))
-        mu_pert_1 = clubb_params[:, iLscale_mu_entrain] / clubb_params[:, iLscale_mu_coef]
+        rtm_pert_1 = rtm + clubb_params[iLscale_pert_coef] * jnp.sqrt(jnp.maximum(rtp2_zt, rt_tol**2))
+        thlm_pert_1 = thlm + sign_rtpthlp_zt * clubb_params[iLscale_pert_coef] * jnp.sqrt(jnp.maximum(thlp2_zt, thl_tol**2))
+        mu_pert_1 = clubb_params[iLscale_mu_entrain] / clubb_params[iLscale_mu_coef]
         err_info, Lscale_pert_1, Lscale_up, Lscale_down = compute_mixing_length(
             nzm, nzt, ngrdcol, gr, thvm, thlm_pert_1,  # In
             rtm_pert_1, em, Lscale_max, p_in_Pa,  # In
@@ -1108,9 +1128,9 @@ def calc_Lscale_directly(
             saturation_formula, l_implemented,  # In
             err_info,  # InOut
         )
-        rtm_pert_2 = rtm - clubb_params[:, iLscale_pert_coef, None] * jnp.sqrt(jnp.maximum(rtp2_zt, rt_tol**2))
-        thlm_pert_2 = thlm - sign_rtpthlp_zt * clubb_params[:, iLscale_pert_coef, None] * jnp.sqrt(jnp.maximum(thlp2_zt, thl_tol**2))
-        mu_pert_2 = clubb_params[:, iLscale_mu_entrain] * clubb_params[:, iLscale_mu_coef]
+        rtm_pert_2 = rtm - clubb_params[iLscale_pert_coef] * jnp.sqrt(jnp.maximum(rtp2_zt, rt_tol**2))
+        thlm_pert_2 = thlm - sign_rtpthlp_zt * clubb_params[iLscale_pert_coef] * jnp.sqrt(jnp.maximum(thlp2_zt, thl_tol**2))
+        mu_pert_2 = clubb_params[iLscale_mu_entrain] * clubb_params[iLscale_mu_coef]
         err_info, Lscale_pert_2, Lscale_up, Lscale_down = compute_mixing_length(
             nzm, nzt, ngrdcol, gr, thvm, thlm_pert_2,  # In
             rtm_pert_2, em, Lscale_max, p_in_Pa,  # In
@@ -1121,7 +1141,7 @@ def calc_Lscale_directly(
     elif l_avg_Lscale and l_Lscale_plume_centered:
         # Take values of thl/rt from the wetter/drier PDF plume respectively.
         sign_rtpthlp_zt = jnp.where(rtpthlp_zt >= zero, one, -one)
-        Lscale_pert_coef = clubb_params[:, iLscale_pert_coef, None]
+        Lscale_pert_coef = clubb_params[iLscale_pert_coef]
         first_wetter = pdf_params.rt_1 > pdf_params.rt_2
         rtm_pert_pos_rt = jnp.where(first_wetter,
             pdf_params.rt_1 + Lscale_pert_coef * jnp.sqrt(jnp.maximum(pdf_params.varnce_rt_1, rt_tol**2)),
@@ -1135,8 +1155,8 @@ def calc_Lscale_directly(
         rtm_pert_neg_rt = jnp.where(first_wetter,
             pdf_params.rt_2 - Lscale_pert_coef * jnp.sqrt(jnp.maximum(pdf_params.varnce_rt_2, rt_tol**2)),
             pdf_params.rt_1 - Lscale_pert_coef * jnp.sqrt(jnp.maximum(pdf_params.varnce_rt_1, rt_tol**2)))
-        mu_pert_pos_rt = clubb_params[:, iLscale_mu_entrain] / clubb_params[:, iLscale_mu_coef]
-        mu_pert_neg_rt = clubb_params[:, iLscale_mu_entrain] * clubb_params[:, iLscale_mu_coef]
+        mu_pert_pos_rt = clubb_params[iLscale_mu_entrain] / clubb_params[iLscale_mu_coef]
+        mu_pert_neg_rt = clubb_params[iLscale_mu_entrain] * clubb_params[iLscale_mu_coef]
         err_info, Lscale_pert_1, Lscale_up, Lscale_down = compute_mixing_length(
             nzm, nzt, ngrdcol, gr, thvm, thlm_pert_pos_rt,  # In
             rtm_pert_pos_rt, em, Lscale_max, p_in_Pa,  # In
@@ -1152,8 +1172,8 @@ def calc_Lscale_directly(
             err_info,  # InOut
         )
     else:
-        Lscale_pert_1 = jnp.full((ngrdcol, nzt), unused_var)  # Undefined
-        Lscale_pert_2 = jnp.full((ngrdcol, nzt), unused_var)  # Undefined
+        Lscale_pert_1 = jnp.full((nzt, ngrdcol), unused_var)  # Undefined
+        Lscale_pert_2 = jnp.full((nzt, ngrdcol), unused_var)  # Undefined
 
     def accumulate_stats(stats):
         """Collect this diagnostic block only on sampled timesteps."""
@@ -1170,10 +1190,10 @@ def calc_Lscale_directly(
         err_info, Lscale, Lscale_up, Lscale_down = compute_coherent_mixing_length(
             nzm, nzt, ngrdcol, gr, thvm, thlm,  # In
             rtm, pdf_params, em, Lscale_max, p_in_Pa,  # In
-            exner, thv_ds_zt, clubb_params[:, iLscale_mu_entrain],  # In
-            clubb_params[:, iLscale_tke_multiplier],  # In
-            clubb_params[:, iLscale_pdf_launch_frac],  # In
-            clubb_params[:, iLscale_up_weight],  # In
+            exner, thv_ds_zt, clubb_params[iLscale_mu_entrain],  # In
+            clubb_params[iLscale_tke_multiplier],  # In
+            clubb_params[iLscale_pdf_launch_frac],  # In
+            clubb_params[iLscale_up_weight],  # In
             lmin, l_implemented,  # In
             err_info,  # InOut
         )
@@ -1181,7 +1201,7 @@ def calc_Lscale_directly(
         err_info, Lscale, Lscale_up, Lscale_down = compute_mixing_length(
             nzm, nzt, ngrdcol, gr, thvm, thlm,  # In
             rtm, em, Lscale_max, p_in_Pa,  # In
-            exner, thv_ds_zt, clubb_params[:, iLscale_mu_entrain], lmin,  # In
+            exner, thv_ds_zt, clubb_params[iLscale_mu_entrain], lmin,  # In
             saturation_formula, l_implemented,  # In
             err_info,  # InOut
         )
@@ -1191,9 +1211,9 @@ def calc_Lscale_directly(
                           file=sys.stderr), ordered=True,
         )
         err_info = err_info.set_fatal()
-        Lscale = jnp.zeros((ngrdcol, nzt))
-        Lscale_up = jnp.zeros((ngrdcol, nzt))
-        Lscale_down = jnp.zeros((ngrdcol, nzt))
+        Lscale = jnp.zeros((nzt, ngrdcol))
+        Lscale_up = jnp.zeros((nzt, ngrdcol))
+        Lscale_down = jnp.zeros((nzt, ngrdcol))
 
     if l_avg_Lscale:
         if l_Lscale_plume_centered:
@@ -1233,6 +1253,9 @@ def diagnose_Lscale_from_tau(
           invrs_tau_N2_iso, invrs_tau_wp2_zm, invrs_tau_xp2_zm,
           invrs_tau_wp3_zm, invrs_tau_wp3_zt, invrs_tau_wpxp_zm, tau_max_zm,
           tau_max_zt, tau_zm, tau_zt, Lscale, Lscale_up, Lscale_down, stats)
+
+    Vertical fields and returned profiles have JAX axes (level, column).
+    The tunable parameter table has axes (parameter, column).
 
     Fortran declarations (diagnose_Lscale_from_tau in src/CLUBB_core/mixing_length.F90):
 
@@ -1312,9 +1335,9 @@ def diagnose_Lscale_from_tau(
 
     # Error in grid column i -> set ith entry to clubb_fatal_error
     lowest_zm_below_ground = (
-        gr.zm[:, gr.k_lb_zm]
+        gr.zm[gr.k_lb_zm]
         - sfc_elevation
-        + clubb_params[:, iz_displace]
+        + clubb_params[iz_displace]
         < eps
     )
     err_info = err_info.set_fatal(mask=lowest_zm_below_ground)
@@ -1356,15 +1379,15 @@ def diagnose_Lscale_from_tau(
         ustar = jnp.maximum(tmp_calc_ngrdcol, ufmin)
 
     invrs_tau_bkgnd = (
-        clubb_params[:, iC_invrs_tau_bkgnd][:, None] / tau_const
-        + jnp.zeros((ngrdcol, nzm))
+        clubb_params[iC_invrs_tau_bkgnd] / tau_const
+        + jnp.zeros((nzm, ngrdcol))
     )
 
     norm_ddzt_umvm = sqrt_clipped(ddzt_umvm_sqd)
     smooth_norm_ddzt_umvm = zm2zt2zm(nzm, nzt, ngrdcol, gr, norm_ddzt_umvm)
 
     invrs_tau_shear_smooth = (
-        clubb_params[:, iC_invrs_tau_shear][:, None] * smooth_norm_ddzt_umvm
+        clubb_params[iC_invrs_tau_shear] * smooth_norm_ddzt_umvm
     )
 
     # Enforce that invrs_tau_shear is positive.
@@ -1375,15 +1398,15 @@ def diagnose_Lscale_from_tau(
 
     z_eff = (
         gr.zm
-        - sfc_elevation[:, None]
-        + clubb_params[:, iz_displace][:, None]
+        - sfc_elevation
+        + clubb_params[iz_displace]
     )
     # Fatal ground-level columns still pass through traced arithmetic; guard
     # the denominator shared by the surface and E3SM inverse-time terms.
     z_eff = jnp.where(jnp.abs(z_eff) < eps, eps, z_eff)
     invrs_tau_sfc = (
-        clubb_params[:, iC_invrs_tau_sfc][:, None]
-        * (ustar[:, None] / vonk)
+        clubb_params[iC_invrs_tau_sfc]
+        * (ustar / vonk)
         / z_eff
     )
     # C_invrs_tau_sfc * ( wp2 / vonk /ustar ) / ( gr%zm(1,:) -sfc_elevation + z_displace )
@@ -1418,7 +1441,7 @@ def diagnose_Lscale_from_tau(
         )
 
     brunt_freq_out_cloud = jnp.where(
-        gr.zm < clubb_params[:, ialtitude_threshold][:, None],
+        gr.zm < clubb_params[ialtitude_threshold],
         zero,
         brunt_freq_out_cloud,
     )
@@ -1439,26 +1462,26 @@ def diagnose_Lscale_from_tau(
     invrs_tau_N2_iso = (
         invrs_tau_bkgnd
         + invrs_tau_shear
-        + clubb_params[:, iC_invrs_tau_N2_wp2][:, None] * brunt_freq_pos
+        + clubb_params[iC_invrs_tau_N2_wp2] * brunt_freq_pos
     )
 
     invrs_tau_wp2_zm = (
         invrs_tau_no_N2_zm
-        + clubb_params[:, iC_invrs_tau_N2][:, None] * brunt_freq_pos
-        + clubb_params[:, iC_invrs_tau_N2_wp2][:, None] * brunt_freq_out_cloud
+        + clubb_params[iC_invrs_tau_N2] * brunt_freq_pos
+        + clubb_params[iC_invrs_tau_N2_wp2] * brunt_freq_out_cloud
     )
 
     invrs_tau_zm = (
         invrs_tau_no_N2_zm
-        + clubb_params[:, iC_invrs_tau_N2][:, None] * brunt_freq_pos
+        + clubb_params[iC_invrs_tau_N2] * brunt_freq_pos
     )
 
     if l_e3sm_config:
         invrs_tau_zm = one_half * invrs_tau_zm
         invrs_tau_xp2_zm = (
             invrs_tau_no_N2_zm
-            + clubb_params[:, iC_invrs_tau_N2_xp2][:, None] * brunt_freq_pos
-            + clubb_params[:, iC_invrs_tau_sfc][:, None]
+            + clubb_params[iC_invrs_tau_N2_xp2] * brunt_freq_pos
+            + clubb_params[iC_invrs_tau_sfc]
             * two
             * sqrt_clipped(em)
             / z_eff
@@ -1491,30 +1514,30 @@ def diagnose_Lscale_from_tau(
             )
         invrs_tau_wpxp_zm = (
             two * invrs_tau_zm
-            + clubb_params[:, iC_invrs_tau_N2_wpxp][:, None]
+            + clubb_params[iC_invrs_tau_N2_wpxp]
             * brunt_freq_out_cloud
         )
     else:
         # l_e3sm_config = false
         invrs_tau_xp2_zm = (
             invrs_tau_no_N2_zm
-            + clubb_params[:, iC_invrs_tau_N2][:, None] * brunt_freq_pos
-            + clubb_params[:, iC_invrs_tau_N2_xp2][:, None] * brunt_freq_out_cloud
+            + clubb_params[iC_invrs_tau_N2] * brunt_freq_pos
+            + clubb_params[iC_invrs_tau_N2_xp2] * brunt_freq_out_cloud
         )
         ice_supersat_frac_zm = zt2zm(
             nzm, nzt, ngrdcol, gr, ice_supersat_frac, zero_threshold,
         )
         invrs_tau_wpxp_zm = (
             invrs_tau_no_N2_zm
-            + clubb_params[:, iC_invrs_tau_N2][:, None] * brunt_freq_pos
-            + clubb_params[:, iC_invrs_tau_N2_wpxp][:, None]
+            + clubb_params[iC_invrs_tau_N2] * brunt_freq_pos
+            + clubb_params[iC_invrs_tau_N2_wpxp]
             * brunt_freq_out_cloud
         )
 
     if l_smooth_Heaviside_tau_wpxp:
         bvf_thresh = (
             brunt_vaisala_freq_sqd_smth
-            / clubb_params[:, iC_invrs_tau_wpxp_N2_thresh][:, None]
+            / clubb_params[iC_invrs_tau_wpxp_N2_thresh]
             - one
         )
         H_invrs_tau_wpxp_N2 = smooth_heaviside_peskin(
@@ -1525,34 +1548,34 @@ def diagnose_Lscale_from_tau(
         # l_smooth_Heaviside_tau_wpxp = .false.
         H_invrs_tau_wpxp_N2 = jnp.where(
             brunt_vaisala_freq_sqd_smth
-            > clubb_params[:, iC_invrs_tau_wpxp_N2_thresh][:, None],
+            > clubb_params[iC_invrs_tau_wpxp_N2_thresh],
             one,
             zero,
         )
 
     if l_smooth_min_max:
-        tmp_calc = clubb_params[:, iC_invrs_tau_wpxp_Ri, None] \
-            * Ri_zm**clubb_params[:, iwpxp_Ri_exp, None]
+        tmp_calc = clubb_params[iC_invrs_tau_wpxp_Ri] \
+            * Ri_zm**clubb_params[iwpxp_Ri_exp]
         Ri_zm_smooth = smooth_min(nzm, ngrdcol, tmp_calc,
                                  12.0, 12.0 * min_max_smth_mag)
         invrs_tau_wpxp_zm = jnp.where(
-            gr.zm > clubb_params[:, ialtitude_threshold, None],
+            gr.zm > clubb_params[ialtitude_threshold],
             invrs_tau_wpxp_zm * (one + H_invrs_tau_wpxp_N2 * Ri_zm_smooth), invrs_tau_wpxp_zm)
     else:
         # Choose a zero boundary derivative for a clipped nonpositive Ri.
         # Guard the base before the power, including differentiation of its exponent.
         Ri_positive = Ri_zm > zero
         Ri_power = jnp.where(Ri_positive,
-            jnp.where(Ri_positive, Ri_zm, one)**clubb_params[:, iwpxp_Ri_exp, None],
-            jnp.where(clubb_params[:, iwpxp_Ri_exp, None] == zero, one, zero))
+            jnp.where(Ri_positive, Ri_zm, one)**clubb_params[iwpxp_Ri_exp],
+            jnp.where(clubb_params[iwpxp_Ri_exp] == zero, one, zero))
         invrs_tau_wpxp_zm = jnp.where(
-            gr.zm > clubb_params[:, ialtitude_threshold][:, None],
+            gr.zm > clubb_params[ialtitude_threshold],
             invrs_tau_wpxp_zm
             * (
                 one
                 + H_invrs_tau_wpxp_N2
                 * jnp.minimum(
-                    clubb_params[:, iC_invrs_tau_wpxp_Ri][:, None]
+                    clubb_params[iC_invrs_tau_wpxp_Ri]
                     * Ri_power,
                     12.0,
                 )
@@ -1562,7 +1585,7 @@ def diagnose_Lscale_from_tau(
 
     invrs_tau_wp3_zm = (
         invrs_tau_wp2_zm
-        + clubb_params[:, iC_invrs_tau_N2_clear_wp3][:, None]
+        + clubb_params[iC_invrs_tau_N2_clear_wp3]
         * brunt_freq_out_cloud
     )
 
@@ -1570,11 +1593,11 @@ def diagnose_Lscale_from_tau(
     # which depends of the value of Lscale_max.
     if l_smooth_min_max:
         em_clipped = smooth_max(nzm, ngrdcol, em, em_min, min_max_smth_mag)
-        tau_max_zt = Lscale_max[:, None] / jnp.sqrt(em_zt)
-        tau_max_zm = Lscale_max[:, None] / jnp.sqrt(em_clipped)
+        tau_max_zt = Lscale_max / jnp.sqrt(em_zt)
+        tau_max_zm = Lscale_max / jnp.sqrt(em_clipped)
     else:
-        tau_max_zt = Lscale_max[:, None] / jnp.sqrt(em_zt)
-        tau_max_zm = Lscale_max[:, None] / jnp.sqrt(jnp.maximum(em, em_min))
+        tau_max_zt = Lscale_max / jnp.sqrt(em_zt)
+        tau_max_zm = Lscale_max / jnp.sqrt(jnp.maximum(em, em_min))
 
     if l_smooth_min_max:
         tau_zm_unclipped = one / invrs_tau_zm
@@ -1595,8 +1618,8 @@ def diagnose_Lscale_from_tau(
 
     # Lscale_up and Lscale_down aren't calculated with this option. They are
     # set to 0 for stats output.
-    Lscale_up = jnp.zeros((ngrdcol, nzt))
-    Lscale_down = jnp.zeros((ngrdcol, nzt))
+    Lscale_up = jnp.zeros((nzt, ngrdcol))
+    Lscale_down = jnp.zeros((nzt, ngrdcol))
 
     return (
         err_info,
@@ -1659,15 +1682,19 @@ def compute_coherent_mixing_length(
       <= 0.01, then freeze that launch, even within a partially active block.
       Each carry holds parcel thl/rt, previous buoyancy/work/barrier, live masks,
       raw travel distances, crossing/arrival sums, and a group-activity flag.
-      CPU batches of at least five columns default to eight-launch groups for
-      forward speed; smaller batches and GPUs evaluate all launches together.
-      The COHERENT_* module constants set this layout.
+      CPU batches of at least five columns use groups of eight launch levels.
+      Other batches evaluate the first offset across all launches. If the
+      surviving launches fit within 16 adjacent levels, subsequent offsets
+      use that interval. Wider spans retain the full set of launch levels.
+      The COHERENT_* module constants set the group and offset widths.
 
-      Grouped scans skip inactive layers and blocks. Ungrouped scans check only
-      block boundaries to avoid per-layer synchronization. Forward working state
-      is O(columns*levels); checkpoints trade recomputation for a smaller reverse
-      tape. CPU aggregation follows the source recurrence; GPU prefix sums and
-      launch grouping change floating-point addition order.
+      Grouped scans skip inactive layers and blocks. The full-grid path checks
+      activity at offset-block boundaries. The forward working state grows
+      linearly with columns and levels. Reverse differentiation recomputes
+      checkpointed blocks. CPU aggregation follows the source recurrence.
+      GPU prefix sums and launch grouping change floating-point addition order.
+
+    Vertical fields and returned profiles have JAX axes (level, column).
 
     Fortran declarations (compute_coherent_mixing_length in src/CLUBB_core/mixing_length.F90):
 
@@ -1731,18 +1758,18 @@ def compute_coherent_mixing_length(
 
     # Index adaptation: operate in physical bottom-to-top order on either grid.
     step = gr.grid_dir_indx
-    coherence_energy = coherence_energy[:, ::step]
-    thvm = thvm[:, ::step]
-    thlm = thlm[:, ::step]
-    rtm = rtm[:, ::step]
-    p_in_Pa = p_in_Pa[:, ::step]
-    exner = exner[:, ::step]
-    thv_ds = thv_ds[:, ::step]
-    zt = gr.zt[:, ::step]
+    coherence_energy = coherence_energy[::step]
+    thvm = thvm[::step]
+    thlm = thlm[::step]
+    rtm = rtm[::step]
+    p_in_Pa = p_in_Pa[::step]
+    exner = exner[::step]
+    thv_ds = thv_ds[::step]
+    zt = gr.zt[::step]
 
     # Precompute the inverse-square energy scale and buoyancy coefficients.
     # The inverse-square launch distribution has mean energy equal to this scale.
-    coherence_energy = jnp.maximum(coherence_energy, zero) * Lscale_tke_multiplier[:, None]
+    coherence_energy = jnp.maximum(coherence_energy, zero) * Lscale_tke_multiplier
     # These coefficients reconstruct parcel thv and scale its buoyancy.
     grav_coef = grav / thvm
     vapor_coef = ep1 * thv_ds
@@ -1750,7 +1777,7 @@ def compute_coherent_mixing_length(
     # Zero-energy launches do not enter the path integral. Safe operands prevent
     # their inactive 0/0 derivative from poisoning the other launch gradients.
     energy_safe = jnp.where(coherence_energy > zero, coherence_energy, one)
-    k = jnp.arange(nzt)[None, :]
+    k = jnp.arange(nzt)[:, None]
 
     cpu_backend = jax.default_backend() == "cpu"
     launch_group_size = COHERENT_CPU_LAUNCH_GROUP_SIZE if cpu_backend else COHERENT_GPU_LAUNCH_GROUP_SIZE
@@ -1763,35 +1790,35 @@ def compute_coherent_mixing_length(
 
     # JAX layout adapter: zero padding disables incomplete launch groups.
     def pack_launches(a):
-        """Pad column/launch data and return it as (group, column, launch-within-group)."""
-        return jnp.pad(a, ((0, 0), (0, padding))).reshape(
-            a.shape[0], groups, launch_block).transpose(1, 0, 2)
+        """Pad column/launch data and return it as (group, launch-within-group, column)."""
+        return jnp.pad(a, ((0, padding), (0, 0))).reshape(
+            groups, launch_block, a.shape[-1])
 
     # The coherence-average mode needs directional crossing sums. At each target,
     # its own local launch contributes unit arrival coherence, even at zero TKE.
     # JAX keeps these fixed-shape carries in all three compile-time modes.
-    crossed_length_up = jnp.zeros((ngrdcol, nzt))
-    crossed_length_down = jnp.zeros((ngrdcol, nzt))
-    arrival_coherence_up = jnp.ones((ngrdcol, nzt))
-    arrival_coherence_down = jnp.ones((ngrdcol, nzt))
+    crossed_length_up = jnp.zeros((nzt, ngrdcol))
+    crossed_length_down = jnp.zeros((nzt, ngrdcol))
+    arrival_coherence_up = jnp.ones((nzt, ngrdcol))
+    arrival_coherence_down = jnp.ones((nzt, ngrdcol))
 
     # -------------------- Upward calculation ---------------------
 
     # Precompute the upward entrainment update for every layer.
-    layer_depth = jnp.abs(zt[:, 1:] - zt[:, :-1])
+    layer_depth = jnp.abs(zt[1:] - zt[:-1])
     # Integrate entrainment analytically through a layer-linear environment.
-    retention = jnp.exp(-Lscale_mu_entrain[:, None] * layer_depth)
-    response = (one - retention) / (Lscale_mu_entrain[:, None] * layer_depth)
+    retention = jnp.exp(-Lscale_mu_entrain * layer_depth)
+    response = (one - retention) / (Lscale_mu_entrain * layer_depth)
     layer_retention = retention
-    thl_entrainment = thlm[:, 1:] - retention * thlm[:, :-1] \
-        - response * (thlm[:, 1:] - thlm[:, :-1])
-    rt_entrainment = rtm[:, 1:] - retention * rtm[:, :-1] \
-        - response * (rtm[:, 1:] - rtm[:, :-1])
+    thl_entrainment = thlm[1:] - retention * thlm[:-1] \
+        - response * (thlm[1:] - thlm[:-1])
+    rt_entrainment = rtm[1:] - retention * rtm[:-1] \
+        - response * (rtm[1:] - rtm[:-1])
 
     # Diagnose every upward launch state and buoyancy in parallel.
     # Blend toward PDF component 1 to define the upward launch state.
-    thl_launch = thlm + Lscale_pdf_launch_frac[:, None] * (pdf_params.thl_1[:, ::step] - thlm)
-    rt_launch = rtm + Lscale_pdf_launch_frac[:, None] * (pdf_params.rt_1[:, ::step] - rtm)
+    thl_launch = thlm + Lscale_pdf_launch_frac * (pdf_params.thl_1[::step] - thlm)
+    rt_launch = rtm + Lscale_pdf_launch_frac * (pdf_params.rt_1[::step] - rtm)
     # Saturation-adjust the launch state before diagnosing its buoyancy.
     liquid_temperature = thl_launch * exner
     saturation_rt = sat_mixrat_liq_flatau(p_in_Pa, liquid_temperature)
@@ -1803,10 +1830,102 @@ def compute_coherent_mixing_length(
     # With zero launch TKE, skip the path integral and apply the floor afterward.
     # Initialize the parcel state and path-integral trackers at launch.
     initial = (thl_launch, rt_launch, launch_buoyancy,
-               jnp.zeros((ngrdcol, nzt)), jnp.zeros((ngrdcol, nzt)),
-               coherence_energy > zero, jnp.zeros((ngrdcol, nzt)))
+               jnp.zeros((nzt, ngrdcol)), jnp.zeros((nzt, ngrdcol)),
+               coherence_energy > zero, jnp.zeros((nzt, ngrdcol)))
 
-    def upward_launch_group(accumulated, launch):
+    # All launches advance by the same offset. A complete launch group reads
+    # contiguous environmental levels, with the inactive end clamped to an
+    # interior level as in the indexed parcel loop.
+    full_launch_block = not use_launch_groups and nzt > 2
+    up_environment = (
+        thl_entrainment, rt_entrainment, layer_retention, exner[1:],
+        p_in_Pa[1:], grav_coef[1:], vapor_coef[1:], latent_coef[1:],
+        layer_depth,
+    )
+    if full_launch_block:
+        up_environment = tuple(
+            jnp.pad(field[:-1], ((0, nzt), (0, 0)), mode="edge") for field in up_environment
+        )
+
+    def at_layer(fields, first, indices):
+        """Select the environmental layer reached by each column and parcel launch."""
+        if full_launch_block:
+            return tuple(jax.lax.dynamic_slice_in_dim(
+                field, first, indices.shape[0], axis=0,
+            ) for field in fields)
+        return tuple(jnp.take_along_axis(field, indices, axis=0) for field in fields)
+
+    def continue_launches(group, k, state, energy, l_reached):
+        """Continue the parcel sweep over the levels that reached the second layer.
+
+        A narrow interval can include inactive launches. The parcel mask still
+        determines every contribution. A wider interval uses all launch levels.
+        """
+        active = jnp.any(l_reached & state[5], axis=1)
+        first = jnp.min(jnp.where(active, k[:, 0], nzt))
+        last = jnp.max(jnp.where(active, k[:, 0], -1))
+        width = COHERENT_TAIL_LAUNCH_WIDTH
+
+        def narrow(_):
+            start = jnp.minimum(first, nzt - width)
+
+            def at_launch(x):
+                return jax.lax.dynamic_slice_in_dim(x, start, width, axis=0)
+
+            accumulated, lengths = group(
+                state[7:9], jax.tree.map(at_launch, (k, state[:7], energy)), first_offset=2,
+            )
+            return accumulated, jax.lax.dynamic_update_slice_in_dim(state[6], lengths, start, axis=0)
+
+        def wide(_):
+            return group(state[7:9], (k, state[:7], energy), first_offset=2)
+
+        def continue_sweep(_):
+            return jax.lax.cond(last - first < width, narrow, wide, operand=None)
+
+        return jax.lax.cond(last >= 0, continue_sweep, lambda _: (state[7:9], state[6]), operand=None)
+
+    def advance_offsets(layer, initial, first_offset, stop, in_bounds):
+        """Advance parcels in order until no launch can reach another layer."""
+        advance_layer = jax.checkpoint(layer, prevent_cse=False)
+
+        def has_active(state, offset):
+            """Check both the coherence cutoff and the direction's grid boundary."""
+            return state[9] if use_launch_groups else jnp.any(state[5] & in_bounds(offset))
+
+        def offset_block(state, first):
+            """Skip blocks after the last active parcel stops."""
+            def advance(s):
+                """Advance one block, still testing each parcel at every layer."""
+                return jax.lax.scan(
+                    advance_layer, s, first + jnp.arange(offset_block_size), unroll=VERTICAL_UNROLL,
+                )[0]
+
+            return jax.lax.cond(has_active(state, first), advance, lambda s: s, state), None
+
+        # A launch-group checkpoint already bounds its layer tape. Without
+        # grouping, checkpoint blocks as well to retain only block boundaries.
+        scan_block = offset_block if use_launch_groups else jax.checkpoint(offset_block, prevent_cse=False)
+
+        def finish(state):
+            """Scan the remaining offsets in blocks."""
+            return jax.lax.scan(
+                scan_block, state, jnp.arange(next_offset, stop, offset_block_size), unroll=VERTICAL_UNROLL,
+            )[0]
+
+        # After continue_launches selects a launch interval, most parcels
+        # stop within a few layers. Avoid entering the long scan in that case.
+        if first_offset == 2:
+            next_offset = first_offset + 4  # known magic number
+            state, _ = jax.lax.scan(
+                advance_layer, initial, jnp.arange(first_offset, next_offset), unroll=VERTICAL_UNROLL,
+            )
+            return jax.lax.cond(has_active(state, next_offset), finish, lambda s: s, state)
+
+        next_offset = first_offset
+        return finish(initial)
+
+    def upward_launch_group(accumulated, launch, first_offset=1):
         """Track an upward launch batch and add its target contributions.
 
         Return updated (crossing-length, arrival-weight) sums and raw launch lengths
@@ -1829,35 +1948,42 @@ def compute_coherent_mixing_length(
 
             def advance(_):
                 """Return masked parcel, work, barrier, distance, and upward target-sum updates."""
+                (thl_env, rt_env, retention_j, exner_j, pressure_j,
+                 grav_j, vapor_j, latent_j, depth_j) = at_layer(up_environment, k[0, 0] + offset - 1, j - 1)
                 # Entrain layer-mean air into the parcel as it rises.
-                thl_next = jnp.take_along_axis(thl_entrainment, j-1, axis=1) \
-                    + jnp.take_along_axis(layer_retention, j-1, axis=1) * thl_parcel
-                rt_next = jnp.take_along_axis(rt_entrainment, j-1, axis=1) \
-                    + jnp.take_along_axis(layer_retention, j-1, axis=1) * rt_parcel
+                thl_next = thl_env + retention_j * thl_parcel
+                rt_next = rt_env + retention_j * rt_parcel
                 # Diagnose cloud liquid water for the parcel buoyancy calculation.
-                liquid_temperature = thl_next * jnp.take_along_axis(exner, j, axis=1)
-                saturation_rt = sat_mixrat_liq_flatau(jnp.take_along_axis(p_in_Pa, j, axis=1), liquid_temperature)
+                liquid_temperature = thl_next * exner_j
+                saturation_rt = sat_mixrat_liq_flatau(pressure_j, liquid_temperature)
                 liquid_temperature = liquid_temperature**2
                 rc_parcel = (rt_next - saturation_rt) * liquid_temperature \
                     / (liquid_temperature + liquid_coef * saturation_rt)
                 rc_parcel = jnp.maximum(rc_parcel, zero_threshold)
                 # Diagnose upward-oriented buoyancy: B = g*(thv_parcel/thvm - 1).
-                oriented_buoyancy = jnp.take_along_axis(grav_coef, j, axis=1) \
-                    * (thl_next + jnp.take_along_axis(vapor_coef, j, axis=1) * rt_next
-                       + jnp.take_along_axis(latent_coef, j, axis=1) * rc_parcel) - grav
+                oriented_buoyancy = grav_j \
+                    * (thl_next + vapor_j * rt_next
+                       + latent_j * rc_parcel) - grav
                 # Integrate buoyancy over the layer to update cumulative parcel work.
                 work = prev_work + one_half * (prev_buoyancy + oriented_buoyancy) \
-                    * jnp.take_along_axis(layer_depth, j-1, axis=1)
+                    * depth_j
                 # The barrier is the greatest energy deficit encountered along the path.
                 max_barrier = jnp.maximum(prev_barrier, -work)
                 # Integrate survival exactly for a barrier linear between these endpoints.
                 layer_coherence = energy_safe**2 / ((energy_safe + prev_barrier) * (energy_safe + max_barrier))
-                layer_length = jnp.where(active, layer_coherence * jnp.take_along_axis(layer_depth, j-1, axis=1), zero)
+                layer_length = jnp.where(active, layer_coherence * depth_j, zero)
                 endpoint_coherence = energy_safe**2 / (energy_safe + max_barrier)**2
-                # These sums reconstruct remaining reach without storing trajectories.
-                crossed = state[7].at[jnp.arange(ngrdcol)[:, None], target].add(layer_length, mode="drop")
-                arrival = state[8].at[jnp.arange(ngrdcol)[:, None], target].add(
-                    jnp.where(active, endpoint_coherence, zero), mode="drop")
+                # Each launch reaches a distinct target at this offset. For a
+                # full set of launches, shifting the masked contributions places
+                # them at their target levels. Values wrapping past the top are zero.
+                arrival_at_target = jnp.where(active, endpoint_coherence, zero)
+                if use_launch_groups or k.shape[0] != nzt:
+                    i = jnp.arange(ngrdcol)
+                    crossed = state[7].at[target, i].add(layer_length, mode="drop")
+                    arrival = state[8].at[target, i].add(arrival_at_target, mode="drop")
+                else:
+                    crossed = state[7] + jnp.roll(layer_length, offset, axis=0)
+                    arrival = state[8] + jnp.roll(arrival_at_target, offset, axis=0)
                 # Accumulate coherence-weighted distance. Coherence is one without a
                 # barrier and cannot increase because the running barrier cannot decrease.
                 # Include this layer, then neglect the remaining low-coherence tail.
@@ -1879,28 +2005,22 @@ def compute_coherent_mixing_length(
                 return jax.lax.cond(state[9], advance, lambda _: (state, None), operand=None)
             return advance(None)
 
-        def offset_block(state, first):
-            """Scan an upward offset block when any launch is active; return carry and no output."""
-            def advance(s):
-                """Return the coherent carry after the fixed upward offsets beginning at first."""
-                return jax.lax.scan(jax.checkpoint(upward_layer, prevent_cse=False),
-                                    s, first + jnp.arange(offset_block_size))[0]
-            has_active = state[9] if use_launch_groups else jnp.any(state[5] & (k + first < nzt - 1))
-            return jax.lax.cond(has_active, advance, lambda s: s, state), None
+        if (not use_launch_groups and first_offset == 1
+                and 0 < COHERENT_TAIL_LAUNCH_WIDTH < nzt):
+            first, _ = upward_layer(initial, 1)
+            return continue_launches(upward_launch_group, k, first, energy_safe, k + 2 < nzt - 1)
 
-        # A launch-group checkpoint already bounds its layer tape. Without
-        # grouping, checkpoint blocks as well to retain only block boundaries.
-        scan_block = offset_block if use_launch_groups else jax.checkpoint(offset_block, prevent_cse=False)
-        final, _ = jax.lax.scan(
-            scan_block, initial, jnp.arange(1, nzt - 1, offset_block_size))
+        final = advance_offsets(
+            upward_layer, initial, first_offset, nzt - 1, lambda offset: k + offset < nzt - 1,
+        )
         return final[7:9], final[6]
 
     if use_launch_groups:
         grouped = jax.tree.map(pack_launches, (k, initial, energy_safe))
         (crossed_length_up, arrival_coherence_up), raw_lengths = jax.lax.scan(
             jax.checkpoint(upward_launch_group, prevent_cse=False),
-            (crossed_length_up, arrival_coherence_up), grouped)
-        Lscale_up = raw_lengths.transpose(1, 0, 2).reshape(ngrdcol, -1)[:, :nzt]
+            (crossed_length_up, arrival_coherence_up), grouped, unroll=VERTICAL_UNROLL)
+        Lscale_up = raw_lengths.reshape(-1, ngrdcol)[:nzt]
     else:
         (crossed_length_up, arrival_coherence_up), Lscale_up = upward_launch_group(
             (crossed_length_up, arrival_coherence_up), (k, initial, energy_safe))
@@ -1908,14 +2028,14 @@ def compute_coherent_mixing_length(
     # ------------------- Downward calculation --------------------
 
     # Reuse the same scratch arrays for the downward layer updates.
-    thl_entrainment = thlm[:, :-1] - retention * thlm[:, 1:] \
-        - response * (thlm[:, :-1] - thlm[:, 1:])
-    rt_entrainment = rtm[:, :-1] - retention * rtm[:, 1:] \
-        - response * (rtm[:, :-1] - rtm[:, 1:])
+    thl_entrainment = thlm[:-1] - retention * thlm[1:] \
+        - response * (thlm[:-1] - thlm[1:])
+    rt_entrainment = rtm[:-1] - retention * rtm[1:] \
+        - response * (rtm[:-1] - rtm[1:])
     # Diagnose every downward launch state and buoyancy in parallel.
     # Blend toward PDF component 2 to define the downward launch state.
-    thl_launch = thlm + Lscale_pdf_launch_frac[:, None] * (pdf_params.thl_2[:, ::step] - thlm)
-    rt_launch = rtm + Lscale_pdf_launch_frac[:, None] * (pdf_params.rt_2[:, ::step] - rtm)
+    thl_launch = thlm + Lscale_pdf_launch_frac * (pdf_params.thl_2[::step] - thlm)
+    rt_launch = rtm + Lscale_pdf_launch_frac * (pdf_params.rt_2[::step] - rtm)
     # Saturation-adjust the launch state before diagnosing its buoyancy.
     liquid_temperature = thl_launch * exner
     saturation_rt = sat_mixrat_liq_flatau(p_in_Pa, liquid_temperature)
@@ -1927,10 +2047,20 @@ def compute_coherent_mixing_length(
     # With zero launch TKE, skip the path integral and apply the floor afterward.
     # Initialize the parcel state and path-integral trackers at launch.
     initial = (thl_launch, rt_launch, launch_buoyancy,
-               jnp.zeros((ngrdcol, nzt)), jnp.zeros((ngrdcol, nzt)),
-               coherence_energy > zero, jnp.zeros((ngrdcol, nzt)))
+               jnp.zeros((nzt, ngrdcol)), jnp.zeros((nzt, ngrdcol)),
+               coherence_energy > zero, jnp.zeros((nzt, ngrdcol)))
 
-    def downward_launch_group(accumulated, launch):
+    down_environment = (
+        thl_entrainment, rt_entrainment, layer_retention, exner[:-1],
+        p_in_Pa[:-1], grav_coef[:-1], vapor_coef[:-1], latent_coef[:-1],
+        layer_depth,
+    )
+    if full_launch_block:
+        down_environment = tuple(
+            jnp.pad(field, ((nzt, 0), (0, 0)), mode="edge") for field in down_environment
+        )
+
+    def downward_launch_group(accumulated, launch, first_offset=1):
         """Track a downward launch batch and add its target contributions.
 
         Return updated (crossing-length, arrival-weight) sums and raw launch lengths
@@ -1954,37 +2084,45 @@ def compute_coherent_mixing_length(
                 """Return masked parcel, work, barrier, distance, and downward
                 target-sum updates.
                 """
+                (thl_env, rt_env, retention_j, exner_j, pressure_j,
+                 grav_j, vapor_j, latent_j, depth_j) = at_layer(
+                    down_environment, jnp.maximum(nzt + k[0, 0] - offset, 0), j,
+                )
                 # Entrain layer-mean air into the parcel as it descends.
-                thl_next = jnp.take_along_axis(thl_entrainment, j, axis=1) \
-                    + jnp.take_along_axis(layer_retention, j, axis=1) * thl_parcel
-                rt_next = jnp.take_along_axis(rt_entrainment, j, axis=1) \
-                    + jnp.take_along_axis(layer_retention, j, axis=1) * rt_parcel
+                thl_next = thl_env + retention_j * thl_parcel
+                rt_next = rt_env + retention_j * rt_parcel
                 # Diagnose cloud liquid water for the parcel buoyancy calculation.
-                liquid_temperature = thl_next * jnp.take_along_axis(exner, j, axis=1)
-                saturation_rt = sat_mixrat_liq_flatau(jnp.take_along_axis(p_in_Pa, j, axis=1), liquid_temperature)
+                liquid_temperature = thl_next * exner_j
+                saturation_rt = sat_mixrat_liq_flatau(pressure_j, liquid_temperature)
                 liquid_temperature = liquid_temperature**2
                 rc_parcel = jnp.maximum((rt_next - saturation_rt) * liquid_temperature \
                     / (liquid_temperature + liquid_coef * saturation_rt), zero_threshold)
                 # Reverse the physical buoyancy sign to orient it along downward travel.
-                oriented_buoyancy = grav - jnp.take_along_axis(grav_coef, j, axis=1) \
-                    * (thl_next + jnp.take_along_axis(vapor_coef, j, axis=1) * rt_next
-                       + jnp.take_along_axis(latent_coef, j, axis=1) * rc_parcel)
+                oriented_buoyancy = grav - grav_j \
+                    * (thl_next + vapor_j * rt_next
+                       + latent_j * rc_parcel)
                 # Integrate oriented buoyancy to update cumulative parcel work.
                 work = prev_work + one_half * (prev_buoyancy + oriented_buoyancy) \
-                    * jnp.take_along_axis(layer_depth, j, axis=1)
+                    * depth_j
                 # The barrier is the greatest energy deficit encountered along the path.
                 max_barrier = jnp.maximum(prev_barrier, -work)
                 # Integrate survival for a barrier linear between the layer endpoints.
                 layer_coherence = energy_safe**2 / ((energy_safe + prev_barrier) * (energy_safe + max_barrier))
-                layer_length = jnp.where(active, layer_coherence * jnp.take_along_axis(layer_depth, j, axis=1), zero)
+                layer_length = jnp.where(active, layer_coherence * depth_j, zero)
                 endpoint_coherence = energy_safe**2 / (energy_safe + max_barrier)**2
                 # The inactive top-boundary launch is excluded from downward crossing sums.
                 ensemble = active & (k != nzt - 1)
-                scatter_target = jnp.where(target >= 0, target, nzt)
-                crossed = state[7].at[jnp.arange(ngrdcol)[:, None], scatter_target].add(
-                    jnp.where(ensemble, layer_length, zero), mode="drop")
-                arrival = state[8].at[jnp.arange(ngrdcol)[:, None], scatter_target].add(
-                    jnp.where(ensemble, endpoint_coherence, zero), mode="drop")
+                length_at_target = jnp.where(ensemble, layer_length, zero)
+                arrival_at_target = jnp.where(ensemble, endpoint_coherence, zero)
+                if use_launch_groups or k.shape[0] != nzt:
+                    i = jnp.arange(ngrdcol)
+                    scatter_target = jnp.where(target >= 0, target, nzt)
+                    crossed = state[7].at[scatter_target, i].add(length_at_target, mode="drop")
+                    arrival = state[8].at[scatter_target, i].add(arrival_at_target, mode="drop")
+                else:
+                    # Values wrapping past the bottom are zero.
+                    crossed = state[7] + jnp.roll(length_at_target, -offset, axis=0)
+                    arrival = state[8] + jnp.roll(arrival_at_target, -offset, axis=0)
                 # Include this layer, then neglect the remaining low-coherence tail.
                 has_active_next_layer = (jnp.any(active & (layer_coherence > 0.01)
                                                     & (k - offset - 1 >= 0))
@@ -2004,30 +2142,22 @@ def compute_coherent_mixing_length(
                 return jax.lax.cond(state[9], advance, lambda _: (state, None), operand=None)
             return advance(None)
 
-        def offset_block(state, first):
-            """Scan a downward offset block when any launch is active; return carry and
-            no output.
-            """
-            def advance(s):
-                """Return the coherent carry after the fixed downward offsets beginning at first."""
-                return jax.lax.scan(jax.checkpoint(downward_layer, prevent_cse=False),
-                                    s, first + jnp.arange(offset_block_size))[0]
-            has_active = state[9] if use_launch_groups else jnp.any(state[5] & (k - first >= 0))
-            return jax.lax.cond(has_active, advance, lambda s: s, state), None
+        if (not use_launch_groups and first_offset == 1
+                and 0 < COHERENT_TAIL_LAUNCH_WIDTH < nzt):
+            first, _ = downward_layer(initial, 1)
+            return continue_launches(downward_launch_group, k, first, energy_safe, k - 2 >= 0)
 
-        # A launch-group checkpoint already bounds its layer tape. Without
-        # grouping, checkpoint blocks as well to retain only block boundaries.
-        scan_block = offset_block if use_launch_groups else jax.checkpoint(offset_block, prevent_cse=False)
-        final, _ = jax.lax.scan(
-            scan_block, initial, jnp.arange(1, nzt, offset_block_size))
+        final = advance_offsets(
+            downward_layer, initial, first_offset, nzt, lambda offset: k - offset >= 0,
+        )
         return final[7:9], final[6]
 
     if use_launch_groups:
         grouped = jax.tree.map(pack_launches, (k, initial, energy_safe))
         (crossed_length_down, arrival_coherence_down), raw_lengths = jax.lax.scan(
             jax.checkpoint(downward_launch_group, prevent_cse=False),
-            (crossed_length_down, arrival_coherence_down), grouped)
-        Lscale_down = raw_lengths.transpose(1, 0, 2).reshape(ngrdcol, -1)[:, :nzt]
+            (crossed_length_down, arrival_coherence_down), grouped, unroll=VERTICAL_UNROLL)
+        Lscale_down = raw_lengths.reshape(-1, ngrdcol)[:nzt]
     else:
         (crossed_length_down, arrival_coherence_down), Lscale_down = downward_launch_group(
             (crossed_length_down, arrival_coherence_down), (k, initial, energy_safe))
@@ -2036,29 +2166,29 @@ def compute_coherent_mixing_length(
 
     # Apply the selected overwrite to paired bottom-up and top-down levels.
     if overwrite_mode == legacy_max_overwrite:
-        maximum_endpoint = zt[:, :1] + jnp.maximum(zlmin, Lscale_up[:, :1])
-        minimum_endpoint = zt[:, -1] - jnp.maximum(zlmin, Lscale_down[:, -1])
+        maximum_endpoint = zt[:1] + jnp.maximum(zlmin, Lscale_up[:1])
+        minimum_endpoint = zt[-1] - jnp.maximum(zlmin, Lscale_down[-1])
 
         def overwrite(state, step):
             """Extend directional endpoints at paired target levels; return carry and no output."""
             maximum_endpoint, minimum_endpoint, up, down = state
             up_k, down_k = step, nzt - 2 - step
-            up_value = jnp.maximum(zlmin, up[:, up_k])
-            down_value = jnp.maximum(zlmin, down[:, down_k])
+            up_value = jnp.maximum(zlmin, up[up_k])
+            down_value = jnp.maximum(zlmin, down[down_k])
             # Match the legacy active bounds at the surface and upper boundary.
             up_value = jnp.where((step > 0) & (step < nzt - 2),
-                                jnp.maximum(up_value, maximum_endpoint - zt[:, up_k]), up_value)
+                                jnp.maximum(up_value, maximum_endpoint - zt[up_k]), up_value)
             maximum_endpoint = jnp.where((step > 0) & (step < nzt - 2),
-                                        jnp.maximum(maximum_endpoint, zt[:, up_k] + up_value), maximum_endpoint)
+                                        jnp.maximum(maximum_endpoint, zt[up_k] + up_value), maximum_endpoint)
             down_value = jnp.where(step < nzt - 2,
-                                  jnp.maximum(down_value, zt[:, down_k] - minimum_endpoint), down_value)
+                                  jnp.maximum(down_value, zt[down_k] - minimum_endpoint), down_value)
             minimum_endpoint = jnp.where(step < nzt - 2,
-                                        jnp.minimum(minimum_endpoint, zt[:, down_k] - down_value), minimum_endpoint)
+                                        jnp.minimum(minimum_endpoint, zt[down_k] - down_value), minimum_endpoint)
             return (maximum_endpoint, minimum_endpoint,
-                    up.at[:, up_k].set(up_value), down.at[:, down_k].set(down_value)), None
+                    up.at[up_k].set(up_value), down.at[down_k].set(down_value)), None
 
-        final, _ = jax.lax.scan(overwrite, (maximum_endpoint[:, 0], minimum_endpoint, Lscale_up, Lscale_down),
-                                jnp.arange(nzt - 1))
+        final, _ = jax.lax.scan(overwrite, (maximum_endpoint[0], minimum_endpoint, Lscale_up, Lscale_down),
+                                jnp.arange(nzt - 1), unroll=VERTICAL_UNROLL)
         Lscale_up, Lscale_down = final[-2:]
     elif overwrite_mode == coherence_average_overwrite:
         if cpu_backend:
@@ -2073,27 +2203,30 @@ def compute_coherent_mixing_length(
                 remaining_length_up, remaining_length_down = state
                 up_k, down_k = step, nzt - 2 - step
                 remaining_length_up = jnp.where(step > 0,
-                    remaining_length_up - crossed_length_up[:, up_k] + Lscale_up[:, up_k], remaining_length_up)
+                    remaining_length_up - crossed_length_up[up_k] + Lscale_up[up_k], remaining_length_up)
                 remaining_length_down = jnp.where(step > 0,
-                    remaining_length_down - crossed_length_down[:, down_k] + Lscale_down[:, down_k], remaining_length_down)
-                up = jnp.maximum(zlmin, remaining_length_up / arrival_coherence_up[:, up_k])
-                down = jnp.maximum(zlmin, remaining_length_down / arrival_coherence_down[:, down_k])
+                    remaining_length_down - crossed_length_down[down_k] + Lscale_down[down_k], remaining_length_down)
+                up = jnp.maximum(zlmin, remaining_length_up / arrival_coherence_up[up_k])
+                down = jnp.maximum(zlmin, remaining_length_down / arrival_coherence_down[down_k])
                 return (remaining_length_up, remaining_length_down), (up, down)
 
-            _, (up, down) = jax.lax.scan(aggregate, (Lscale_up[:, 0], Lscale_down[:, -2]), jnp.arange(nzt - 1))
-            Lscale_up = Lscale_up.at[:, :-1].set(up.T)
-            Lscale_down = Lscale_down.at[:, :-1].set(down.T[:, ::-1])
+            _, (up, down) = jax.lax.scan(
+                aggregate, (Lscale_up[0], Lscale_down[-2]),
+                jnp.arange(nzt - 1), unroll=VERTICAL_UNROLL,
+            )
+            Lscale_up = Lscale_up.at[:-1].set(up)
+            Lscale_down = Lscale_down.at[:-1].set(down[::-1])
         else:
             # The same recurrence is a prefix sum. Parallel device reductions
             # avoid a serial kernel chain; only floating-point sum order changes.
-            up_increments = Lscale_up[:, :-1] - crossed_length_up[:, :-1]
-            up_increments = up_increments.at[:, 0].set(Lscale_up[:, 0])
-            down_increments = (Lscale_down[:, :-1] - crossed_length_down[:, :-1])[:, ::-1]
-            down_increments = down_increments.at[:, 0].set(Lscale_down[:, -2])
-            remaining_up = jnp.cumsum(up_increments, axis=1)
-            remaining_down = jnp.cumsum(down_increments, axis=1)[:, ::-1]
-            Lscale_up = Lscale_up.at[:, :-1].set(jnp.maximum(zlmin, remaining_up / arrival_coherence_up[:, :-1]))
-            Lscale_down = Lscale_down.at[:, :-1].set(jnp.maximum(zlmin, remaining_down / arrival_coherence_down[:, :-1]))
+            up_increments = Lscale_up[:-1] - crossed_length_up[:-1]
+            up_increments = up_increments.at[0].set(Lscale_up[0])
+            down_increments = (Lscale_down[:-1] - crossed_length_down[:-1])[::-1]
+            down_increments = down_increments.at[0].set(Lscale_down[-2])
+            remaining_up = jnp.cumsum(up_increments, axis=0)
+            remaining_down = jnp.cumsum(down_increments, axis=0)[::-1]
+            Lscale_up = Lscale_up.at[:-1].set(jnp.maximum(zlmin, remaining_up / arrival_coherence_up[:-1]))
+            Lscale_down = Lscale_down.at[:-1].set(jnp.maximum(zlmin, remaining_down / arrival_coherence_down[:-1]))
     elif overwrite_mode == no_overwrite:
         Lscale_up = jnp.maximum(zlmin, Lscale_up)
         Lscale_down = jnp.maximum(zlmin, Lscale_down)
@@ -2101,21 +2234,21 @@ def compute_coherent_mixing_length(
     # Apply surface constraints and combine the two directional lengths.
     # The minimum length decays linearly over the lowest 500 m.
     if l_implemented:
-        surface_floor = (surface_layer_depth - (zt[:, :-1] - gr.zm[:, gr.k_lb_zm, None])) * lmin[..., None] * invs_sfclyr_depth
+        surface_floor = (surface_layer_depth - (zt[:-1] - gr.zm[gr.k_lb_zm])) * lmin * invs_sfclyr_depth
     else:
-        surface_floor = (surface_layer_depth - zt[:, :-1]) * lmin[..., None] * invs_sfclyr_depth
+        surface_floor = (surface_layer_depth - zt[:-1]) * lmin * invs_sfclyr_depth
     # Apply the same surface floor before combining the directional lengths.
-    Lscale_up = Lscale_up.at[:, :-1].set(jnp.maximum(surface_floor, Lscale_up[:, :-1]))
-    Lscale_down = Lscale_down.at[:, :-1].set(jnp.maximum(surface_floor, Lscale_down[:, :-1]))
+    Lscale_up = Lscale_up.at[:-1].set(jnp.maximum(surface_floor, Lscale_up[:-1]))
+    Lscale_down = Lscale_down.at[:-1].set(jnp.maximum(surface_floor, Lscale_down[:-1]))
     # Weighted geometric mean between Lscale_up and Lscale_down.
     # Floors make the bases strictly positive, including weights zero and one.
-    Lscale = Lscale_up[:, :-1]**Lscale_up_weight[:, None] \
-        * Lscale_down[:, :-1]**(one - Lscale_up_weight[:, None])
+    Lscale = Lscale_up[:-1]**Lscale_up_weight \
+        * Lscale_down[:-1]**(one - Lscale_up_weight)
     # Enforce the configured upper bound on the combined mixing length.
-    Lscale = jnp.minimum(Lscale, Lscale_max[:, None])
+    Lscale = jnp.minimum(Lscale, Lscale_max)
     # The highest active level also supplies the zero-gradient lid value.
-    Lscale = jnp.concatenate((Lscale, Lscale[:, -1:]), axis=1)
-    return err_info, Lscale[:, ::step], Lscale_up[:, ::step], Lscale_down[:, ::step]
+    Lscale = jnp.concatenate((Lscale, Lscale[-1:]), axis=0)
+    return err_info, Lscale[::step], Lscale_up[::step], Lscale_down[::step]
 
 
 #===============================================================================

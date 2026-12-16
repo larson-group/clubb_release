@@ -1,5 +1,6 @@
 """Check the JAX pvertinterp port (advance_helper_module.F90) against Fortran."""
 
+from clubb_jax.auto_llm_generated_tests.pytests.f2py_unit_test_helpers import call_jax_from_fortran_arrays
 import numpy as np
 
 import clubb_python.CLUBB_core.advance_helper as fortran
@@ -18,7 +19,7 @@ def _p_profile(nzt):
 def test_f2py_oracle():
     """pvertinterp matches Fortran for an interior target pressure and targets beyond both ends."""
     jgr, fgr = setup_matching_grids(_NG, _DZ, _ZTOP)
-    ng, nzm = jgr.zm.shape
+    nzm, ng = jgr.zm.shape
     nzt = nzm - 1
     rng = np.random.default_rng(4)
     p_mid = np.asfortranarray(_p_profile(nzt))
@@ -28,6 +29,6 @@ def test_f2py_oracle():
     assert np.all((p_mid[:, -1] < 88000.0) & (95000.0 < p_mid[:, 0]))
     for p_out in (95000.0, 88000.0, 101000.0, 80000.0):
         worst = max(worst, max_abs_diff(f"pvertinterp(p_out={p_out})",
-                                        pvertinterp(nzt, ng, jgr, p_mid, p_out, input_var),
+                                        call_jax_from_fortran_arrays(pvertinterp, nzt, ng, jgr, p_mid, p_out, input_var),
                                         fortran.pvertinterp(nzt, ng, fgr, p_mid.copy(), p_out, input_var.copy())))
     assert worst < 1e-11, f"pvertinterp Fortran mismatch {worst:.2e}"

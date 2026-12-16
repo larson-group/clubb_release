@@ -13,6 +13,7 @@ from functools import partial
 import jax
 import jax.numpy as jnp
 
+from clubb_jax.src import VERTICAL_UNROLL
 from clubb_jax.src.CLUBB_core.constants_clubb import (
     Cp,
     Lv,
@@ -139,10 +140,10 @@ def init_pressure(thvm, p_sfc, gr):
     # that is above the lower boundary).
     exner_first = _exner_step(
         exner_sfc,
-        gr.zm[:, 0],
-        gr.zt[:, 0],
-        thvm_zm[:, 0],
-        thvm[:, 0],
+        gr.zm[0, :],
+        gr.zt[0, :],
+        thvm_zm[0, :],
+        thvm[0, :],
     )
 
     # Loop over all other thermodynamic vertical grid levels.
@@ -150,10 +151,10 @@ def init_pressure(thvm, p_sfc, gr):
         # Calculate exner on thermodynamic levels.
         exner_next = _exner_step(
             exner_prev,
-            gr.zt[:, k - 1],
-            gr.zt[:, k],
-            thvm[:, k - 1],
-            thvm[:, k],
+            gr.zt[k - 1, :],
+            gr.zt[k, :],
+            thvm[k - 1, :],
+            thvm[k, :],
         )
         return exner_next, exner_next
 
@@ -161,24 +162,25 @@ def init_pressure(thvm, p_sfc, gr):
         zt_step,
         exner_first,
         jnp.arange(1, gr.nzt),
+        unroll=VERTICAL_UNROLL,
     )
-    exner = jnp.concatenate([exner_first[None, :,], exner_rest], axis=0).T
+    exner = jnp.concatenate([exner_first[None, :], exner_rest], axis=0)
 
     # Calculate pressure on thermodynamic levels.
     p_in_Pa = p0 * exner ** (1.0 / kappa)
 
-    exner_zm_first = exner_sfc[:, None]
+    exner_zm_first = exner_sfc[None, :]
 
     # Loop over all momentum grid levels.
     # Calculate exner on momentum levels.
     exner_zm_rest = _exner_step(
         exner,
         gr.zt,
-        gr.zm[:, 1:],
+        gr.zm[1:, :],
         thvm,
-        thvm_zm[:, 1:],
+        thvm_zm[1:, :],
     )
-    exner_zm = jnp.concatenate([exner_zm_first, exner_zm_rest], axis=1)
+    exner_zm = jnp.concatenate([exner_zm_first, exner_zm_rest], axis=-2)
 
     # Calculate pressure on momentum levels.
     p_in_Pa_zm = p0 * exner_zm ** (1.0 / kappa)

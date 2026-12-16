@@ -1,6 +1,7 @@
 """Check the JAX pos_definite_adj port (Smolarkiewicz 1989 flux limiter)
 against Fortran."""
 
+from clubb_jax.auto_llm_generated_tests.pytests.f2py_unit_test_helpers import call_jax_from_fortran_arrays
 import numpy as np
 
 import clubb_python.CLUBB_core.pos_definite_module as fortran
@@ -12,7 +13,7 @@ _NG, _DZ, _ZTOP, _DT = 2, 40.0, 1200.0, 60.0
 
 
 def _make_inputs(jgr):
-    ng, nzm = jgr.zm.shape
+    nzm, ng = jgr.zm.shape
     nzt = nzm - 1
     rng = np.random.default_rng(20260603)
     # Flux on zm, field on zt. Make column 0 develop a below-zero field (exercise the limiter branches),
@@ -28,11 +29,11 @@ def _make_inputs(jgr):
 def test_f2py_oracle():
     """pos_definite_adj (flux-conservative positive-definite limiter) matches Fortran in all four outputs."""
     jgr, fgr = setup_matching_grids(_NG, _DZ, _ZTOP)
-    ng, nzm = jgr.zm.shape
+    nzm, ng = jgr.zm.shape
     nzt = nzm - 1
     field_np1, flux_np1, field_n = _make_inputs(jgr)
     f_out = fortran.pos_definite_adj(nzm, nzt, ng, fgr, _DT, field_np1.copy(), flux_np1.copy(), field_n.copy())
-    j_out = pos_definite_adj(nzm, nzt, ng, jgr, _DT, field_np1, flux_np1, field_n)
+    j_out = call_jax_from_fortran_arrays(pos_definite_adj, nzm, nzt, ng, jgr, _DT, field_np1, flux_np1, field_n)
     for name, jx, fx in zip(("field_np1", "flux_np1", "field_pd", "flux_pd"), j_out, f_out):
         jx, fx = np.asarray(jx), np.asarray(fx)
         assert jx.shape == fx.shape, f"{name}: JAX shape {jx.shape} != Fortran {fx.shape}"

@@ -22,19 +22,19 @@ def test_liq_water_path():
     nzm = nzt + 1
     rng = np.random.default_rng(54)
     for _ in range(8):
-        rho = rng.uniform(0.5, 1.2, (ng, nzt))
+        rho = rng.uniform(0.5, 1.2, (nzt, ng))
         # cloudy mid layer, clear elsewhere
-        rcm = np.zeros((ng, nzt)); rcm[:, 6:16] = rng.uniform(1e-5, 1e-3, (ng, 10))
-        invrs_dzt = rng.uniform(0.01, 0.05, (ng, nzt))
+        rcm = np.zeros((nzt, ng)); rcm[6:16, :] = rng.uniform(1e-5, 1e-3, (10, ng))
+        invrs_dzt = rng.uniform(0.01, 0.05, (nzt, ng))
         j = np.asarray(liq_water_path(ng, nzm, nzt, rho, rcm, invrs_dzt))
         # independent top-down transcription
         contrib = rcm * rho / invrs_dzt
-        ref = np.zeros((ng, nzm))
+        ref = np.zeros((nzm, ng))
         for k in range(nzt - 1, -1, -1):
-            ref[:, k] = ref[:, k + 1] + contrib[:, k]
+            ref[k, :] = ref[k + 1, :] + contrib[k, :]
         assert j.shape == ref.shape, f"shape {j.shape} != {ref.shape}"
         assert float(np.max(np.abs(j - ref))) < 1e-15, f"liq_water_path != F90 top-down loop ({np.max(np.abs(j-ref)):.2e})"
         # physical: monotonic non-increasing with height, top = 0
-        assert float(np.max(np.abs(j[:, -1]))) == 0.0, "top boundary LWP must be 0"
-        assert np.all(np.diff(j, axis=1) <= 1e-30), "LWP must be non-increasing upward"
+        assert float(np.max(np.abs(j[..., -1, :]))) == 0.0, "top boundary LWP must be 0"
+        assert np.all(np.diff(j, axis=-2) <= 1e-30), "LWP must be non-increasing upward"
     print("  liq_water_path == F90 top-down transcription (rev-cumsum, top=0, monotone)  PASS")

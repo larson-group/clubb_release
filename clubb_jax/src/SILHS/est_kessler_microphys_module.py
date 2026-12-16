@@ -18,7 +18,7 @@ def est_kessler_microphys_api(
     Kessler autoconversion scheme, using both Latin hypercube sampling
     and analytic integration, given a Latin Hypercube sample.
 
-    X_nl_all_levs has shape (ngrdcol, num_samples, nzt, pdf_dim).
+    X_nl_all_levs has shape (pdf_dim, nzt, num_samples, ngrdcol).
     Return lh_AKm, AKm, AKstd, AKstd_cld, AKm_rcm, AKm_rcc [kg/kg/s],
     followed by lh_rcm_avg [kg/kg], all on thermodynamic levels, and the
     per-column source ERROR STOP status for the host's ErrInfo.
@@ -40,7 +40,7 @@ def est_kessler_microphys_api(
     # Call Kessler autoconversion using the Latin-hypercube sample, then compute
     # its grid-box averages analytically. The first PDF variate is chi.
     # -------------------------------------------------------------------------
-    rcm_sample = jnp.maximum(X_nl_all_levs[..., 0], 0.0)
+    rcm_sample = jnp.maximum(X_nl_all_levs[0, ...], 0.0)
 
     # Idealized autoconversion: A_K = coeff * max(rc - r_crit, 0).
     # The source uses coeff = 1.e-3 [1/s] and r_crit = 0.2e-3 [kg/kg].
@@ -128,7 +128,7 @@ def est_kessler_microphys_api(
         cloud_frac * K_one * jnp.maximum(0.0, rcm / safe_cf - r_crit),
         0.0,
     )
-    l_error = jnp.any(l_error_AKm | l_error_rcm, axis=1)
+    l_error = jnp.any(l_error_AKm | l_error_rcm, axis=-2)
     return lh_AKm, AKm, AKstd, AKstd_cld, AKm_rcm, AKm_rcc, lh_rcm_avg, l_error
 
 
@@ -187,7 +187,7 @@ def calc_estimate(
     (est_m1, est_m2), _ = jax.lax.scan(
         accumulate,
         (jnp.zeros_like(mixt_frac), jnp.zeros_like(mixt_frac)),
-        (jnp.moveaxis(sample_estimate, 1, 0), jnp.moveaxis(X_mixt_comp_one_lev, 1, 0)),
+        (jnp.moveaxis(sample_estimate, -2, 0), jnp.moveaxis(X_mixt_comp_one_lev, -2, 0)),
     )
     est_m = (est_m1 + est_m2) / num_samples
     return est_m, l_error

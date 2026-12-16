@@ -1,7 +1,8 @@
 """Check the JAX compute_sigma_sqd_w port (sigma_sqd_w_module.F90)
 against Fortran."""
 
-from clubb_jax.auto_llm_generated_tests.pytests.array_inputs import call_jax
+from clubb_jax.auto_llm_generated_tests.pytests.f2py_unit_test_helpers import call_jax_from_fortran_arrays
+from clubb_jax.auto_llm_generated_tests.pytests.f2py_unit_test_helpers import call_jax_from_fortran_arrays as call_jax
 
 from input.scripts.create_case_namelist import create_case_namelist_file
 
@@ -38,9 +39,9 @@ def test_f2py_oracle():
     l_predict_upwp_vpwp on and off."""
     from clubb_jax.src.CLUBB_core.parameters_tunable import init_clubb_params
     jgr, fgr = setup_matching_grids(_NG, _DZ, _ZTOP)
-    ng, nzm = jgr.zm.shape
+    nzm, ng = jgr.zm.shape
     nzt = nzm - 1
-    params = np.asarray(init_clubb_params(ng, filename=_TUNABLE_PARAMS))
+    params = np.asarray(call_jax_from_fortran_arrays(init_clubb_params, ng, filename=_TUNABLE_PARAMS))
     order = ('wp3', 'wp2', 'thlp2', 'rtp2', 'up2', 'vp2', 'wpthlp', 'wprtp', 'upwp', 'vpwp')
     worst = 0.0
     for seed in (5, 6):

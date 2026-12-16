@@ -254,9 +254,9 @@ def advance_windm_edsclrm(
         # advance_xm_wpxp already advances with thlm_forcing and rtm_forcing.
         # Forcing the copies here would apply those forcings a second time.
         forced_copy = jnp.any(
-            (edsclrm_forcing[:, :, sclr_idx.iiedsclr_thl - 1] != zero)
-            | (edsclrm_forcing[:, :, sclr_idx.iiedsclr_rt - 1] != zero),
-            axis=1,
+            (edsclrm_forcing[sclr_idx.iiedsclr_thl - 1, :, :] != zero)
+            | (edsclrm_forcing[sclr_idx.iiedsclr_rt - 1, :, :] != zero),
+            axis=-2,
         )
         err_info = err_info.set_fatal(forced_copy)
 
@@ -280,8 +280,8 @@ def advance_windm_edsclrm(
         # advance_xm_wpxp also already applies wpthlp_sfc and wprtp_sfc to thlm
         # and rtm. A surface flux on the copies would apply it a second time.
         sfc_flux_on_copy = (
-            (wpedsclrp[:, gr.k_lb_zm, sclr_idx.iiedsclr_thl - 1] != zero)
-            | (wpedsclrp[:, gr.k_lb_zm, sclr_idx.iiedsclr_rt - 1] != zero)
+            (wpedsclrp[sclr_idx.iiedsclr_thl - 1, gr.k_lb_zm, :] != zero)
+            | (wpedsclrp[sclr_idx.iiedsclr_rt - 1, gr.k_lb_zm, :] != zero)
         )
         err_info = err_info.set_fatal(sfc_flux_on_copy)
 
@@ -304,14 +304,14 @@ def advance_windm_edsclrm(
     nu_zero = jnp.zeros((ngrdcol,))
 
     # Coefficient for momentum
-    Km_zm = Kh_zm * clubb_params[:, ic_K10][:, None]
+    Km_zm = Kh_zm * clubb_params[ic_K10, :][..., None, :]
     # Coefficient for thermo
-    Kmh_zm = Kh_zm * clubb_params[:, ic_K10h][:, None]
-    Km_zm_p_nu10 = Km_zm + nu_vert_res_dep.nu10[:, None]
+    Kmh_zm = Kh_zm * clubb_params[ic_K10h, :][..., None, :]
+    Km_zm_p_nu10 = Km_zm + nu_vert_res_dep.nu10[None, :]
 
     if edsclr_dim > 1 and l_do_expldiff_rtm_thlm:
-        edsclrm = edsclrm.at[:, :, sclr_idx.iiedsclr_thl - 1].set(thlm)
-        edsclrm = edsclrm.at[:, :, sclr_idx.iiedsclr_rt - 1].set(rtm)
+        edsclrm = edsclrm.at[sclr_idx.iiedsclr_thl - 1, :, :].set(thlm)
+        edsclrm = edsclrm.at[sclr_idx.iiedsclr_rt - 1, :, :].set(rtm)
 
     edsclrm_before = edsclrm
     l_perturbed_wind = (not l_predict_upwp_vpwp) and l_linearize_pbl_winds
@@ -322,14 +322,14 @@ def advance_windm_edsclrm(
             gr.invrs_dzt, gr.invrs_dzm, l_upwind_xm_ma, gr.grid_dir,
         )
     else:
-        lhs_ma_zt = jnp.zeros((ndiags3, ngrdcol, nzt))
+        lhs_ma_zt = jnp.zeros((nzt, ngrdcol, ndiags3))
 
-    lhs = jnp.zeros((ndiags3, ngrdcol, nzt))
-    rhs = jnp.zeros((ngrdcol, nzt, max(2, edsclr_dim)))
+    lhs = jnp.zeros((nzt, ngrdcol, ndiags3))
+    rhs = jnp.zeros((max(2, edsclr_dim), nzt, ngrdcol))
     solution = jnp.zeros_like(rhs)
-    upwp_chnge = jnp.zeros((ngrdcol, nzm))
-    vpwp_chnge = jnp.zeros((ngrdcol, nzm))
-    wind_speed = jnp.ones((ngrdcol, nzt))
+    upwp_chnge = jnp.zeros((nzm, ngrdcol))
+    vpwp_chnge = jnp.zeros((nzm, ngrdcol))
+    wind_speed = jnp.ones((nzt, ngrdcol))
     u_star_sqd = jnp.zeros((ngrdcol,))
 
     if not l_predict_upwp_vpwp:
@@ -378,7 +378,7 @@ def advance_windm_edsclrm(
         wind_speed = jnp.maximum(jnp.sqrt(um ** 2 + vm ** 2), eps)
         # Compute u_star_sqd according to the definition of u_star.
         u_star_sqd = jnp.sqrt(
-            upwp[:, gr.k_lb_zm] ** 2 + vpwp[:, gr.k_lb_zm] ** 2
+            upwp[gr.k_lb_zm, :] ** 2 + vpwp[gr.k_lb_zm, :] ** 2
         )
 
         # Compute the explicit portion of the um equation.
@@ -387,10 +387,10 @@ def advance_windm_edsclrm(
             nzm, nzt, ngrdcol, gr, windm_edsclrm_um, dt,
             lhs_diff, um, um_tndcy,
             rho_ds_zm, invrs_rho_ds_zt,
-            l_imp_sfc_momentum_flux, upwp[:, gr.k_lb_zm],
+            l_imp_sfc_momentum_flux, upwp[gr.k_lb_zm, :],
             stats,
         )
-        rhs = rhs.at[:, :, windm_edsclrm_um - 1].set(rhs_um)
+        rhs = rhs.at[windm_edsclrm_um - 1, :, :].set(rhs_um)
 
         # Compute the explicit portion of the vm equation.
         # Build the right-hand side vector.
@@ -398,25 +398,25 @@ def advance_windm_edsclrm(
             nzm, nzt, ngrdcol, gr, windm_edsclrm_vm, dt,
             lhs_diff, vm, vm_tndcy,
             rho_ds_zm, invrs_rho_ds_zt,
-            l_imp_sfc_momentum_flux, vpwp[:, gr.k_lb_zm],
+            l_imp_sfc_momentum_flux, vpwp[gr.k_lb_zm, :],
             stats,
         )
-        rhs = rhs.at[:, :, windm_edsclrm_vm - 1].set(rhs_vm)
+        rhs = rhs.at[windm_edsclrm_vm - 1, :, :].set(rhs_vm)
 
         # Store momentum flux (explicit component)
         xpwp = calc_xpwp(nzm, nzt, ngrdcol, gr, Km_zm_p_nu10, um)
         # Solve for x'w' at all intermediate model levels.
         # A Crank-Nicholson timestep is used.
-        upwp = upwp.at[:, 1:nzm - 1].set(-one_half * xpwp[:, 1:nzm - 1])
+        upwp = upwp.at[1:nzm - 1, :].set(-one_half * xpwp[1:nzm - 1, :])
 
         xpwp = calc_xpwp(nzm, nzt, ngrdcol, gr, Km_zm_p_nu10, vm)
-        vpwp = vpwp.at[:, 1:nzm - 1].set(-one_half * xpwp[:, 1:nzm - 1])
+        vpwp = vpwp.at[1:nzm - 1, :].set(-one_half * xpwp[1:nzm - 1, :])
 
         # A zero-flux boundary condition at the top of the model, d(xm)/dz = 0,
         # means that x'w' at the top model level is 0,
         # since x'w' = - K_zm * d(xm)/dz.
-        upwp = upwp.at[:, gr.k_ub_zm].set(zero)
-        vpwp = vpwp.at[:, gr.k_ub_zm].set(zero)
+        upwp = upwp.at[gr.k_ub_zm, :].set(zero)
+        vpwp = vpwp.at[gr.k_ub_zm, :].set(zero)
 
         # Compute the implicit portion of the um and vm equations.
         # Build the left-hand side matrix.
@@ -438,7 +438,7 @@ def advance_windm_edsclrm(
             tridiag_solve_method,
             l_implemented,
             stats, l_need_rcond,
-            lhs, rhs[:, :, :nrhs], err_info,
+            lhs, rhs[:nrhs, :, :], err_info,
         )
         if clubb_at_least_debug_level(0):
             jax.lax.cond(
@@ -455,16 +455,16 @@ def advance_windm_edsclrm(
                 lambda _: None, operand=None,
             )
 
-        solution = solution.at[:, :, :nrhs].set(solution_wind)
+        solution = solution.at[:nrhs, :, :].set(solution_wind)
 
         # ----------------------------------------------------------------
         # Update zonal (west-to-east) component of mean wind, um
         # ----------------------------------------------------------------
-        um = solution[:, :, windm_edsclrm_um - 1]
+        um = solution[windm_edsclrm_um - 1, :, :]
         # ----------------------------------------------------------------
         # Update meridional (south-to-north) component of mean wind, vm
         # ----------------------------------------------------------------
-        vm = solution[:, :, windm_edsclrm_vm - 1]
+        vm = solution[windm_edsclrm_vm - 1, :, :]
 
         def accumulate_stats(stats):
             """Collect this diagnostic block only on sampled timesteps."""
@@ -501,10 +501,10 @@ def advance_windm_edsclrm(
         # Solve for x'w' at all intermediate model levels.
         # A Crank-Nicholson timestep is used.
         xpwp = calc_xpwp(nzm, nzt, ngrdcol, gr, Km_zm_p_nu10, um)
-        upwp = upwp.at[:, 1:nzm - 1].add(-one_half * xpwp[:, 1:nzm - 1])
+        upwp = upwp.at[1:nzm - 1, :].add(-one_half * xpwp[1:nzm - 1, :])
 
         xpwp = calc_xpwp(nzm, nzt, ngrdcol, gr, Km_zm_p_nu10, vm)
-        vpwp = vpwp.at[:, 1:nzm - 1].add(-one_half * xpwp[:, 1:nzm - 1])
+        vpwp = vpwp.at[1:nzm - 1, :].add(-one_half * xpwp[1:nzm - 1, :])
 
         # Adjust um and vm if nudging is turned on.
         if l_uv_nudge:
@@ -627,7 +627,7 @@ def advance_windm_edsclrm(
         wind_speed_pert = jnp.maximum(jnp.sqrt(um_pert ** 2 + vm_pert ** 2), eps)
         # Compute u_star_sqd according to the definition of u_star.
         u_star_sqd_pert = jnp.sqrt(
-            upwp_pert[:, gr.k_lb_zm] ** 2 + vpwp_pert[:, gr.k_lb_zm] ** 2
+            upwp_pert[gr.k_lb_zm, :] ** 2 + vpwp_pert[gr.k_lb_zm, :] ** 2
         )
 
         # Compute the explicit portion of the um equation.
@@ -636,10 +636,10 @@ def advance_windm_edsclrm(
             nzm, nzt, ngrdcol, gr, windm_edsclrm_um, dt,
             lhs_diff, um_pert, um_tndcy,
             rho_ds_zm, invrs_rho_ds_zt,
-            l_imp_sfc_momentum_flux, upwp_pert[:, gr.k_lb_zm],
+            l_imp_sfc_momentum_flux, upwp_pert[gr.k_lb_zm, :],
             stats,
         )
-        rhs = rhs.at[:, :, windm_edsclrm_um - 1].set(rhs_um)
+        rhs = rhs.at[windm_edsclrm_um - 1, :, :].set(rhs_um)
 
         # Compute the explicit portion of the vm equation.
         # Build the right-hand side vector.
@@ -647,25 +647,25 @@ def advance_windm_edsclrm(
             nzm, nzt, ngrdcol, gr, windm_edsclrm_vm, dt,
             lhs_diff, vm_pert, vm_tndcy,
             rho_ds_zm, invrs_rho_ds_zt,
-            l_imp_sfc_momentum_flux, vpwp_pert[:, gr.k_lb_zm],
+            l_imp_sfc_momentum_flux, vpwp_pert[gr.k_lb_zm, :],
             stats,
         )
-        rhs = rhs.at[:, :, windm_edsclrm_vm - 1].set(rhs_vm)
+        rhs = rhs.at[windm_edsclrm_vm - 1, :, :].set(rhs_vm)
 
         # Store momentum flux (explicit component)
         xpwp = calc_xpwp(nzm, nzt, ngrdcol, gr, Km_zm_p_nu10, um_pert)
         # Solve for x'w' at all intermediate model levels.
         # A Crank-Nicholson timestep is used.
-        upwp_pert = upwp_pert.at[:, 1:nzm - 1].set(-one_half * xpwp[:, 1:nzm - 1])
+        upwp_pert = upwp_pert.at[1:nzm - 1, :].set(-one_half * xpwp[1:nzm - 1, :])
 
         xpwp = calc_xpwp(nzm, nzt, ngrdcol, gr, Km_zm_p_nu10, vm_pert)
-        vpwp_pert = vpwp_pert.at[:, 1:nzm - 1].set(-one_half * xpwp[:, 1:nzm - 1])
+        vpwp_pert = vpwp_pert.at[1:nzm - 1, :].set(-one_half * xpwp[1:nzm - 1, :])
 
         # A zero-flux boundary condition at the top of the model, d(xm)/dz = 0,
         # means that x'w' at the top model level is 0,
         # since x'w' = - K_zm * d(xm)/dz.
-        upwp_pert = upwp_pert.at[:, gr.k_ub_zm].set(zero)
-        vpwp_pert = vpwp_pert.at[:, gr.k_ub_zm].set(zero)
+        upwp_pert = upwp_pert.at[gr.k_ub_zm, :].set(zero)
+        vpwp_pert = vpwp_pert.at[gr.k_ub_zm, :].set(zero)
 
         # Compute the implicit portion of the um and vm equations.
         # Build the left-hand side matrix.
@@ -687,7 +687,7 @@ def advance_windm_edsclrm(
             tridiag_solve_method,
             l_implemented,
             stats, l_need_rcond,
-            lhs, rhs[:, :, :nrhs], err_info,
+            lhs, rhs[:nrhs, :, :], err_info,
         )
         if clubb_at_least_debug_level(0):
             jax.lax.cond(
@@ -704,20 +704,20 @@ def advance_windm_edsclrm(
                 lambda _: None, operand=None,
             )
 
-        solution = solution.at[:, :, :nrhs].set(solution_wind)
+        solution = solution.at[:nrhs, :, :].set(solution_wind)
 
-        um_pert = solution[:, :, windm_edsclrm_um - 1]
-        vm_pert = solution[:, :, windm_edsclrm_vm - 1]
+        um_pert = solution[windm_edsclrm_um - 1, :, :]
+        vm_pert = solution[windm_edsclrm_vm - 1, :, :]
 
         # Second part of momentum (implicit component)
 
         # Solve for x'w' at all intermediate model levels.
         # A Crank-Nicholson timestep is used.
         xpwp = calc_xpwp(nzm, nzt, ngrdcol, gr, Km_zm_p_nu10, um_pert)
-        upwp_pert = upwp_pert.at[:, 1:nzm - 1].add(-one_half * xpwp[:, 1:nzm - 1])
+        upwp_pert = upwp_pert.at[1:nzm - 1, :].add(-one_half * xpwp[1:nzm - 1, :])
 
         xpwp = calc_xpwp(nzm, nzt, ngrdcol, gr, Km_zm_p_nu10, vm_pert)
-        vpwp_pert = vpwp_pert.at[:, 1:nzm - 1].add(-one_half * xpwp[:, 1:nzm - 1])
+        vpwp_pert = vpwp_pert.at[1:nzm - 1, :].add(-one_half * xpwp[1:nzm - 1, :])
 
         # Clipping for u'w' and v'w'.
         upwp_pert, upwp_chnge = clip_covar(
@@ -749,29 +749,29 @@ def advance_windm_edsclrm(
             rhs_scalar, stats = windm_edsclrm_rhs(
                 nzm, nzt, ngrdcol, gr,
                 windm_edsclrm_scalar, dt,
-                lhs_diff, edsclrm[:, :, edsclr],
-                edsclrm_forcing[:, :, edsclr],
+                lhs_diff, edsclrm[edsclr, :, :],
+                edsclrm_forcing[edsclr, :, :],
                 rho_ds_zm, invrs_rho_ds_zt,
                 l_imp_sfc_momentum_flux,
-                wpedsclrp[:, gr.k_lb_zm, edsclr],
+                wpedsclrp[edsclr, gr.k_lb_zm, :],
                 stats,
             )
-            rhs = rhs.at[:, :, edsclr].set(rhs_scalar)
+            rhs = rhs.at[edsclr, :, :].set(rhs_scalar)
 
         for edsclr in range(edsclr_dim):
             # Store eddy scalar flux (explicit component)
             xpwp = calc_xpwp(
                 nzm, nzt, ngrdcol, gr,
-                Km_zm_p_nu10, edsclrm[:, :, edsclr],
+                Km_zm_p_nu10, edsclrm[edsclr, :, :],
             )
-            wpedsclrp = wpedsclrp.at[:, 1:nzm - 1, edsclr].set(
-                -one_half * xpwp[:, 1:nzm - 1]
+            wpedsclrp = wpedsclrp.at[edsclr, 1:nzm - 1, :].set(
+                -one_half * xpwp[1:nzm - 1, :]
             )
 
         # A zero-flux boundary condition at the top of the model, d(xm)/dz = 0,
         # means that x'w' at the top model level is 0,
         # since x'w' = - K_zm * d(xm)/dz.
-        wpedsclrp = wpedsclrp.at[:, gr.k_ub_zm, :edsclr_dim].set(zero)
+        wpedsclrp = wpedsclrp.at[:edsclr_dim, gr.k_ub_zm, :].set(zero)
 
         # Compute the implicit portion of the scalar equations.
         # Build the left-hand side matrix.
@@ -789,7 +789,7 @@ def advance_windm_edsclrm(
             tridiag_solve_method,
             l_implemented,
             stats, l_need_rcond,
-            lhs, rhs[:, :, :edsclr_dim], err_info,
+            lhs, rhs[:edsclr_dim, :, :], err_info,
         )
         if clubb_at_least_debug_level(0):
             jax.lax.cond(
@@ -806,24 +806,24 @@ def advance_windm_edsclrm(
                 lambda _: None, operand=None,
             )
 
-        solution = solution.at[:, :, :edsclr_dim].set(solution_scalar)
+        solution = solution.at[:edsclr_dim, :, :].set(solution_scalar)
 
         # Update eddy scalar quantities.
-        edsclrm = edsclrm.at[:, :, :edsclr_dim].set(solution[:, :, :edsclr_dim])
+        edsclrm = edsclrm.at[:edsclr_dim, :, :].set(solution[:edsclr_dim, :, :])
 
         if l_lmm_stepping:
-            edsclrm = edsclrm.at[:, :, :edsclr_dim].set(
-                one_half * (edsclrm_old[:, :, :edsclr_dim] + edsclrm[:, :, :edsclr_dim])
+            edsclrm = edsclrm.at[:edsclr_dim, :, :].set(
+                one_half * (edsclrm_old[:edsclr_dim, :, :] + edsclrm[:edsclr_dim, :, :])
             )
 
         for edsclr in range(edsclr_dim):
             # Second part of eddy scalar flux (implicit component)
             xpwp = calc_xpwp(
                 nzm, nzt, ngrdcol, gr,
-                Kmh_zm, edsclrm[:, :, edsclr],
+                Kmh_zm, edsclrm[edsclr, :, :],
             )
-            wpedsclrp = wpedsclrp.at[:, 1:nzm - 1, edsclr].set(
-                -one_half * xpwp[:, 1:nzm - 1]
+            wpedsclrp = wpedsclrp.at[edsclr, 1:nzm - 1, :].set(
+                -one_half * xpwp[1:nzm - 1, :]
             )
 
     if clubb_at_least_debug_level(0):
@@ -860,10 +860,10 @@ def advance_windm_edsclrm(
                             "edsclrm (pre-solve) # ",
                             edsclr + 1,
                             "=",
-                            old["edsclrm"][:, :, edsclr],
+                            old["edsclrm"][edsclr, :, :],
                             file=sys.stderr,
                         )
-                    print("edsclrm # ", edsclr + 1, "=", outputs["edsclrm"][:, :, edsclr], file=sys.stderr)
+                    print("edsclrm # ", edsclr + 1, "=", outputs["edsclrm"][edsclr, :, :], file=sys.stderr)
                 for name in ("upwp", "vpwp", "wpedsclrp"):
                     print(name + " = ", outputs[name], file=sys.stderr)
 
@@ -887,13 +887,13 @@ def advance_windm_edsclrm(
         def explicit_diffusion_stats(previous):
             """Compute the explicit-diffusion tendencies on sampled timesteps."""
             thlm_ed = jnp.where(
-                apply_explicit_diffusion[:, None],
-                (edsclrm[:, :, sclr_idx.iiedsclr_thl - 1] - thlm) / dt,
+                apply_explicit_diffusion[None, :],
+                (edsclrm[sclr_idx.iiedsclr_thl - 1, :, :] - thlm) / dt,
                 zero,
             )
             rtm_ed = jnp.where(
-                apply_explicit_diffusion[:, None],
-                (edsclrm[:, :, sclr_idx.iiedsclr_rt - 1] - rtm) / dt,
+                apply_explicit_diffusion[None, :],
+                (edsclrm[sclr_idx.iiedsclr_rt - 1, :, :] - rtm) / dt,
                 zero,
             )
 
@@ -901,22 +901,22 @@ def advance_windm_edsclrm(
 
         thlm_ed, rtm_ed = stats.sampled_value(
             explicit_diffusion_stats,
-            (jnp.zeros((ngrdcol, nzt)), jnp.zeros((ngrdcol, nzt))),
+            (jnp.zeros((nzt, ngrdcol)), jnp.zeros((nzt, ngrdcol))),
         )
 
         thlm = jnp.where(
-            apply_explicit_diffusion[:, None],
-            edsclrm[:, :, sclr_idx.iiedsclr_thl - 1],
+            apply_explicit_diffusion[None, :],
+            edsclrm[sclr_idx.iiedsclr_thl - 1, :, :],
             thlm,
         )
         rtm = jnp.where(
-            apply_explicit_diffusion[:, None],
-            edsclrm[:, :, sclr_idx.iiedsclr_rt - 1],
+            apply_explicit_diffusion[None, :],
+            edsclrm[sclr_idx.iiedsclr_rt - 1, :, :],
             rtm,
         )
     else:
-        thlm_ed = jnp.zeros((ngrdcol, nzt))
-        rtm_ed = jnp.zeros((ngrdcol, nzt))
+        thlm_ed = jnp.zeros((nzt, ngrdcol))
+        rtm_ed = jnp.zeros((nzt, ngrdcol))
 
     def accumulate_stats(stats):
         """Collect this diagnostic block only on sampled timesteps."""
@@ -934,9 +934,9 @@ def advance_windm_edsclrm(
                 gr.k_lb_zt, gr.k_ub_zt,
                 gr.dzt, rho_ds_zt, gr.grid_dir_indx,
                 fill_holes_type,
-                edsclrm[:, :, edsclr],
+                edsclrm[edsclr, :, :],
             )
-            edsclrm = edsclrm.at[:, :, edsclr].set(edsclrm_filled)
+            edsclrm = edsclrm.at[edsclr, :, :].set(edsclrm_filled)
 
     return (
         upwp_cl_num, vpwp_cl_num,
@@ -1594,101 +1594,101 @@ def windm_edsclrm_implicit_stats(
         else:
             return stats
 
-        imp_sfc_flux = jnp.zeros((ngrdcol, nzt))
+        imp_sfc_flux = jnp.zeros((nzt, ngrdcol))
 
         if l_imp_sfc_momentum_flux and stats.var_on_stats_list(name_ta):
             # Statistics:  implicit contributions for um or vm.
             # xm term ta is modified at level 2 to include the effects of the
             # surface flux.  In this case, this affects the implicit portion of
             # the term, which handles the main diagonal for the turbulent advection term.
-            imp_sfc_flux = imp_sfc_flux.at[:, gr.k_lb_zt].set(
+            imp_sfc_flux = imp_sfc_flux.at[gr.k_lb_zt, :].set(
                 -gr.grid_dir
-                * invrs_rho_ds_zt[:, gr.k_lb_zt]
-                * invrs_dzt[:, gr.k_lb_zt]
-                * rho_ds_zm[:, gr.k_lb_zm]
-                * (u_star_sqd / wind_speed[:, gr.k_lb_zt])
+                * invrs_rho_ds_zt[gr.k_lb_zt, :]
+                * invrs_dzt[gr.k_lb_zt, :]
+                * rho_ds_zm[gr.k_lb_zm, :]
+                * (u_star_sqd / wind_speed[gr.k_lb_zt, :])
             )
 
-        stats_tmp = jnp.zeros((ngrdcol, nzt))
+        stats_tmp = jnp.zeros((nzt, ngrdcol))
         if gr.grid_dir_indx > 0:
             # Lower boundary conditions
             # xm mean advection
             # xm term ma is completely implicit; record with stats_update.
-            stats_tmp = stats_tmp.at[:, 0].set(
-                -lhs_ma_zt[1, :, 0] * xm[:, 0]
-                -lhs_ma_zt[0, :, 0] * xm[:, 1]
+            stats_tmp = stats_tmp.at[0, :].set(
+                -lhs_ma_zt[0, :, 1] * xm[0, :]
+                -lhs_ma_zt[0, :, 0] * xm[1, :]
             )
             # Interior domain
             # xm mean advection
             # xm term ma is completely implicit; record with stats_update.
-            stats_tmp = stats_tmp.at[:, 1:-1].set(
-                -lhs_ma_zt[2, :, 1:-1] * xm[:, :-2]
-                -lhs_ma_zt[1, :, 1:-1] * xm[:, 1:-1]
-                -lhs_ma_zt[0, :, 1:-1] * xm[:, 2:]
+            stats_tmp = stats_tmp.at[1:-1, :].set(
+                -lhs_ma_zt[1:-1, :, 2] * xm[:-2, :]
+                -lhs_ma_zt[1:-1, :, 1] * xm[1:-1, :]
+                -lhs_ma_zt[1:-1, :, 0] * xm[2:, :]
             )
             # Upper boundary conditions
             # xm mean advection
             # xm term ma is completely implicit; record with stats_update.
-            stats_tmp = stats_tmp.at[:, -1].set(
-                -lhs_ma_zt[2, :, -1] * xm[:, -2]
-                -lhs_ma_zt[1, :, -1] * xm[:, -1]
+            stats_tmp = stats_tmp.at[-1, :].set(
+                -lhs_ma_zt[-1, :, 2] * xm[-2, :]
+                -lhs_ma_zt[-1, :, 1] * xm[-1, :]
             )
         else:
-            stats_tmp = stats_tmp.at[:, -1].set(
-                -lhs_ma_zt[1, :, -1] * xm[:, -1]
-                -lhs_ma_zt[2, :, -1] * xm[:, -2]
+            stats_tmp = stats_tmp.at[-1, :].set(
+                -lhs_ma_zt[-1, :, 1] * xm[-1, :]
+                -lhs_ma_zt[-1, :, 2] * xm[-2, :]
             )
-            stats_tmp = stats_tmp.at[:, 1:-1].set(
-                -lhs_ma_zt[0, :, 1:-1] * xm[:, 2:]
-                -lhs_ma_zt[1, :, 1:-1] * xm[:, 1:-1]
-                -lhs_ma_zt[2, :, 1:-1] * xm[:, :-2]
+            stats_tmp = stats_tmp.at[1:-1, :].set(
+                -lhs_ma_zt[1:-1, :, 0] * xm[2:, :]
+                -lhs_ma_zt[1:-1, :, 1] * xm[1:-1, :]
+                -lhs_ma_zt[1:-1, :, 2] * xm[:-2, :]
             )
-            stats_tmp = stats_tmp.at[:, 0].set(
-                -lhs_ma_zt[0, :, 0] * xm[:, 1]
-                -lhs_ma_zt[1, :, 0] * xm[:, 0]
+            stats_tmp = stats_tmp.at[0, :].set(
+                -lhs_ma_zt[0, :, 0] * xm[1, :]
+                -lhs_ma_zt[0, :, 1] * xm[0, :]
             )
         stats = stats.update(name_ma, stats_tmp)
 
-        stats_tmp = jnp.zeros((ngrdcol, nzt))
+        stats_tmp = jnp.zeros((nzt, ngrdcol))
         if gr.grid_dir_indx > 0:
             # Lower boundary conditions
             # xm turbulent transport (implicit component)
             # xm term ta has both implicit and explicit components;
             # finalize the implicit part with stats_finalize_budget.
-            stats_tmp = stats_tmp.at[:, 0].set(
-                (-one_half * lhs_diff[1, :, 0] + imp_sfc_flux[:, 0]) * xm[:, 0]
-                -one_half * lhs_diff[0, :, 0] * xm[:, 1]
+            stats_tmp = stats_tmp.at[0, :].set(
+                (-one_half * lhs_diff[0, :, 1] + imp_sfc_flux[0, :]) * xm[0, :]
+                -one_half * lhs_diff[0, :, 0] * xm[1, :]
             )
             # Interior domain
             # xm turbulent transport (implicit component)
             # xm term ta has both implicit and explicit components;
             # finalize the implicit part with stats_finalize_budget.
-            stats_tmp = stats_tmp.at[:, 1:-1].set(
-                -one_half * lhs_diff[2, :, 1:-1] * xm[:, :-2]
-                + (-one_half * lhs_diff[1, :, 1:-1] + imp_sfc_flux[:, 1:-1]) * xm[:, 1:-1]
-                -one_half * lhs_diff[0, :, 1:-1] * xm[:, 2:]
+            stats_tmp = stats_tmp.at[1:-1, :].set(
+                -one_half * lhs_diff[1:-1, :, 2] * xm[:-2, :]
+                + (-one_half * lhs_diff[1:-1, :, 1] + imp_sfc_flux[1:-1, :]) * xm[1:-1, :]
+                -one_half * lhs_diff[1:-1, :, 0] * xm[2:, :]
             )
             # Upper boundary conditions
             # xm turbulent transport (implicit component)
             # xm term ta has both implicit and explicit components;
             # finalize the implicit part with stats_finalize_budget.
-            stats_tmp = stats_tmp.at[:, -1].set(
-                -one_half * lhs_diff[2, :, -1] * xm[:, -2]
-                + (-one_half * lhs_diff[1, :, -1] + imp_sfc_flux[:, -1]) * xm[:, -1]
+            stats_tmp = stats_tmp.at[-1, :].set(
+                -one_half * lhs_diff[-1, :, 2] * xm[-2, :]
+                + (-one_half * lhs_diff[-1, :, 1] + imp_sfc_flux[-1, :]) * xm[-1, :]
             )
         else:
-            stats_tmp = stats_tmp.at[:, -1].set(
-                (-one_half * lhs_diff[1, :, -1] + imp_sfc_flux[:, -1]) * xm[:, -1]
-                -one_half * lhs_diff[2, :, -1] * xm[:, -2]
+            stats_tmp = stats_tmp.at[-1, :].set(
+                (-one_half * lhs_diff[-1, :, 1] + imp_sfc_flux[-1, :]) * xm[-1, :]
+                -one_half * lhs_diff[-1, :, 2] * xm[-2, :]
             )
-            stats_tmp = stats_tmp.at[:, 1:-1].set(
-                -one_half * lhs_diff[0, :, 1:-1] * xm[:, 2:]
-                + (-one_half * lhs_diff[1, :, 1:-1] + imp_sfc_flux[:, 1:-1]) * xm[:, 1:-1]
-                -one_half * lhs_diff[2, :, 1:-1] * xm[:, :-2]
+            stats_tmp = stats_tmp.at[1:-1, :].set(
+                -one_half * lhs_diff[1:-1, :, 0] * xm[2:, :]
+                + (-one_half * lhs_diff[1:-1, :, 1] + imp_sfc_flux[1:-1, :]) * xm[1:-1, :]
+                -one_half * lhs_diff[1:-1, :, 2] * xm[:-2, :]
             )
-            stats_tmp = stats_tmp.at[:, 0].set(
-                -one_half * lhs_diff[0, :, 0] * xm[:, 1]
-                + (-one_half * lhs_diff[1, :, 0] + imp_sfc_flux[:, 0]) * xm[:, 0]
+            stats_tmp = stats_tmp.at[0, :].set(
+                -one_half * lhs_diff[0, :, 0] * xm[1, :]
+                + (-one_half * lhs_diff[0, :, 1] + imp_sfc_flux[0, :]) * xm[0, :]
             )
         # Finalize implicit contributions for xm
         return stats.finalize_budget(name_ta, stats_tmp)
@@ -1767,20 +1767,20 @@ def compute_uv_tndcy(
             name_gf = "um_gf"
             name_cf = "um_cf"
             name_f = "um_f"
-            xm_gf = -fcor[:, None] * perp_wind_g
-            xm_cf = fcor[:, None] * perp_wind_m
+            xm_gf = -fcor[None, :] * perp_wind_g
+            xm_cf = fcor[None, :] * perp_wind_m
         elif solve_type == windm_edsclrm_vm:
             name_gf = "vm_gf"
             name_cf = "vm_cf"
             name_f = "vm_f"
-            xm_gf = fcor[:, None] * perp_wind_g
-            xm_cf = -fcor[:, None] * perp_wind_m
+            xm_gf = fcor[None, :] * perp_wind_g
+            xm_cf = -fcor[None, :] * perp_wind_m
         else:
             name_gf = ""
             name_cf = ""
             name_f = ""
-            xm_gf = jnp.zeros((ngrdcol, nzt))
-            xm_cf = jnp.zeros((ngrdcol, nzt))
+            xm_gf = jnp.zeros((nzt, ngrdcol))
+            xm_cf = jnp.zeros((nzt, ngrdcol))
 
         xm_tndcy = xm_gf + xm_cf + xm_forcing
 
@@ -1798,7 +1798,7 @@ def compute_uv_tndcy(
 
         stats = stats.sampled(accumulate_stats)
     else:
-        xm_tndcy = jnp.zeros((ngrdcol, nzt))
+        xm_tndcy = jnp.zeros((nzt, ngrdcol))
 
     return xm_tndcy, stats
 
@@ -1868,25 +1868,25 @@ def windm_edsclrm_lhs(
 
     # Add terms to lhs
     lhs = jnp.zeros_like(lhs_diff)
-    lhs = lhs.at[0].set(one_half * lhs_diff[0])
-    lhs = lhs.at[1].set(one_half * lhs_diff[1] + invrs_dt)
-    lhs = lhs.at[2].set(one_half * lhs_diff[2])
+    lhs = lhs.at[..., 0].set(one_half * lhs_diff[..., 0])
+    lhs = lhs.at[..., 1].set(one_half * lhs_diff[..., 1] + invrs_dt)
+    lhs = lhs.at[..., 2].set(one_half * lhs_diff[..., 2])
 
     # LHS mean advection term.
     if not l_implemented:
         if gr.grid_dir_indx > 0:
-            lhs = lhs.at[:, :, :nzt - 1].add(lhs_ma_zt[:, :, :nzt - 1])
+            lhs = lhs.at[:nzt - 1, :, :].add(lhs_ma_zt[:nzt - 1, :, :])
         else:
-            lhs = lhs.at[:, :, 1:nzt].add(lhs_ma_zt[:, :, 1:nzt])
+            lhs = lhs.at[1:nzt, :, :].add(lhs_ma_zt[1:nzt, :, :])
 
     if l_imp_sfc_momentum_flux:
         # LHS momentum surface flux.
-        lhs = lhs.at[1, :, gr.k_lb_zt].add(
+        lhs = lhs.at[gr.k_lb_zt, :, 1].add(
             gr.grid_dir
-            * invrs_rho_ds_zt[:, gr.k_lb_zt]
-            * gr.invrs_dzt[:, gr.k_lb_zt]
-            * rho_ds_zm[:, gr.k_lb_zm]
-            * (u_star_sqd / wind_speed[:, gr.k_lb_zt])
+            * invrs_rho_ds_zt[gr.k_lb_zt, :]
+            * gr.invrs_dzt[gr.k_lb_zt, :]
+            * rho_ds_zm[gr.k_lb_zm, :]
+            * (u_star_sqd / wind_speed[gr.k_lb_zt, :])
         )
 
     return lhs
@@ -1969,13 +1969,13 @@ def windm_edsclrm_rhs(
     else:
         name_ta = ""
 
-    rhs = jnp.zeros((ngrdcol, nzt))
+    rhs = jnp.zeros((nzt, ngrdcol))
     # Lower (ascending grid) or upper (descending grid) boundary calculation
-    rhs = rhs.at[:, 0].set(
+    rhs = rhs.at[0, :].set(
         one_half
-        * (-lhs_diff[1, :, 0] * xm[:, 0] - lhs_diff[0, :, 0] * xm[:, 1])
-        + xm_tndcy[:, 0]
-        + invrs_dt * xm[:, 0]
+        * (-lhs_diff[0, :, 1] * xm[0, :] - lhs_diff[0, :, 0] * xm[1, :])
+        + xm_tndcy[0, :]
+        + invrs_dt * xm[0, :]
     )
 
     # Non-boundary rhs calculation, this is a highly vectorized loop
@@ -1992,69 +1992,69 @@ def windm_edsclrm_rhs(
     #   - lhs_diff(2,i,k) * xm(i,k)
     #   - lhs_diff(3,i,k) * xm(i,k-1) )
     if gr.grid_dir_indx > 0:
-        rhs = rhs.at[:, 1:-1].set(
+        rhs = rhs.at[1:-1, :].set(
             one_half
             * (
-                -lhs_diff[2, :, 1:-1] * xm[:, :-2]
-                -lhs_diff[1, :, 1:-1] * xm[:, 1:-1]
-                -lhs_diff[0, :, 1:-1] * xm[:, 2:]
+                -lhs_diff[1:-1, :, 2] * xm[:-2, :]
+                -lhs_diff[1:-1, :, 1] * xm[1:-1, :]
+                -lhs_diff[1:-1, :, 0] * xm[2:, :]
             )
-            + xm_tndcy[:, 1:-1]
-            + invrs_dt * xm[:, 1:-1]
+            + xm_tndcy[1:-1, :]
+            + invrs_dt * xm[1:-1, :]
         )
     else:
-        rhs = rhs.at[:, 1:-1].set(
+        rhs = rhs.at[1:-1, :].set(
             one_half
             * (
-                -lhs_diff[0, :, 1:-1] * xm[:, 2:]
-                -lhs_diff[1, :, 1:-1] * xm[:, 1:-1]
-                -lhs_diff[2, :, 1:-1] * xm[:, :-2]
+                -lhs_diff[1:-1, :, 0] * xm[2:, :]
+                -lhs_diff[1:-1, :, 1] * xm[1:-1, :]
+                -lhs_diff[1:-1, :, 2] * xm[:-2, :]
             )
-            + xm_tndcy[:, 1:-1]
-            + invrs_dt * xm[:, 1:-1]
+            + xm_tndcy[1:-1, :]
+            + invrs_dt * xm[1:-1, :]
         )
 
     # Upper (ascending grid) or lower (descending grid) boundary calculation
-    rhs = rhs.at[:, -1].set(
+    rhs = rhs.at[-1, :].set(
         one_half
-        * (-lhs_diff[2, :, -1] * xm[:, -2] - lhs_diff[1, :, -1] * xm[:, -1])
-        + xm_tndcy[:, -1]
-        + invrs_dt * xm[:, -1]
+        * (-lhs_diff[-1, :, 2] * xm[-2, :] - lhs_diff[-1, :, 1] * xm[-1, :])
+        + xm_tndcy[-1, :]
+        + invrs_dt * xm[-1, :]
     )
 
     if stats.var_on_stats_list(name_ta):
         def accumulate_stats(stats):
             """Collect this diagnostic block only on sampled timesteps."""
-            stats_tmp = jnp.zeros((ngrdcol, nzt))
+            stats_tmp = jnp.zeros((nzt, ngrdcol))
             # Lower boundary
-            stats_tmp = stats_tmp.at[:, 0].set(
+            stats_tmp = stats_tmp.at[0, :].set(
                 one_half
-                * (lhs_diff[1, :, 0] * xm[:, 0] + lhs_diff[0, :, 0] * xm[:, 1])
+                * (lhs_diff[0, :, 1] * xm[0, :] + lhs_diff[0, :, 0] * xm[1, :])
             )
 
             if gr.grid_dir_indx > 0:
-                stats_tmp = stats_tmp.at[:, 1:-1].set(
+                stats_tmp = stats_tmp.at[1:-1, :].set(
                     one_half
                     * (
-                        lhs_diff[2, :, 1:-1] * xm[:, :-2]
-                        + lhs_diff[1, :, 1:-1] * xm[:, 1:-1]
-                        + lhs_diff[0, :, 1:-1] * xm[:, 2:]
+                        lhs_diff[1:-1, :, 2] * xm[:-2, :]
+                        + lhs_diff[1:-1, :, 1] * xm[1:-1, :]
+                        + lhs_diff[1:-1, :, 0] * xm[2:, :]
                     )
                 )
             else:
-                stats_tmp = stats_tmp.at[:, 1:-1].set(
+                stats_tmp = stats_tmp.at[1:-1, :].set(
                     one_half
                     * (
-                        lhs_diff[0, :, 1:-1] * xm[:, 2:]
-                        + lhs_diff[1, :, 1:-1] * xm[:, 1:-1]
-                        + lhs_diff[2, :, 1:-1] * xm[:, :-2]
+                        lhs_diff[1:-1, :, 0] * xm[2:, :]
+                        + lhs_diff[1:-1, :, 1] * xm[1:-1, :]
+                        + lhs_diff[1:-1, :, 2] * xm[:-2, :]
                     )
                 )
 
             # Upper boundary
-            stats_tmp = stats_tmp.at[:, -1].set(
+            stats_tmp = stats_tmp.at[-1, :].set(
                 one_half
-                * (lhs_diff[2, :, -1] * xm[:, -2] + lhs_diff[1, :, -1] * xm[:, -1])
+                * (lhs_diff[-1, :, 2] * xm[-2, :] + lhs_diff[-1, :, 1] * xm[-1, :])
             )
             # Statistics:  explicit contributions for um or vm.
             # xm term ta has both implicit and explicit components; call
@@ -2069,18 +2069,18 @@ def windm_edsclrm_rhs(
         # RHS generalized surface flux.
         sfc_term = (
             gr.grid_dir
-            * invrs_rho_ds_zt[:, gr.k_lb_zt]
-            * gr.invrs_dzt[:, gr.k_lb_zt]
-            * rho_ds_zm[:, gr.k_lb_zm]
+            * invrs_rho_ds_zt[gr.k_lb_zt, :]
+            * gr.invrs_dzt[gr.k_lb_zt, :]
+            * rho_ds_zm[gr.k_lb_zm, :]
             * xpwp_sfc
         )
-        rhs = rhs.at[:, gr.k_lb_zt].add(sfc_term)
+        rhs = rhs.at[gr.k_lb_zt, :].add(sfc_term)
 
         if stats.var_on_stats_list(name_ta):
             def accumulate_stats(stats):
                 """Collect this diagnostic block only on sampled timesteps."""
-                stats_tmp = jnp.zeros((ngrdcol, nzt))
-                stats_tmp = stats_tmp.at[:, gr.k_lb_zt].set(sfc_term)
+                stats_tmp = jnp.zeros((nzt, ngrdcol))
+                stats_tmp = stats_tmp.at[gr.k_lb_zt, :].set(sfc_term)
                 stats = stats.update_budget(name_ta, stats_tmp)
 
                 return stats

@@ -10,6 +10,7 @@ the SW two-stream tr/rr, and the beam-driven layer sources sigu/sigd. Then the s
 (re/vd/vu/td) and bottom-up diffuse-flux propagation (fudif/fddif) as the LW solver, plus the direct
 downward flux `fddir = μ0·slr·direct`.
 """
+from clubb_jax.src import VERTICAL_UNROLL
 import jax.numpy as jnp
 import jax.lax as lax
 
@@ -17,11 +18,13 @@ _EPS = 1.0e-02
 
 
 def two_rt_sw(ib, slr, amu0, wc, asym, tau, asdir, asdif, mbs):
-    """SW two-stream fluxes for 0-based band `ib` (0..mbs-1). `slr`/`amu0` = (ncol,) daylight
-    fraction / cos(zenith); `wc`/`asym`/`tau` = (ncol, nlm); `asdir`/`asdif` = (ncol, mbs) direct/
-    diffuse surface albedo. Returns (fudif, fddir, fddif), each (ncol, nlm+1)."""
-    ncol, nlm = wc.shape
-    mu0 = amu0[:, None]                                 # (ncol, 1)
+    """Return upward diffuse and downward direct and diffuse fluxes for one band.
+
+    Layer properties and level fluxes have one column per model column.
+    The first axis of asdir and asdif selects the shortwave band.
+    """
+    nlm, ncol = wc.shape
+    mu0 = amu0[None, :]
     inv_mu0 = 1.0 / mu0
 
     # ---- per-layer SW delta-Eddington coefficients ----
@@ -41,15 +44,15 @@ def two_rt_sw(ib, slr, amu0, wc, asym, tau, asdir, asdif, mbs):
     diff = kappa ** 2 - inv_mu0 ** 2
     near = jnp.abs(diff) < _EPS
     factb = jnp.where(near, 1.0 / _EPS, 1.0 / jnp.where(near, 1.0, diff))
-    cc = oms * slr[:, None] * factb
+    cc = oms * slr[None, :] * factb
     g3 = 0.5 - 0.75 * asy * mu0
     g4 = 1.0 - g3
     aa = g3 * (t - inv_mu0) + g4 * r
     bb = g4 * (t + inv_mu0) + g3 * r
 
-    # direct beam: direct[0]=1, direct[l]=prod exptau[0..l-1]  (ncol, nlm+1)
-    direct = jnp.concatenate([jnp.ones((ncol, 1)), jnp.cumprod(exptau, axis=1)], axis=1)
-    dlay = direct[:, :-1]                               # direct at each layer's top (ncol, nlm)
+    # Unit direct beam at cloud top. Each layer transmits to the level below.
+    direct = jnp.concatenate([jnp.ones((1, ncol)), jnp.cumprod(exptau, axis=0)], axis=0)
+    dlay = direct[:-1]
     sigu = cc * ((aa - rr * bb) - aa * tr * exptau) * dlay
     sigd = cc * (-bb * tr + (bb - rr * aa) * exptau) * dlay
 
@@ -64,26 +67,24 @@ def two_rt_sw(ib, slr, amu0, wc, asym, tau, asdir, asdif, mbs):
         return (re_n, vd_n), (re_n, vd_n, vu_l, prop)
 
     z = jnp.zeros(ncol)
-    (_, _), (re_nl, vd_nl, vu_l, td_l) = lax.scan(_add, (z, z), (rr.T, tr.T, sigu.T, sigd.T))
-    re = jnp.concatenate([z[None], re_nl], axis=0).T   # (ncol, nlm+1)
-    vd = jnp.concatenate([z[None], vd_nl], axis=0).T
-    vu = vu_l.T; td = td_l.T
+    _, (re, vd, vu, td) = lax.scan(
+        _add, (z, z), (rr, tr, sigu, sigd), unroll=VERTICAL_UNROLL,
+    )
 
-    # ---- 2. diffuse fluxes, bottom → up ----
-    fudif_sfc = (asdif[:, ib] * vd[:, nlm] + asdir[:, ib] * slr * amu0 * direct[:, nlm]) \
-        / (1.0 - asdif[:, ib] * re[:, nlm])
+    # Upward surface flux starts the bottom-to-top sweep. Each stored re and
+    # vd applies at the lower face of its layer, as in the adding recurrence.
+    fudif_sfc = (asdif[ib] * vd[-1] + asdir[ib] * slr * amu0 * direct[-1]) / (1.0 - asdif[ib] * re[-1])
 
-    def _flux(fu_l, idx):
-        l = idx + 1
-        fddif_l = re[:, l] * fu_l + vd[:, l]
-        fu_lm1 = tr[:, idx] * fu_l * td[:, idx] + vu[:, idx]
-        return fu_lm1, (fddif_l, fu_lm1)
+    def _flux(fu_below, layer):
+        re_below, vd_below, tr_layer, td_layer, vu_layer = layer
+        fd_below = re_below * fu_below + vd_below
+        fu_above = tr_layer * fu_below * td_layer + vu_layer
+        return fu_above, (fd_below, fu_above)
 
-    idxs = jnp.arange(nlm - 1, -1, -1)
-    _, (fddif_desc, fudif_desc) = lax.scan(_flux, fudif_sfc, idxs)
-    fddif = jnp.concatenate([jnp.zeros((ncol, 1)), fddif_desc[::-1].T], axis=1)        # fddif[0]=0
-    fudif = jnp.concatenate([fudif_desc[::-1].T, fudif_sfc[:, None]], axis=1)
-
-    # ---- 3. direct downward flux: fddir = μ0·slr·direct ----
-    fddir = (amu0 * slr)[:, None] * direct
+    _, (downward, upward) = lax.scan(
+        _flux, fudif_sfc, (re, vd, tr, td, vu), reverse=True, unroll=VERTICAL_UNROLL,
+    )
+    fddif = jnp.concatenate((z[None, :], downward), axis=0)
+    fudif = jnp.concatenate((upward, fudif_sfc[None, :]), axis=0)
+    fddir = (amu0 * slr)[None, :] * direct
     return fudif, fddir, fddif

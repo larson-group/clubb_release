@@ -82,14 +82,14 @@ own discovery and does not apply the wrappers' environment setup.
 | `input/`, `utilities/`, `tuner/` and root `auto_llm_generated_tests/pytests` | `clubb_python` | Auto-LLM-generated Python unit tests |
 | `tuner/auto_llm_generated_tests/pytests` | `clubb_tuner` | Tuner unit tests (first, before compilation) |
 | `clubb_python_api/auto_llm_generated_tests/pytests` | `clubb_python` | Auto-LLM-generated F2PY pytests |
-| `clubb_jax/auto_llm_generated_tests/pytests` (except `f2py_unit_tests`) | `clubb_jax` | Auto-LLM-generated JAX pytests |
-| `clubb_jax/auto_llm_generated_tests/pytests/f2py_unit_tests` | `clubb_jax` | Auto-LLM-generated JAX F2PY unit tests |
+| `clubb_jax/auto_llm_generated_tests/pytests` (including `f2py_unit_tests`) | `clubb_jax` | Unit Tests |
 | `dash_app/auto_llm_generated_tests/pytests` | `clubb_dash` | Auto-LLM-generated Dash pytests |
-| `clubb_jax/human_reviewed_tests/test_file_name_parity.py` | `clubb_jax` | File-name parity |
-| `clubb_jax/human_reviewed_tests/f2py_unit_tests` | `clubb_jax` | JAX vs Fortran hole filling |
+| `clubb_jax/human_reviewed_tests/test_file_name_parity.py` | `clubb_jax` | Unit Tests |
+| `clubb_jax/human_reviewed_tests/f2py_unit_tests` | `clubb_jax` | Unit Tests |
 
-Each generated suite has its own stage, so a suite can be skipped by
-commenting out its stage. The corresponding `clubb_branch_*` jobs use the same
+The JAX stage also checks Fortran declarations. It runs each check separately
+so a failure in one suite leaves the remaining checks enabled.
+The corresponding `clubb_branch_*` jobs use the same
 Jenkinsfiles and a `BRANCH` parameter.
 
 The entry points prepare their owned Python environments automatically, except
@@ -297,7 +297,7 @@ Examples:
 
 Checks that the real JAX-versus-Fortran comparison can detect model errors.
 Runs BOMEX for four 60-second timesteps and four columns, using
-`multi_col_stats` and the comparison harness's default tolerances.
+`minimal_stats` and the comparison harness's default tolerances.
 The numerical mutations use independent physical-signal checks with the
 effective tolerances in the comparison report.
 `CASE` and `TIMESTEPS_TO_RUN` are configured near the top of the script;

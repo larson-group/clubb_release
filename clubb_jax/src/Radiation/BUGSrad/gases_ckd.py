@@ -19,10 +19,11 @@ _N2O_CONC = 0.28e-6
 
 
 def pscale(ppl, stanp):
-    """Bracket each layer pressure `ppl` (ncol, nlm) in the ascending standard-pressure grid `stanp`
+    """Bracket each layer pressure `ppl` (nlm, ncol) in the ascending standard-pressure grid `stanp`
     (n,). Returns (pkd, ip1, ip2): the linear weight and the 0-based bracketing indices (faithful to
     pscale's 3-case logic: below stanp[0] → ip1=ip2=0; ≥ stanp[-1] → top bracket; else interior)."""
-    n = stanp.shape[0]
+    stanp = jnp.asarray(stanp)
+    n = stanp.size
     j = jnp.clip(jnp.searchsorted(stanp, ppl, side='right') - 1, 0, n - 2)   # interior lower bracket
     below = ppl < stanp[0]
     above = ppl >= stanp[-1]
@@ -35,12 +36,13 @@ def pscale(ppl, stanp):
 
 
 def _qk_core(coefk, tt, pkd, ip1, ip2, t0, ylo, yhi, yhi_set):
+    coefk = jnp.asarray(coefk)
     y1 = tt - t0
     y1 = jnp.where(y1 < ylo, ylo, y1)
     y1 = jnp.where(y1 > yhi, yhi_set, y1)                 # qkio3: >75 sets 70 (asymmetric, faithful)
 
     def kf(ip):
-        a, b, c = coefk[0][ip], coefk[1][ip], coefk[2][ip]
+        a, b, c = coefk[ip, 0], coefk[ip, 1], coefk[ip, 2]
         return jnp.exp(a + b * y1 + c * y1 ** 2)
 
     x1 = kf(ip1); x2 = kf(ip2)
@@ -94,7 +96,7 @@ _SOLAR = {1: 619.618, 2: 484.295, 3: 149.845, 4: 48.7302, 5: 31.6576, 6: 5.79927
 
 
 def gases(ib, ig, dp, tt, rmix, o3mix, umco2, umch4, umn2o, pkd, ip1, ip2, pp):
-    """Correlated-k gas transmission optical depth `tg` (ncol, nlm) + weight `hk` (scalar) for
+    """Correlated-k gas transmission optical depth `tg` (nlm, ncol) + weight `hk` (scalar) for
     spectral band `ib` (1-based, 1..18) and k-interval `ig` (0-based). Dispatch over gases_ckd.F90's
     18 cases using the ported helpers + the parsed `gases_ckd_data` tables. `pkd/ip1/ip2` are the
     pressure-weighting from `pscale` (the band driver computes them with STANPS/STANPIR)."""
@@ -102,7 +104,7 @@ def gases(ib, ig, dp, tt, rmix, o3mix, umco2, umch4, umn2o, pkd, ip1, ip2, pp):
     T = tables()
 
     def k3(name):     # qk on a 3D table's ig-slice
-        return qk(T[name][:, :, ig], tt, pkd, ip1, ip2)
+        return qk(T[name][ig], tt, pkd, ip1, ip2)
 
     def k2(name):     # qk on a 2D (ch4/n2o/hca/hcb) table
         return qk(T[name], tt, pkd, ip1, ip2)
@@ -120,11 +122,11 @@ def gases(ib, ig, dp, tt, rmix, o3mix, umco2, umch4, umn2o, pkd, ip1, ip2, pp):
         tg = tg1 + tg2 / 1.6 * umch4 + tg3 / 0.28 * umn2o
         hk = T[f'hk{ib}'][ig]
     elif ib == 12:                                         # H2O + O3 overlap
-        tg1 = qopo3i(qkio3(T['c12o3'][:, :, ig], tt, pkd, ip1, ip2), dp, o3mix)
+        tg1 = qopo3i(qkio3(T['c12o3'][ig], tt, pkd, ip1, ip2), dp, o3mix)
         tg2 = qoph2o(k2('c12h2o'), dp, rmix)
         tg = tg1 + tg2; hk = T['hk12'][ig]
     elif ib in (14, 15):                                   # H2O + CO2 overlap (Fu approach 2)
-        pq = jnp.where(pp[:, :-1] >= 63.1, rmix, 0.0)   # pp level≥63.1 hPa
+        pq = jnp.where(pp[:-1, :] >= 63.1, rmix, 0.0)   # pp level≥63.1 hPa
         fkga = k3(f'c{ib}hca'); fkgb = k3(f'c{ib}hcb')
         fkg = fkga / 330.0 * umco2 + pq * fkgb
         tg = qophc(fkg, dp); hk = T[f'hk{ib}'][ig]

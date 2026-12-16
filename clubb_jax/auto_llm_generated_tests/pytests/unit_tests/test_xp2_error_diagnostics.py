@@ -21,9 +21,9 @@ def test_multiple_lhs_diagnostic_uses_runtime_parameters(capsys):
     """Cached calls print on failure, retain incoming fields, and flag all columns."""
     gr = setup_grid(ngrdcol=2, deltaz=100., zm_init=0., zm_top=500., grid_type=1)
     nc, nt, nm = gr.ngrdcol, gr.nzt, gr.nzm
-    zt = lambda v: jnp.full((nc, nt), v, dtype=jnp.float64)
-    zm = lambda v: jnp.full((nc, nm), v, dtype=jnp.float64)
-    scalar = jnp.zeros((nc, nm, 0))
+    zt = lambda v: jnp.full((nt, nc), v, dtype=jnp.float64)
+    zm = lambda v: jnp.full((nm, nc), v, dtype=jnp.float64)
+    scalar = jnp.zeros((0, nm, nc))
     args = dict(
         nzm=nm, nzt=nt, ngrdcol=nc, sclr_dim=0, sclr_tol=jnp.zeros(0), gr=gr,
         sclr_idx=SclrIdx(-1, -1, -1, -1, -1, -1),
@@ -36,9 +36,9 @@ def test_multiple_lhs_diagnostic_uses_runtime_parameters(capsys):
         rho_ds_zm=zm(1), rho_ds_zt=zt(1), invrs_rho_ds_zm=zm(1),
         thv_ds_zm=zm(300), cloud_frac=zt(0),
         pdf_implicit_coefs_terms=init_pdf_implicit_coefs_terms_api(nt, nc, 0),
-        dt=60., fcor_y=jnp.zeros(nc), sclrm=jnp.zeros((nc, nt, 0)),
-        wpsclrp=scalar, wpsclrp2=jnp.zeros((nc, nt, 0)),
-        wpsclrprtp=jnp.zeros((nc, nt, 0)), wpsclrpthlp=jnp.zeros((nc, nt, 0)),
+        dt=60., fcor_y=jnp.zeros(nc), sclrm=jnp.zeros((0, nt, nc)),
+        wpsclrp=scalar, wpsclrp2=jnp.zeros((0, nt, nc)),
+        wpsclrprtp=jnp.zeros((0, nt, nc)), wpsclrpthlp=jnp.zeros((0, nt, nc)),
         lhs_splat_wp2=zm(0),
         nu_vert_res_dep=NuVertResDep(nm, *(jnp.zeros(nc) for _ in range(7))),
         iiPDF_type=iiPDF_ADG1, tridiag_solve_method=2, fill_holes_type=0,
@@ -49,9 +49,9 @@ def test_multiple_lhs_diagnostic_uses_runtime_parameters(capsys):
         rtp2=zm(.001), thlp2=zm(.01), rtpthlp=zm(0), up2=zm(.1), vp2=zm(.1),
         sclrp2=scalar, sclrprtp=scalar, sclrpthlp=scalar, err_info=ErrInfo.initialized(nc),
     )
-    params = jnp.ones((nc, nparams))
+    params = jnp.ones((nparams, nc))
     for failed in (False, True, True, False):
-        args["clubb_params"] = params.at[1, iC2thl].set(2.) if failed else params
+        args["clubb_params"] = params.at[iC2thl, 1].set(2.) if failed else params
         result = advance_xp2_xpyp(**args)
         jax.block_until_ready(result)
         jax.effects_barrier()

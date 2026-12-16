@@ -12,9 +12,9 @@ _X_TOL_SQD = 1.0e-4
 
 def _inputs(seed):
     rng = np.random.default_rng(seed)
-    Skx = rng.uniform(-3, 3, (NG, NZ))
-    wpxp = rng.uniform(-1, 1, (NG, NZ))
-    xp2 = rng.uniform(0.01, 2.0, (NG, NZ))
+    Skx = rng.uniform(-3, 3, (NZ, NG))
+    wpxp = rng.uniform(-1, 1, (NZ, NG))
+    xp2 = rng.uniform(0.01, 2.0, (NZ, NG))
     return Skx, wpxp, xp2
 
 
@@ -25,9 +25,9 @@ def test_invariants():
     assert np.all(small_m >= 0.05 - 1e-12), "small_m below the 0.05 floor for varying x"
     # Constant-x limit.
     mf0, M0, m0 = (np.asarray(x) for x in
-                   calc_Luhar_params(np.array([[1.0]]), np.array([[0.5]]), np.array([[1e-8]]), _X_TOL_SQD))
-    assert abs(mf0[0, 0] - 0.5) < 1e-14 and M0[0, 0] == 0.0 and m0[0, 0] == 0.0, "constant-x limit"
+                   calc_Luhar_params((np.array([[1.0]])).T, (np.array([[0.5]])).T, (np.array([[1e-8]])).T, _X_TOL_SQD))
+    assert abs(mf0[..., 0, 0] - 0.5) < 1e-14 and M0[..., 0, 0] == 0.0 and m0[..., 0, 0] == 0.0, "constant-x limit"
     # Unskewed -> mixt_frac = 0.5.
-    mfs = np.asarray(calc_Luhar_params(np.array([[0.0]]), np.array([[0.5]]), np.array([[1.0]]), _X_TOL_SQD)[0])
-    assert abs(mfs[0, 0] - 0.5) < 1e-14, "Skx=0 should give mixt_frac=0.5"
+    mfs = np.asarray(calc_Luhar_params((np.array([[0.0]])).T, (np.array([[0.5]])).T, (np.array([[1.0]])).T, _X_TOL_SQD)[0])
+    assert abs(mfs[..., 0, 0] - 0.5) < 1e-14, "Skx=0 should give mixt_frac=0.5"
     print("  invariants: mixt_frac in [0,1], small_m>=0.05, constant-x & unskewed limits  PASS")

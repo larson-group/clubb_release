@@ -48,10 +48,10 @@ def test_closed_form():
 
 def _chol(C):
     sw, sx, sy = C['sw'], C['sx'], C['sy']
-    cov = np.array([[sw * sw, C['cwx'] * sw * sx, C['cwy'] * sw * sy],
+    cov = (np.array([[sw * sw, C['cwx'] * sw * sx, C['cwy'] * sw * sy],
                     [C['cwx'] * sw * sx, sx * sx, C['cxy'] * sx * sy],
-                    [C['cwy'] * sw * sy, C['cxy'] * sx * sy, sy * sy]])
-    return np.linalg.cholesky(cov)
+                    [C['cwy'] * sw * sy, C['cxy'] * sx * sy, sy * sy]])).T
+    return (np.linalg.cholesky((cov).T)).T
 
 
 def test_monte_carlo():
@@ -59,11 +59,11 @@ def test_monte_carlo():
     N = 12_000_000
     a = _args(); got = float(call_jax(calc_wpxpyp_pdf, *a)); wm, xm, ym = a[0], a[1], a[2]
     L1, L2 = _chol(_C1), _chol(_C2)
-    z = rng.standard_normal((3, N))
-    s1 = np.array([[_C1['mw']], [_C1['mx']], [_C1['my']]]) + L1 @ z
-    s2 = np.array([[_C2['mw']], [_C2['mx']], [_C2['my']]]) + L2 @ z
+    z = rng.standard_normal((N, 3))
+    s1 = (np.array([[_C1['mw']], [_C1['mx']], [_C1['my']]])).T + (z @ L1)
+    s2 = (np.array([[_C2['mw']], [_C2['mx']], [_C2['my']]])).T + (z @ L2)
     pick = rng.random(N) < _A
-    w = np.where(pick, s1[0], s2[0]); x = np.where(pick, s1[1], s2[1]); y = np.where(pick, s1[2], s2[2])
+    w = np.where(pick, s1[..., 0], s2[..., 0]); x = np.where(pick, s1[..., 1], s2[..., 1]); y = np.where(pick, s1[..., 2], s2[..., 2])
     mc = np.mean((w - wm) * (x - xm) * (y - ym))
     rel = abs(got - mc) / (abs(mc) + 1e-300)
     assert rel < 8e-3, f"calc_wpxpyp_pdf vs MC: analytic {got} vs MC {mc} rel {rel:.2e}"

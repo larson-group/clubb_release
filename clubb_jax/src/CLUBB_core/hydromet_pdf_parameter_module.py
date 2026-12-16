@@ -128,7 +128,7 @@ def init_hydromet_pdf_params():
 def init_precip_fracs(nzt, ngrdcol):
     """Initialize the elements of precip_fracs."""
     # Allocate precip frac arrays
-    z = jnp.zeros((ngrdcol, nzt))
+    z = jnp.zeros((nzt, ngrdcol))
     # Set metadata values
     # Zero precip_fracs
     return PrecipitationFractions(ngrdcol=ngrdcol, nzt=nzt,
@@ -138,6 +138,6 @@ def init_precip_fracs(nzt, ngrdcol):
 def zero_precip_fracs(precip_fracs):
     """Initialize the elements of precip_fracs."""
     # Initialize precip_fracs.
-    z = jnp.zeros((precip_fracs.ngrdcol, precip_fracs.nzt))
+    z = jnp.zeros((precip_fracs.nzt, precip_fracs.ngrdcol))
     return PrecipitationFractions(ngrdcol=precip_fracs.ngrdcol, nzt=precip_fracs.nzt,
                                   precip_frac=z, precip_frac_1=z, precip_frac_2=z)

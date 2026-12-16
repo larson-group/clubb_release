@@ -288,7 +288,7 @@ def diffusion_zt_lhs(
         real( kind = core_rknd ), dimension(3,ngrdcol,nzt), intent(out) :: &
           lhs     ! LHS coefficient of diffusion term    [1/s]
     """
-    K_zm_nu = K_zm + nu[:, None]
+    K_zm_nu = K_zm + nu[None, :]
 
     # ------------------------ Begin code ------------------------
 
@@ -305,66 +305,66 @@ def diffusion_zt_lhs(
         max_drho = jnp.maximum(gd * drhoKdz_zt, zero)
 
         # k = 1 (bottom level); lower boundary level
-        super_upwind_bot = gd * min_drho[:, :1] * gr.invrs_dzm[:, 1:2]
-        main_upwind_bot = -gd * min_drho[:, :1] * gr.invrs_dzm[:, 1:2]
-        sub_upwind_bot = jnp.zeros((ngrdcol, 1))
+        super_upwind_bot = gd * min_drho[:1, :] * gr.invrs_dzm[1:2, :]
+        main_upwind_bot = -gd * min_drho[:1, :] * gr.invrs_dzm[1:2, :]
+        sub_upwind_bot = jnp.zeros((1, ngrdcol))
 
         # Most of the interior model; normal conditions.
-        super_upwind_int = gd * min_drho[:, 1:-1] * gr.invrs_dzm[:, 2:-1]
+        super_upwind_int = gd * min_drho[1:-1, :] * gr.invrs_dzm[2:-1, :]
         main_upwind_int = (
-            -gd * min_drho[:, 1:-1] * gr.invrs_dzm[:, 2:-1]
-            + gd * max_drho[:, 1:-1] * gr.invrs_dzm[:, 1:-2]
+            -gd * min_drho[1:-1, :] * gr.invrs_dzm[2:-1, :]
+            + gd * max_drho[1:-1, :] * gr.invrs_dzm[1:-2, :]
         )
-        sub_upwind_int = -gd * max_drho[:, 1:-1] * gr.invrs_dzm[:, 1:-2]
+        sub_upwind_int = -gd * max_drho[1:-1, :] * gr.invrs_dzm[1:-2, :]
 
         # k = nzt (top level); upper boundary level.
         # Only relevant if zero-flux boundary conditions are used.
-        super_upwind_top = jnp.zeros((ngrdcol, 1))
-        main_upwind_top = gd * max_drho[:, -1:] * gr.invrs_dzm[:, nzm - 2:nzm - 1]
-        sub_upwind_top = -gd * max_drho[:, -1:] * gr.invrs_dzm[:, nzm - 2:nzm - 1]
+        super_upwind_top = jnp.zeros((1, ngrdcol))
+        main_upwind_top = gd * max_drho[-1:, :] * gr.invrs_dzm[nzm - 2:nzm - 1, :]
+        sub_upwind_top = -gd * max_drho[-1:, :] * gr.invrs_dzm[nzm - 2:nzm - 1, :]
 
         lhs_upwind = jnp.stack(
             [
-                jnp.concatenate([super_upwind_bot, super_upwind_int, super_upwind_top], axis=1),
-                jnp.concatenate([main_upwind_bot, main_upwind_int, main_upwind_top], axis=1),
-                jnp.concatenate([sub_upwind_bot, sub_upwind_int, sub_upwind_top], axis=1),
+                jnp.concatenate([super_upwind_bot, super_upwind_int, super_upwind_top], axis=-2),
+                jnp.concatenate([main_upwind_bot, main_upwind_int, main_upwind_top], axis=-2),
+                jnp.concatenate([sub_upwind_bot, sub_upwind_int, sub_upwind_top], axis=-2),
             ],
-            axis=0,
+            axis=-1,
         )
 
-        K_zt_nu = K_zt + nu[:, None]
+        K_zt_nu = K_zt + nu[None, :]
 
         # k = 1 (bottom level); lower boundary level.
         # Only relevant if zero-flux boundary conditions are used.
         # These k=1 lines currently do not have any effect on model results.
         # These k=1 level of this "lhs" array is not fed into
         # the final LHS matrix that will be used to solve for the next timestep.
-        common_bot = gr.invrs_dzt[:, :1] * K_zt_nu[:, :1] * gr.invrs_dzm[:, 1:2]
-        super_bot = -common_bot + lhs_upwind[0, :, :1]
-        main_bot = common_bot + lhs_upwind[1, :, :1]
-        sub_bot = lhs_upwind[2, :, :1]
+        common_bot = gr.invrs_dzt[:1, :] * K_zt_nu[:1, :] * gr.invrs_dzm[1:2, :]
+        super_bot = -common_bot + lhs_upwind[:1, :, 0]
+        main_bot = common_bot + lhs_upwind[:1, :, 1]
+        sub_bot = lhs_upwind[:1, :, 2]
 
         # Most of the interior model; normal conditions.
-        common_int = gr.invrs_dzt[:, 1:-1] * K_zt_nu[:, 1:-1]
+        common_int = gr.invrs_dzt[1:-1, :] * K_zt_nu[1:-1, :]
         super_int = (
-            -common_int * gr.invrs_dzm[:, 2:-1]
-            + lhs_upwind[0, :, 1:-1]
+            -common_int * gr.invrs_dzm[2:-1, :]
+            + lhs_upwind[1:-1, :, 0]
         )
         main_int = (
-            common_int * (gr.invrs_dzm[:, 2:-1] + gr.invrs_dzm[:, 1:-2])
-            + lhs_upwind[1, :, 1:-1]
+            common_int * (gr.invrs_dzm[2:-1, :] + gr.invrs_dzm[1:-2, :])
+            + lhs_upwind[1:-1, :, 1]
         )
         sub_int = (
-            -common_int * gr.invrs_dzm[:, 1:-2]
-            + lhs_upwind[2, :, 1:-1]
+            -common_int * gr.invrs_dzm[1:-2, :]
+            + lhs_upwind[1:-1, :, 2]
         )
 
         # k = nzt (top level); upper boundary level.
         # Only relevant if zero-flux boundary conditions are used.
-        common_top = gr.invrs_dzt[:, -1:] * K_zt_nu[:, -1:] * gr.invrs_dzm[:, nzm - 2:nzm - 1]
-        super_top = lhs_upwind[0, :, -1:]
-        main_top = common_top + lhs_upwind[1, :, -1:]
-        sub_top = -common_top + lhs_upwind[2, :, -1:]
+        common_top = gr.invrs_dzt[-1:, :] * K_zt_nu[-1:, :] * gr.invrs_dzm[nzm - 2:nzm - 1, :]
+        super_top = lhs_upwind[-1:, :, 0]
+        main_top = common_top + lhs_upwind[-1:, :, 1]
+        sub_top = -common_top + lhs_upwind[-1:, :, 2]
     else:
         # k = 1 (bottom level); lower boundary level.
         # Only relevant if zero-flux boundary conditions are used.
@@ -372,26 +372,26 @@ def diffusion_zt_lhs(
         # These k=1 level of this "lhs" array is not fed into
         # the final LHS matrix that will be used to solve for the next timestep.
         common_bot = (
-            gr.invrs_dzt[:, :1] * invrs_rho_ds_ztzxt[:, :1]
-            * K_zm_nu[:, 1:2] * rho_ds_zm[:, 1:2] * gr.invrs_dzm[:, 1:2]
+            gr.invrs_dzt[:1, :] * invrs_rho_ds_ztzxt[:1, :]
+            * K_zm_nu[1:2, :] * rho_ds_zm[1:2, :] * gr.invrs_dzm[1:2, :]
         )
         super_bot = -common_bot
         main_bot = common_bot
-        sub_bot = jnp.zeros((ngrdcol, 1))
+        sub_bot = jnp.zeros((1, ngrdcol))
 
         # Most of the interior model; normal conditions.
-        scale_int = gr.invrs_dzt[:, 1:-1] * invrs_rho_ds_ztzxt[:, 1:-1]
+        scale_int = gr.invrs_dzt[1:-1, :] * invrs_rho_ds_ztzxt[1:-1, :]
 
         # Thermodynamic superdiagonal: [ x var_zt(k+1,<t+1>) ]
         super_int = (
-            -scale_int * K_zm_nu[:, 2:-1]
-            * rho_ds_zm[:, 2:-1] * gr.invrs_dzm[:, 2:-1]
+            -scale_int * K_zm_nu[2:-1, :]
+            * rho_ds_zm[2:-1, :] * gr.invrs_dzm[2:-1, :]
         )
 
         # Thermodynamic subdiagonal: [ x var_zt(k-1,<t+1>) ]
         sub_int = (
-            -scale_int * K_zm_nu[:, 1:-2]
-            * rho_ds_zm[:, 1:-2] * gr.invrs_dzm[:, 1:-2]
+            -scale_int * K_zm_nu[1:-2, :]
+            * rho_ds_zm[1:-2, :] * gr.invrs_dzm[1:-2, :]
         )
 
         # Thermodynamic main diagonal: [ x var_zt(k,<t+1>) ]
@@ -400,19 +400,19 @@ def diffusion_zt_lhs(
         # k = nzt (top level); upper boundary level.
         # Only relevant if zero-flux boundary conditions are used.
         common_top = (
-            gr.invrs_dzt[:, -1:] * invrs_rho_ds_ztzxt[:, -1:]
-            * K_zm_nu[:, nzm - 2:nzm - 1]
-            * rho_ds_zm[:, nzm - 2:nzm - 1]
-            * gr.invrs_dzm[:, nzm - 2:nzm - 1]
+            gr.invrs_dzt[-1:, :] * invrs_rho_ds_ztzxt[-1:, :]
+            * K_zm_nu[nzm - 2:nzm - 1, :]
+            * rho_ds_zm[nzm - 2:nzm - 1, :]
+            * gr.invrs_dzm[nzm - 2:nzm - 1, :]
         )
-        super_top = jnp.zeros((ngrdcol, 1))
+        super_top = jnp.zeros((1, ngrdcol))
         main_top = common_top
         sub_top = -common_top
 
-    superdiag = jnp.concatenate([super_bot, super_int, super_top], axis=1)
-    maindiag = jnp.concatenate([main_bot, main_int, main_top], axis=1)
-    subdiag = jnp.concatenate([sub_bot, sub_int, sub_top], axis=1)
-    return jnp.stack([superdiag, maindiag, subdiag], axis=0)
+    superdiag = jnp.concatenate([super_bot, super_int, super_top], axis=-2)
+    maindiag = jnp.concatenate([main_bot, main_int, main_top], axis=-2)
+    subdiag = jnp.concatenate([sub_bot, sub_int, sub_top], axis=-2)
+    return jnp.stack([superdiag, maindiag, subdiag], axis=-1)
 
 
 @partial(jax.jit, static_argnames=("nzm", "nzt", "ngrdcol"))
@@ -662,7 +662,7 @@ def diffusion_zm_lhs(
         real( kind = core_rknd ), dimension(3,ngrdcol,nzm), intent(out) :: &
           lhs     ! LHS coefficient of diffusion term    [1/s]
     """
-    K_zt_nu = K_zt + nu[:, None]
+    K_zt_nu = K_zt + nu[None, :]
 
     # ------------Begin code------------------------------
 
@@ -679,66 +679,66 @@ def diffusion_zm_lhs(
         max_drho = jnp.maximum(gd * drhoKdz_zm, zero)
 
         # k = 1 (bottom level); lower boundary level
-        super_upwind_bot = gd * min_drho[:, :1] * gr.invrs_dzt[:, :1]
-        main_upwind_bot = -gd * min_drho[:, :1] * gr.invrs_dzt[:, :1]
-        sub_upwind_bot = jnp.zeros((ngrdcol, 1))
+        super_upwind_bot = gd * min_drho[:1, :] * gr.invrs_dzt[:1, :]
+        main_upwind_bot = -gd * min_drho[:1, :] * gr.invrs_dzt[:1, :]
+        sub_upwind_bot = jnp.zeros((1, ngrdcol))
 
         # Most of the interior model; normal conditions.
-        super_upwind_int = gd * min_drho[:, 1:-1] * gr.invrs_dzt[:, 1:]
+        super_upwind_int = gd * min_drho[1:-1, :] * gr.invrs_dzt[1:, :]
         main_upwind_int = (
-            -gd * min_drho[:, 1:-1] * gr.invrs_dzt[:, 1:]
-            + gd * max_drho[:, 1:-1] * gr.invrs_dzt[:, :-1]
+            -gd * min_drho[1:-1, :] * gr.invrs_dzt[1:, :]
+            + gd * max_drho[1:-1, :] * gr.invrs_dzt[:-1, :]
         )
-        sub_upwind_int = -gd * max_drho[:, 1:-1] * gr.invrs_dzt[:, :-1]
+        sub_upwind_int = -gd * max_drho[1:-1, :] * gr.invrs_dzt[:-1, :]
 
         # k = nzm (top level); upper boundary level.
         # Only relevant if zero-flux boundary conditions are used.
-        super_upwind_top = jnp.zeros((ngrdcol, 1))
-        main_upwind_top = gd * max_drho[:, -1:] * gr.invrs_dzt[:, -1:]
-        sub_upwind_top = -gd * max_drho[:, -1:] * gr.invrs_dzt[:, -1:]
+        super_upwind_top = jnp.zeros((1, ngrdcol))
+        main_upwind_top = gd * max_drho[-1:, :] * gr.invrs_dzt[-1:, :]
+        sub_upwind_top = -gd * max_drho[-1:, :] * gr.invrs_dzt[-1:, :]
 
         lhs_upwind = jnp.stack(
             [
-                jnp.concatenate([super_upwind_bot, super_upwind_int, super_upwind_top], axis=1),
-                jnp.concatenate([main_upwind_bot, main_upwind_int, main_upwind_top], axis=1),
-                jnp.concatenate([sub_upwind_bot, sub_upwind_int, sub_upwind_top], axis=1),
+                jnp.concatenate([super_upwind_bot, super_upwind_int, super_upwind_top], axis=-2),
+                jnp.concatenate([main_upwind_bot, main_upwind_int, main_upwind_top], axis=-2),
+                jnp.concatenate([sub_upwind_bot, sub_upwind_int, sub_upwind_top], axis=-2),
             ],
-            axis=0,
+            axis=-1,
         )
 
-        K_zm_nu = K_zm + nu[:, None]
+        K_zm_nu = K_zm + nu[None, :]
 
         # k = 1; lower boundary level at surface.
         # Only relevant if zero-flux boundary conditions are used.
         # These k=1 lines currently do not have any effect on model results.
         # These k=1 level of this "lhs" array is not fed into
         # the final LHS matrix that will be used to solve for the next timestep.
-        common_bot = gr.invrs_dzm[:, :1] * K_zm_nu[:, :1] * gr.invrs_dzt[:, :1]
-        super_bot = -common_bot + lhs_upwind[0, :, :1]
-        main_bot = common_bot + lhs_upwind[1, :, :1]
-        sub_bot = lhs_upwind[2, :, :1]
+        common_bot = gr.invrs_dzm[:1, :] * K_zm_nu[:1, :] * gr.invrs_dzt[:1, :]
+        super_bot = -common_bot + lhs_upwind[:1, :, 0]
+        main_bot = common_bot + lhs_upwind[:1, :, 1]
+        sub_bot = lhs_upwind[:1, :, 2]
 
         # Most of the interior model; normal conditions.
-        common_int = gr.invrs_dzm[:, 1:-1] * K_zm_nu[:, 1:-1]
+        common_int = gr.invrs_dzm[1:-1, :] * K_zm_nu[1:-1, :]
         super_int = (
-            -common_int * gr.invrs_dzt[:, 1:]
-            + lhs_upwind[0, :, 1:-1]
+            -common_int * gr.invrs_dzt[1:, :]
+            + lhs_upwind[1:-1, :, 0]
         )
         main_int = (
-            common_int * (gr.invrs_dzt[:, 1:] + gr.invrs_dzt[:, :-1])
-            + lhs_upwind[1, :, 1:-1]
+            common_int * (gr.invrs_dzt[1:, :] + gr.invrs_dzt[:-1, :])
+            + lhs_upwind[1:-1, :, 1]
         )
         sub_int = (
-            -common_int * gr.invrs_dzt[:, :-1]
-            + lhs_upwind[2, :, 1:-1]
+            -common_int * gr.invrs_dzt[:-1, :]
+            + lhs_upwind[1:-1, :, 2]
         )
 
         # k = nzm (top level); upper boundary level.
         # Only relevant if zero-flux boundary conditions are used.
-        common_top = gr.invrs_dzm[:, -1:] * K_zm_nu[:, -1:] * gr.invrs_dzt[:, -1:]
-        super_top = lhs_upwind[0, :, -1:]
-        main_top = common_top + lhs_upwind[1, :, -1:]
-        sub_top = -common_top + lhs_upwind[2, :, -1:]
+        common_top = gr.invrs_dzm[-1:, :] * K_zm_nu[-1:, :] * gr.invrs_dzt[-1:, :]
+        super_top = lhs_upwind[-1:, :, 0]
+        main_top = common_top + lhs_upwind[-1:, :, 1]
+        sub_top = -common_top + lhs_upwind[-1:, :, 2]
     else:
         # k = 1; lower boundary level at surface.
         # Only relevant if zero-flux boundary conditions are used.
@@ -746,26 +746,26 @@ def diffusion_zm_lhs(
         # These k=1 level of this "lhs" array is not fed into
         # the final LHS matrix that will be used to solve for the next timestep.
         common_bot = (
-            gr.invrs_dzm[:, :1] * invrs_rho_ds_zm[:, :1]
-            * K_zt_nu[:, :1] * rho_ds_zt[:, :1] * gr.invrs_dzt[:, :1]
+            gr.invrs_dzm[:1, :] * invrs_rho_ds_zm[:1, :]
+            * K_zt_nu[:1, :] * rho_ds_zt[:1, :] * gr.invrs_dzt[:1, :]
         )
         super_bot = -common_bot
         main_bot = common_bot
-        sub_bot = jnp.zeros((ngrdcol, 1))
+        sub_bot = jnp.zeros((1, ngrdcol))
 
         # Most of the interior model; normal conditions.
-        scale_int = gr.invrs_dzm[:, 1:-1] * invrs_rho_ds_zm[:, 1:-1]
+        scale_int = gr.invrs_dzm[1:-1, :] * invrs_rho_ds_zm[1:-1, :]
 
         # Momentum superdiagonal: [ x var_zm(k+1,<t+1>) ]
         super_int = (
-            -scale_int * K_zt_nu[:, 1:]
-            * rho_ds_zt[:, 1:] * gr.invrs_dzt[:, 1:]
+            -scale_int * K_zt_nu[1:, :]
+            * rho_ds_zt[1:, :] * gr.invrs_dzt[1:, :]
         )
 
         # Momentum subdiagonal: [ x var_zm(k-1,<t+1>) ]
         sub_int = (
-            -scale_int * K_zt_nu[:, :-1]
-            * rho_ds_zt[:, :-1] * gr.invrs_dzt[:, :-1]
+            -scale_int * K_zt_nu[:-1, :]
+            * rho_ds_zt[:-1, :] * gr.invrs_dzt[:-1, :]
         )
 
         # Momentum main diagonal: [ x var_zm(k,<t+1>) ]
@@ -774,14 +774,14 @@ def diffusion_zm_lhs(
         # k = nzm (top level); upper boundary level.
         # Only relevant if zero-flux boundary conditions are used.
         common_top = (
-            gr.invrs_dzm[:, -1:] * invrs_rho_ds_zm[:, -1:]
-            * K_zt_nu[:, -1:] * rho_ds_zt[:, -1:] * gr.invrs_dzt[:, -1:]
+            gr.invrs_dzm[-1:, :] * invrs_rho_ds_zm[-1:, :]
+            * K_zt_nu[-1:, :] * rho_ds_zt[-1:, :] * gr.invrs_dzt[-1:, :]
         )
-        super_top = jnp.zeros((ngrdcol, 1))
+        super_top = jnp.zeros((1, ngrdcol))
         main_top = common_top
         sub_top = -common_top
 
-    superdiag = jnp.concatenate([super_bot, super_int, super_top], axis=1)
-    maindiag = jnp.concatenate([main_bot, main_int, main_top], axis=1)
-    subdiag = jnp.concatenate([sub_bot, sub_int, sub_top], axis=1)
-    return jnp.stack([superdiag, maindiag, subdiag], axis=0)
+    superdiag = jnp.concatenate([super_bot, super_int, super_top], axis=-2)
+    maindiag = jnp.concatenate([main_bot, main_int, main_top], axis=-2)
+    subdiag = jnp.concatenate([sub_bot, sub_int, sub_top], axis=-2)
+    return jnp.stack([superdiag, maindiag, subdiag], axis=-1)

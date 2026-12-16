@@ -23,7 +23,7 @@ from clubb_jax.src.Radiation.radiation_module import radiation_driver
 def test_radiation_errors_print_on_each_failed_runtime_call(fixed_solar_angle, capsys, tmp_path):
     """Valid calls stay quiet; failed cached calls print and retain fatal flags."""
     gr = setup_grid(ngrdcol=2, deltaz=100., zm_init=0., zm_top=500., grid_type=1)
-    values = jnp.ones((gr.ngrdcol, gr.nzt))
+    values = jnp.ones((gr.nzt, gr.ngrdcol))
     params = initialize_radiation_parameters(
         dict(
             l_sw_radiation=True, l_fix_cos_solar_zen=fixed_solar_angle,
@@ -43,9 +43,9 @@ def test_radiation_errors_print_on_each_failed_runtime_call(fixed_solar_angle, c
         result = call_jax(radiation_driver,
             gr, jnp.asarray(bad_time if failed else 5.), 0., 0,
             gr.ngrdcol, 1, 1, 2020, 0., 0.,
-            values, jnp.ones((gr.ngrdcol, gr.nzm)), values, values, values, values,
+            values, jnp.ones((gr.nzm, gr.ngrdcol)), values, values, values, values,
             values, values, values,
-            jnp.zeros((gr.ngrdcol, gr.nzt, 0)), None, stats, info, params,
+            jnp.zeros((0, gr.nzt, gr.ngrdcol)), None, stats, info, params,
         )
         jax.block_until_ready(result)
         jax.effects_barrier()

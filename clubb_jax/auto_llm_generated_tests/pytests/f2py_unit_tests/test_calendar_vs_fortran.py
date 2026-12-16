@@ -1,7 +1,8 @@
 """Check the calendar.F90 port (Fliegel & van Flandern Julian-Day-Number routines)
 against Fortran."""
 
-from clubb_jax.auto_llm_generated_tests.pytests.array_inputs import call_jax
+from clubb_jax.auto_llm_generated_tests.pytests.f2py_unit_test_helpers import call_jax_from_fortran_arrays
+from clubb_jax.auto_llm_generated_tests.pytests.f2py_unit_test_helpers import call_jax_from_fortran_arrays as call_jax
 
 from clubb_jax.src.CLUBB_core.calendar import (
     compute_current_date_api,
@@ -22,8 +23,8 @@ def test_f2py_oracle():
     times = [0.0, 100.0, 86400.0, 86400 * 45 + 3600.5, 86400 * 400 + 12345.0, 86400 * 366 + 0.25]
     n = 0
     for d, m, y in _DATES:
-        assert bool(leap_year(y)) == bool(clubb_f2py.f2py_leap_year(y)), f"leap_year {y}"
-        assert int(gregorian2julian_day(d, m, y)) == int(clubb_f2py.f2py_gregorian2julian_day(d, m, y)), f"g2jd {(d, m, y)}"
+        assert bool(call_jax_from_fortran_arrays(leap_year, y)) == bool(clubb_f2py.f2py_leap_year(y)), f"leap_year {y}"
+        assert int(call_jax_from_fortran_arrays(gregorian2julian_day, d, m, y)) == int(clubb_f2py.f2py_gregorian2julian_day(d, m, y)), f"g2jd {(d, m, y)}"
         jd = call_jax(gregorian2julian_date, d, m, y)
         assert tuple(call_jax(julian2gregorian_date, jd)) == tuple(int(v) for v in clubb_f2py.f2py_julian2gregorian_date(jd)), f"j2g {jd}"
         for secs in times:

@@ -147,6 +147,7 @@ JAX adaptation:
 
 from __future__ import annotations
 
+from clubb_jax.src import VERTICAL_UNROLL
 from functools import partial
 from pathlib import Path
 
@@ -207,7 +208,7 @@ def simple_rad(
         Frad_LW = (
             radiation_parameters.F0 * jnp.exp(-radiation_parameters.kappa * LWP)
             + radiation_parameters.F1
-            * jnp.exp(-radiation_parameters.kappa * (LWP[:, 0:1] - LWP))
+            * jnp.exp(-radiation_parameters.kappa * (LWP[0:1, :] - LWP))
         )
     else:  # Mathematically equivalent to the above, but computationally cheaper
         Frad_LW = radiation_parameters.F0 * jnp.exp(-radiation_parameters.kappa * LWP)
@@ -216,7 +217,7 @@ def simple_rad(
         # Find the height of the isotherm rtm = 8.0 g/kg.
         above_threshold = rtm > 8.0e-3
         k_iso = jnp.sum(
-            jnp.cumprod(above_threshold.astype(jnp.int32), axis=1), axis=1
+            jnp.cumprod(above_threshold.astype(jnp.int32), axis=-2), axis=-2
         )
         # JAX gathers require an in-bounds index. The source assumes this
         # isotherm lies strictly inside the column; keep that precondition and
@@ -224,16 +225,16 @@ def simple_rad(
         k_iso = jnp.clip(k_iso, 1, gr.nzt - 1)
 
         k_iso_minus_one = k_iso - 1
-        rtm_high = jnp.take_along_axis(rtm, k_iso[:, None], axis=1)[:, 0]
-        rtm_low = jnp.take_along_axis(rtm, k_iso_minus_one[:, None], axis=1)[:, 0]
-        zt_high = jnp.take_along_axis(gr.zt, k_iso[:, None], axis=1)[:, 0]
-        zt_low = jnp.take_along_axis(gr.zt, k_iso_minus_one[:, None], axis=1)[:, 0]
+        rtm_high = jnp.take_along_axis(rtm, k_iso[None, :], axis=-2)[0, :]
+        rtm_low = jnp.take_along_axis(rtm, k_iso_minus_one[None, :], axis=-2)[0, :]
+        zt_high = jnp.take_along_axis(gr.zt, k_iso[None, :], axis=-2)[0, :]
+        zt_low = jnp.take_along_axis(gr.zt, k_iso_minus_one[None, :], axis=-2)[0, :]
         z_i = lin_interpolate_two_points(
             8.0e-3, rtm_high, rtm_low, zt_high, zt_low,
         )
 
         # Compute the Heaviside step function for z - z_i.
-        dz = gr.zm - z_i[:, None]
+        dz = gr.zm - z_i[None, :]
         Heaviside = jnp.where(dz < -eps, 0.0, jnp.where(dz > eps, 1.0, 0.5))
 
         # ``jnp.where`` evaluates both branches, unlike the source ``if``.
@@ -244,7 +245,7 @@ def simple_rad(
         Frad_LW = Frad_LW + (
             rho_zm * Cp * ls_div * Heaviside
             * (0.25 * dz_positive ** (4.0 / 3.0)
-               + z_i[:, None] * dz_positive ** (1.0 / 3.0))
+               + z_i[None, :] * dz_positive ** (1.0 / 3.0))
         )
 
         def accumulate_stats(stats):
@@ -260,7 +261,7 @@ def simple_rad(
     # The radiative heating rate is defined on thermodynamic levels.
     radht_LW = (
         (1.0 / exner) * (-1.0 / (Cp * rho))
-        * (Frad_LW[:, 1:] - Frad_LW[:, :-1]) * gr.invrs_dzt
+        * (Frad_LW[1:, :] - Frad_LW[:-1, :]) * gr.invrs_dzt
     )
 
     return stats, Frad_LW, radht_LW
@@ -327,9 +328,9 @@ def simple_rad_lba(
 
     # Radiative theta-l tendency
     return zlinterp(
-        ngrdcol, gr.nzt, radiation_parameters.lba_zrad.shape[0], gr.zt,
-        jnp.broadcast_to(radiation_parameters.lba_zrad, (ngrdcol, radiation_parameters.lba_zrad.shape[0])),
-        jnp.broadcast_to(radhtz, (ngrdcol, radhtz.shape[0])),
+        ngrdcol, gr.nzt, radiation_parameters.lba_zrad.shape[-1], gr.zt,
+        jnp.broadcast_to(radiation_parameters.lba_zrad[:, None], (radiation_parameters.lba_zrad.size, ngrdcol)),
+        jnp.broadcast_to(radhtz[:, None], (radhtz.size, ngrdcol)),
     )
 
 
@@ -358,7 +359,7 @@ def simple_rad_lba_init(file_path: str | Path):
         raise ValueError(
             f"lba_rad.dat: expected {lba_nzrad * lba_ntimes}, got {lba_krad.size}"
         )
-    return jnp.asarray(lba_zrad), jnp.asarray(lba_krad.reshape(lba_nzrad, lba_ntimes))
+    return jnp.asarray(lba_zrad), jnp.asarray(lba_krad.reshape(lba_ntimes, lba_nzrad, order='F'))
 
 
 @partial(jax.jit, static_argnames=("ngrdcol", "nzm", "nzt"))
@@ -392,13 +393,14 @@ def liq_water_path(
         LWP = LWP_above + contribution_at_level
         return LWP, LWP
 
-    _, LWP_reversed = jax.lax.scan(
+    _, LWP = jax.lax.scan(
         accumulate,
         jnp.zeros((ngrdcol,), dtype=rho.dtype),
-        contribution[:, ::-1].T,
+        contribution,
+        reverse=True,
+        unroll=VERTICAL_UNROLL,
     )
-    LWP = LWP_reversed.T[:, ::-1]
-    return jnp.concatenate((LWP, jnp.zeros((ngrdcol, 1), dtype=rho.dtype)), axis=1)
+    return jnp.concatenate((LWP, jnp.zeros((1, ngrdcol), dtype=rho.dtype)), axis=0)
 
 
 # TODO(port-mirror): ``simple_rad_lba`` has this time-interpolation loop inline
@@ -410,10 +412,10 @@ def lba_radhtz(time, lba_krad):
     i1 = jnp.clip(jnp.floor(time / 600.0).astype(jnp.int32), 1, lba_ntimes - 1)
     i2 = i1 + 1
     a = (time - 600.0 * i1) / (600.0 * i2 - 600.0 * i1)
-    interpolated = a * (lba_krad[:, i2 - 1] - lba_krad[:, i1 - 1]) + lba_krad[:, i1 - 1]
+    interpolated = a * (lba_krad[..., i2 - 1, :] - lba_krad[..., i1 - 1, :]) + lba_krad[..., i1 - 1, :]
     radhtz = jnp.where(
         time <= 600.0,
-        lba_krad[:, 0],
-        jnp.where(time >= lba_ntimes * 600.0, lba_krad[:, lba_ntimes - 1], interpolated),
+        lba_krad[..., 0, :],
+        jnp.where(time >= lba_ntimes * 600.0, lba_krad[..., lba_ntimes - 1, :], interpolated),
     )
     return radhtz

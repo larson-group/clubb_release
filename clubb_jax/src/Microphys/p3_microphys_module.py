@@ -230,7 +230,7 @@ def p3_microphys_driver(
             return
 
         if l_latin_hypercube:
-            value = value * sample_weight[:, 0]
+            value = value * sample_weight[0, :]
         stats = stats.update(name, value)
 
     # --------------------------- Local Constants ---------------------------
@@ -267,8 +267,8 @@ def p3_microphys_driver(
     qv_old = qv
     qc = rcm.astype(jnp.float32)
     nc = Ncm.astype(jnp.float32)
-    qr = hydromet[..., iirr].astype(jnp.float32)
-    nr = hydromet[..., iiNr].astype(jnp.float32)
+    qr = hydromet[iirr].astype(jnp.float32)
+    nr = hydromet[iiNr].astype(jnp.float32)
     uzpl = wm_zt.astype(jnp.float32)
     pres = p_in_Pa.astype(jnp.float32)
     dzq = jnp.broadcast_to(gr.dzt, rcm.shape).astype(jnp.float32)
@@ -276,16 +276,16 @@ def p3_microphys_driver(
     qv_in = qv
 
     if l_ice:
-        qitot = hydromet[..., iiri, None].astype(jnp.float32)
-        nitot = hydromet[..., iiNi, None].astype(jnp.float32)
-        qirim = hydromet[..., iiqirim, None].astype(jnp.float32)
-        birim = hydromet[..., iibirim, None].astype(jnp.float32)
+        qitot = hydromet[None, iiri].astype(jnp.float32)
+        nitot = hydromet[None, iiNi].astype(jnp.float32)
+        qirim = hydromet[None, iiqirim].astype(jnp.float32)
+        birim = hydromet[None, iibirim].astype(jnp.float32)
     else:
         # Without l_ice_microphys, P3 starts each timestep without ice
-        qitot = jnp.zeros(rcm.shape + (nCat,), jnp.float32)
-        qirim = jnp.zeros(rcm.shape + (nCat,), jnp.float32)
-        nitot = jnp.zeros(rcm.shape + (nCat,), jnp.float32)
-        birim = jnp.zeros(rcm.shape + (nCat,), jnp.float32)
+        qitot = jnp.zeros((nCat,) + rcm.shape, jnp.float32)
+        qirim = jnp.zeros((nCat,) + rcm.shape, jnp.float32)
+        nitot = jnp.zeros((nCat,) + rcm.shape, jnp.float32)
+        birim = jnp.zeros((nCat,) + rcm.shape, jnp.float32)
 
     ssat = jnp.zeros_like(qc)
 
@@ -315,7 +315,7 @@ def p3_microphys_driver(
 
     l_ice_error = None
     if not l_ice:
-        l_ice_error = jnp.any(qitot > 0.0, axis=(1, 2)) | jnp.any(nitot > 0.0, axis=(1, 2))
+        l_ice_error = jnp.any(qitot > 0.0, axis=(0, 1)) | jnp.any(nitot > 0.0, axis=(0, 1))
         jax.lax.cond(
             jnp.any(l_ice_error),
             lambda _: jax.debug.print(
@@ -335,25 +335,25 @@ def p3_microphys_driver(
     hydromet_mc = jnp.zeros_like(hydromet)
     hydromet_vel_zt = jnp.zeros_like(hydromet)
 
-    hydromet_mc = hydromet_mc.at[..., iirr].set(
-        (qr.astype(jnp.float64) - hydromet[..., iirr]) / dt
+    hydromet_mc = hydromet_mc.at[iirr].set(
+        (qr.astype(jnp.float64) - hydromet[iirr]) / dt
     )
-    hydromet_mc = hydromet_mc.at[..., iiNr].set(
-        (nr.astype(jnp.float64) - hydromet[..., iiNr]) / dt
+    hydromet_mc = hydromet_mc.at[iiNr].set(
+        (nr.astype(jnp.float64) - hydromet[iiNr]) / dt
     )
 
     if l_ice:
-        hydromet_mc = hydromet_mc.at[..., iiri].set(
-            (qitot[..., 0].astype(jnp.float64) - hydromet[..., iiri]) / dt
+        hydromet_mc = hydromet_mc.at[iiri].set(
+            (qitot[0].astype(jnp.float64) - hydromet[iiri]) / dt
         )
-        hydromet_mc = hydromet_mc.at[..., iiNi].set(
-            (nitot[..., 0].astype(jnp.float64) - hydromet[..., iiNi]) / dt
+        hydromet_mc = hydromet_mc.at[iiNi].set(
+            (nitot[0].astype(jnp.float64) - hydromet[iiNi]) / dt
         )
-        hydromet_mc = hydromet_mc.at[..., iiqirim].set(
-            (qirim[..., 0].astype(jnp.float64) - hydromet[..., iiqirim]) / dt
+        hydromet_mc = hydromet_mc.at[iiqirim].set(
+            (qirim[0].astype(jnp.float64) - hydromet[iiqirim]) / dt
         )
-        hydromet_mc = hydromet_mc.at[..., iibirim].set(
-            (birim[..., 0].astype(jnp.float64) - hydromet[..., iibirim]) / dt
+        hydromet_mc = hydromet_mc.at[iibirim].set(
+            (birim[0].astype(jnp.float64) - hydromet[iibirim]) / dt
         )
 
     Ncm_mc = (nc.astype(jnp.float64) - Ncm) / dt
@@ -369,10 +369,10 @@ def p3_microphys_driver(
 
     if l_ice_error is not None:
         # Source error stop: see the module description.
-        hydromet_mc = jnp.where(l_ice_error[:, None, None], jnp.nan, hydromet_mc)
+        hydromet_mc = jnp.where(l_ice_error[None, None, :], jnp.nan, hydromet_mc)
 
-    rrm_auto_diag = diag_3d[..., 2].astype(jnp.float64)
-    rrm_accr_diag = diag_3d[..., 3].astype(jnp.float64)
+    rrm_auto_diag = diag_3d[2].astype(jnp.float64)
+    rrm_accr_diag = diag_3d[3].astype(jnp.float64)
     rrm_evap_diag = jnp.zeros_like(rcm)
     Nrm_auto_diag = jnp.zeros_like(rcm)
     Nrm_evap_diag = jnp.zeros_like(rcm)
@@ -388,7 +388,7 @@ def p3_microphys_driver(
     )
 
     if l_ice:
-        update_p3_stat("eff_rad_ice", diag_effi[..., 0].astype(jnp.float64) * micron_per_m)
+        update_p3_stat("eff_rad_ice", diag_effi[0].astype(jnp.float64) * micron_per_m)
 
     return (
         stats,

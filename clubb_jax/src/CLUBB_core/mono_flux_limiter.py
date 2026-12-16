@@ -12,9 +12,8 @@ Description:
   advection, w'x' is limited and xm is re-solved.
 
 Porting deviations:
-  `calc_turb_adv_range` keeps the Fortran routine boundary, but its ascending
-  and descending grid loops are split into adjacent private helpers so the
-  branch-specific `lax.while_loop` carries stay small and static.
+  `calc_turb_adv_range` searches all destination levels and columns together
+  while each parcel follows the Fortran order of grid crossings.
   The Fortran constant-thickness branch is represented only by the disabled
   `l_constant_thickness = False` guard because the Fortran parameter is
   `.false.`.
@@ -29,6 +28,7 @@ import sys
 from clubb_jax.src.CLUBB_core.error_code import clubb_at_least_debug_level
 
 import jax.numpy as jnp
+from clubb_jax.src import VERTICAL_UNROLL
 from jax.scipy.special import erf
 
 from clubb_jax.src.CLUBB_core.constants_clubb import (
@@ -507,18 +507,8 @@ def monotonic_turbulent_flux_limit(
     high_lev = jnp.maximum(low_lev_effect, high_lev_effect)
     low_lev = jnp.maximum(low_lev, 0)
     high_lev = jnp.minimum(high_lev, nzt - 1)
-    level_idx = jnp.arange(nzt)
-    window = (
-        (level_idx[None, None, :] >= low_lev[:, :, None])
-        & (level_idx[None, None, :] <= high_lev[:, :, None])
-    )
-    min_x_allowable = jnp.min(
-        jnp.where(window, min_x_allowable_lev[:, None, :], jnp.inf),
-        axis=2,
-    )
-    max_x_allowable = jnp.max(
-        jnp.where(window, max_x_allowable_lev[:, None, :], -jnp.inf),
-        axis=2,
+    min_x_allowable, max_x_allowable = _allowable_extrema(
+        min_x_allowable_lev, max_x_allowable_lev, low_lev, high_lev
     )
 
     wpxp_thresh_term_zt = (
@@ -532,80 +522,48 @@ def monotonic_turbulent_flux_limit(
     # Interpolate wpxp_thresh_term_zt to momentum levels.
     wpxp_thresh_term = zt2zm(nzm, nzt, ngrdcol, gr, wpxp_thresh_term_zt)
 
-    if gr.grid_dir_indx > 0:
-        scan_levels = jnp.arange(1, nzm - 1)
-        initial_neighbor = wpxp[:, gr.k_lb_zm]
-    else:
-        scan_levels = jnp.arange(nzm - 2, 0, -1)
-        initial_neighbor = wpxp[:, gr.k_lb_zm]
+    previous_levels = slice(None, -2) if gr.grid_dir_indx > 0 else slice(2, None)
+    kt = slice(0, nzm - 2) if gr.grid_dir_indx > 0 else slice(1, nzm - 1)
+    current_wpxp = wpxp[1:-1]
+    clip_inputs = (wpxp_thresh_term[previous_levels], rho_ds_zm[previous_levels],
+                   invrs_rho_ds_zm[1:-1], wpxp_mfl_max_term_zt[kt],
+                   wpxp_mfl_min_term_zt[kt], current_wpxp)
+    spikefix_rtm = l_mono_flux_lim_spikefix and solve_type == mono_flux_rtm
 
-    spikefix_rtm = bool(l_mono_flux_lim_spikefix and solve_type == mono_flux_rtm)
+    def flux_limits(previous_wpxp, inputs):
+        """Compute flux limits for either the original or the already corrected neighbor."""
+        previous_thresh, previous_rho, invrs_rho, max_term, min_term, _ = inputs
+        spikefix_cond = spikefix_rtm & (jnp.abs(previous_wpxp) > previous_thresh) & (previous_wpxp < zero)
+        wpxp_mfl_max = invrs_rho * (max_term + previous_rho * previous_wpxp)
+        wpxp_mfl_max = jnp.where(spikefix_cond, zero, wpxp_mfl_max)
+        wpxp_mfl_min = invrs_rho * (min_term + previous_rho * previous_wpxp)
+        return wpxp_mfl_min, wpxp_mfl_max
 
-    def clip_step(carry, k):
-        previous_wpxp = carry
-        k_zt = jnp.where(gr.grid_dir_indx > 0, k - 1, k)
-        previous_k = k - gr.grid_dir_indx
+    # Fortran first checks each level against its unmodified neighbor. If all
+    # fluxes satisfy those limits, induction from the surface leaves them all
+    # unchanged and neither the vertical sweep nor the re-solve is needed.
+    min_check, max_check = flux_limits(wpxp[previous_levels], clip_inputs)
+    l_any_adjustment_needed = jnp.any((current_wpxp > max_check) | (current_wpxp < min_check))
 
-        previous_thresh = jnp.take(wpxp_thresh_term, previous_k, axis=1)
-        previous_rho = jnp.take(rho_ds_zm, previous_k, axis=1)
-        invrs_rho = jnp.take(invrs_rho_ds_zm, k, axis=1)
-        max_term = jnp.take(wpxp_mfl_max_term_zt, k_zt, axis=1)
-        min_term = jnp.take(wpxp_mfl_min_term_zt, k_zt, axis=1)
-        current_wpxp = jnp.take(wpxp, k, axis=1)
-
-        spikefix_cond = (
-            (jnp.abs(previous_wpxp) > previous_thresh)
-            & (previous_wpxp < zero)
-        )
-        wpxp_mfl_max_raw = invrs_rho * (max_term + previous_rho * previous_wpxp)
-        wpxp_mfl_max_k = jnp.where(spikefix_cond & spikefix_rtm, zero, wpxp_mfl_max_raw)
-
-        over_max = current_wpxp > wpxp_mfl_max_k
-        wpxp_mfl_min_k = invrs_rho * (min_term + previous_rho * previous_wpxp)
-        under_min = (~over_max) & (current_wpxp < wpxp_mfl_min_k)
-
-        adjusted_wpxp = jnp.where(
-            over_max,
-            wpxp_mfl_max_k,
-            jnp.where(under_min, wpxp_mfl_min_k, current_wpxp),
-        )
-        wpxp_net_adjust_k = jnp.where(
-            over_max,
-            wpxp_mfl_max_k - current_wpxp,
-            jnp.where(under_min, wpxp_mfl_min_k - current_wpxp, zero),
-        )
+    def clip_step(previous_wpxp, inputs):
+        """Propagate the corrected flux to the next level towards the model top."""
+        wpxp_mfl_min_k, wpxp_mfl_max_k = flux_limits(previous_wpxp, inputs)
+        current = inputs[-1]
+        over_max = current > wpxp_mfl_max_k
+        adjusted_wpxp = jnp.where(over_max, wpxp_mfl_max_k,
+                                  jnp.where(current < wpxp_mfl_min_k, wpxp_mfl_min_k, current))
         wpxp_mfl_min_stat = jnp.where(over_max, unused_var, wpxp_mfl_min_k)
-        l_xm_adjustment_needed = jnp.abs(wpxp_net_adjust_k) > eps
-        return adjusted_wpxp, (
-            k,
-            adjusted_wpxp,
-            wpxp_net_adjust_k,
-            wpxp_mfl_min_stat,
-            wpxp_mfl_max_k,
-            l_xm_adjustment_needed,
-        )
-
-    _carry, (
-        k_scan,
-        wpxp_scan,
-        wpxp_net_adjust_scan,
-        wpxp_mfl_min_scan,
-        wpxp_mfl_max_scan,
-        l_xm_adjustment_scan,
-    ) = jax.lax.scan(clip_step, initial_neighbor, scan_levels)
-
-    wpxp = wpxp.at[:, k_scan].set(wpxp_scan.T)
-    wpxp_net_adjust = jnp.zeros((ngrdcol, nzm))
-    wpxp_mfl_min = jnp.zeros((ngrdcol, nzm))
-    wpxp_mfl_max = jnp.zeros((ngrdcol, nzm))
-    wpxp_net_adjust = wpxp_net_adjust.at[:, k_scan].set(wpxp_net_adjust_scan.T)
-    wpxp_mfl_min = wpxp_mfl_min.at[:, k_scan].set(wpxp_mfl_min_scan.T)
-    wpxp_mfl_max = wpxp_mfl_max.at[:, k_scan].set(wpxp_mfl_max_scan.T)
-    l_xm_adjustment_needed = jnp.any(l_xm_adjustment_scan, axis=0)
-    l_any_adjustment_needed = jnp.any(l_xm_adjustment_needed)
+        return adjusted_wpxp, (adjusted_wpxp, wpxp_mfl_min_stat, wpxp_mfl_max_k)
 
     def adjust_xm(args):
         xm_in, err_info_in = args
+        _, (wpxp_scan, min_scan, max_scan) = jax.lax.scan(
+            clip_step, wpxp[gr.k_lb_zm], clip_inputs,
+            reverse=gr.grid_dir_indx < 0, unroll=VERTICAL_UNROLL,
+        )
+        wpxp_net_adjust = wpxp_scan - current_wpxp
+        l_xm_adjustment_needed = jnp.any(jnp.abs(wpxp_net_adjust) > eps, axis=0)
+        wpxp_limited = wpxp.at[1:-1].set(wpxp_scan)
         lhs_mfl_xm = mfl_xm_lhs(
             nzm,
             nzt,
@@ -625,7 +583,7 @@ def monotonic_turbulent_flux_limit(
             ngrdcol,
             dt,
             xm_old,
-            wpxp,
+            wpxp_limited,
             xm_forcing,
             gr.invrs_dzt,
             rho_ds_zm,
@@ -656,13 +614,13 @@ def monotonic_turbulent_flux_limit(
                 ),
                 lambda _: None, operand=None,
             )
-        xm_out = jnp.where(l_xm_adjustment_needed[:, None], xm_mfl, xm_in)
+        xm_out = jnp.where(l_xm_adjustment_needed, xm_mfl, xm_in)
 
         # Ensure there are no spikes at the top of the domain.
-        dz = gr.zm[:, gr.k_ub_zm] - gr.zm[:, gr.k_ub_zm - gr.grid_dir_indx]
+        dz = gr.zm[gr.k_ub_zm] - gr.zm[gr.k_ub_zm - gr.grid_dir_indx]
         xm_density_weighted = (
-            rho_ds_zt[:, gr.k_ub_zt]
-            * (xm_out[:, gr.k_ub_zt] - xm_enter_mfl[:, gr.k_ub_zt])
+            rho_ds_zt[gr.k_ub_zt]
+            * (xm_out[gr.k_ub_zt] - xm_enter_mfl[gr.k_ub_zt])
             * dz
         )
         if gr.grid_dir_indx > 0:
@@ -671,18 +629,18 @@ def monotonic_turbulent_flux_limit(
             integral_mask = jnp.arange(nzt) > gr.k_ub_zt
         xm_vert_integral = jnp.sum(
             jnp.where(
-                integral_mask[None, :],
+                integral_mask[:, None],
                 rho_ds_zt * xm_out * gr.grid_dir * gr.dzt,
                 zero,
             ),
-            axis=1,
+            axis=0,
         )
         l_top_spike = (
-            jnp.abs(xm_out[:, gr.k_ub_zt] - xm_enter_mfl[:, gr.k_ub_zt])
+            jnp.abs(xm_out[gr.k_ub_zt] - xm_enter_mfl[gr.k_ub_zt])
             > 10.0 * xm_tol
         )
         l_small_integral = jnp.abs(xm_vert_integral) < eps
-        xm_top_removed = xm_out.at[:, gr.k_ub_zt].set(xm_enter_mfl[:, gr.k_ub_zt])
+        xm_top_removed = xm_out.at[gr.k_ub_zt].set(xm_enter_mfl[gr.k_ub_zt])
         xm_adj_coef = xm_density_weighted / jnp.where(
             jnp.abs(xm_vert_integral) > zero,
             xm_vert_integral,
@@ -706,22 +664,24 @@ def monotonic_turbulent_flux_limit(
             lambda _: None, operand=None,
         )
         xm_adj_coef = jnp.maximum(xm_adj_coef, -0.99)
-        xm_scaled = (xm_out * (one + xm_adj_coef)[:, None]).at[:, gr.k_ub_zt].set(
-            xm_enter_mfl[:, gr.k_ub_zt]
+        xm_scaled = (xm_out * (one + xm_adj_coef)).at[gr.k_ub_zt].set(
+            xm_enter_mfl[gr.k_ub_zt]
         )
         xm_out = jnp.where(
-            l_top_spike[:, None],
-            jnp.where(l_small_integral[:, None], xm_top_removed, xm_scaled),
+            l_top_spike,
+            jnp.where(l_small_integral, xm_top_removed, xm_scaled),
             xm_out,
         )
-        return xm_out, err_info_out
+        return xm_out, err_info_out, wpxp_limited, min_scan, max_scan
 
-    xm, err_info = jax.lax.cond(
+    xm, err_info, wpxp, min_scan, max_scan = jax.lax.cond(
         l_any_adjustment_needed,
         adjust_xm,
-        lambda args: args,
+        lambda args: (*args, wpxp, min_check, max_check),
         (xm, err_info),
     )
+    wpxp_mfl_min = jnp.zeros_like(wpxp).at[1:-1].set(min_scan)
+    wpxp_mfl_max = jnp.zeros_like(wpxp).at[1:-1].set(max_scan)
 
     def accumulate_stats(stats):
         """Collect this diagnostic block only on sampled timesteps."""
@@ -740,6 +700,52 @@ def monotonic_turbulent_flux_limit(
     stats = stats.sampled(accumulate_stats)
 
     return xm, wpxp, err_info, stats
+
+
+def _allowable_extrema(min_x_allowable_lev, max_x_allowable_lev, low_lev, high_lev):
+    """Reduce the inclusive source-level interval for each column and destination level.
+
+    The compiled reduction width follows the largest interval in the batch.
+    Each contributing level occurs once, including at a tied extremum.
+    """
+    nzt = min_x_allowable_lev.shape[0]
+
+    def reduce_interval(width):
+        levels = jnp.arange(width)[:, None]
+
+        def reduce_destination(limits):
+            low, high = limits
+            if width == nzt:
+                in_range = (levels >= low) & (levels <= high)
+                low_values = min_x_allowable_lev
+                high_values = max_x_allowable_lev
+            else:
+                j = low + levels
+                in_range = j <= high
+                low_values = jnp.take_along_axis(min_x_allowable_lev, j, axis=0, mode="clip")
+                high_values = jnp.take_along_axis(max_x_allowable_lev, j, axis=0, mode="clip")
+            return (jnp.min(jnp.where(in_range, low_values, jnp.inf), axis=0),
+                    jnp.max(jnp.where(in_range, high_values, -jnp.inf), axis=0))
+
+        if width <= 4:
+            return jax.vmap(reduce_destination)((low_lev, high_lev))
+        # A long interval can reach every source level. Limit the simultaneous
+        # destination groups in this branch and recompute their masks for VJP.
+        return jax.lax.map(jax.checkpoint(reduce_destination), (low_lev, high_lev), batch_size=4)
+
+    # Keep the usual narrow neighborhoods small, while covering arbitrarily
+    # wide intervals on stretched grids and at large timesteps.
+    widths = []
+    width = 4
+    while width < nzt:
+        widths.append(width)
+        width *= 4
+    widths.append(nzt)
+    longest_interval = jnp.max(high_lev - low_lev + 1, initial=1)
+    index = sum((longest_interval > width for width in widths[:-1]), start=jnp.int32(0))
+    branches = tuple(partial(reduce_interval, width) for width in widths)
+    min_x_allowable, max_x_allowable = jax.lax.switch(index, branches)
+    return min_x_allowable, max_x_allowable
 
 
 @partial(
@@ -823,10 +829,10 @@ def mfl_xm_lhs(
             grid_dir,
         )
     else:
-        lhs = jnp.zeros((ndiags3, ngrdcol, nzt))
+        lhs = jnp.zeros((nzt, ngrdcol, ndiags3))
 
     # LHS xm time tendency.
-    lhs = lhs.at[1, :, :].add(one / dt)
+    lhs = lhs.at[:, :, 1].add(one / dt)
     return lhs
 
 
@@ -889,8 +895,8 @@ def mfl_xm_rhs(
         - invrs_rho_ds_zt
         * invrs_dzt
         * (
-            rho_ds_zm[:, 1:] * wpxp[:, 1:]
-            - rho_ds_zm[:, :-1] * wpxp[:, :-1]
+            rho_ds_zm[1:] * wpxp[1:]
+            - rho_ds_zm[:-1] * wpxp[:-1]
         )
         + xm_forcing
     )
@@ -972,7 +978,7 @@ def mfl_xm_solve(
         # which is useful for ensuring BFBness between grid modes
         # We need to flip in both the vertical dimensions and the bands for the lhs
         lhs = lhs[::-1, :, ::-1]
-        rhs = rhs[:, ::-1]
+        rhs = rhs[::-1]
 
     # Solve for xm at timestep index (t+1) using the tridiagonal solver.
     err_info, xm, _rcond = tridiag_solve(
@@ -989,7 +995,7 @@ def mfl_xm_solve(
     if l_force_descending_solves and gr.grid_dir_indx > 0:
         # Flip the back to the ascending direction if we forced the solve
         # to be in descending mode
-        xm = xm[:, ::-1]
+        xm = xm[::-1]
 
     if clubb_at_least_debug_level(0):
         jax.lax.cond(
@@ -1047,9 +1053,8 @@ def calc_turb_adv_range(
     grid level that can effect the base (or central) thermodynamic level
     is computed based on the thickness and altitude of each level.
 
-    Fortran keeps both grid-direction loops inside this routine; the JAX
-    function delegates them to private helpers so that the lax.while_loop
-    carries stay small and static.
+    The JAX search advances all destination levels together. Each parcel
+    follows the Fortran order of grid crossings.
 
     Returns:
         (low_lev_effect, high_lev_effect, stats)
@@ -1106,262 +1111,59 @@ def calc_turb_adv_range(
         stats,
     )
 
-    if gr.grid_dir_indx > 0:
-        low_lev_effect, high_lev_effect = _calc_turb_adv_range_ascending(
-            nzt, ngrdcol, gr, dt, mean_w_down_zm, mean_w_up_zm,
-        )
-    else:
-        low_lev_effect, high_lev_effect = _calc_turb_adv_range_descending(
-            nzt, ngrdcol, gr, dt, mean_w_down_zm, mean_w_up_zm,
-        )
+    # The destination levels are independent. At a given distance from each
+    # destination, every parcel tests the same relative momentum-level edge.
+    grid_dir = gr.grid_dir_indx
+    interior = slice(1, nzt - 2) if grid_dir > 0 else slice(2, nzt - 1)
+    levels = jnp.arange(nzt, dtype=jnp.int32)
+    k = levels[interior]
+    dt_up = gr.grid_dir * gr.dzm / jnp.where(mean_w_up_zm > zero, mean_w_up_zm, one)
+    dt_down = -gr.grid_dir * gr.dzm / jnp.where(mean_w_down_zm < zero, mean_w_down_zm, -one)
 
+    def search(dt_one_grid_lev, has_velocity, direction, boundary):
+        """Follow each parcel until it reaches the timestep, a wind barrier, or the boundary."""
+        shape = (k.size, ngrdcol)
+        if not k.size:
+            return jnp.broadcast_to(k[:, None], shape)
+
+        def cross_level(carry):
+            distance, dt_all_grid_levs, effect, active = carry
+            j = k + distance * direction
+            # Momentum edge between thermodynamic levels j and j-direction.
+            j_adj = j + int(direction < 0)
+            moving = active & jnp.take(has_velocity, j_adj, axis=0, mode="clip")
+            crossing_time = jnp.take(dt_one_grid_lev, j_adj, axis=0, mode="clip")
+            dt_all_grid_levs = jnp.where(moving, dt_all_grid_levs + crossing_time, dt_all_grid_levs)
+            effect = jnp.where(moving, j[:, None], effect)
+            active = moving & ~(dt_all_grid_levs >= dt) & (j[:, None] != boundary)
+            return distance + 1, dt_all_grid_levs, effect, active
+
+        initial = (jnp.int32(1), jnp.zeros(shape, dtype=dt_one_grid_lev.dtype),
+                   jnp.broadcast_to(k[:, None], shape), jnp.ones(shape, dtype=bool))
+        # Two ordinary neighboring crossings can fuse before the general search.
+        state = cross_level(cross_level(initial))
+        if VERTICAL_UNROLL is True:
+            # The farthest destination can cross at most this many edges before
+            # it reaches the boundary. The first two crossings are already done.
+            max_crossings = max(abs(interior.start - boundary), abs(interior.stop - 1 - boundary))
+            if max_crossings > 2:
+                def finish(carry):
+                    return jax.lax.fori_loop(2, max_crossings, lambda _, s: cross_level(s),
+                                             carry, unroll=True)
+                state = jax.lax.cond(jnp.any(state[3]), finish, lambda carry: carry, state)
+        else:
+            state = jax.lax.while_loop(lambda carry: jnp.any(carry[3]), cross_level, state)
+        return state[2]
+
+    low = search(dt_up, mean_w_up_zm > zero, -grid_dir, gr.k_lb_zt)
+    high = search(dt_down, mean_w_down_zm < zero, grid_dir, gr.k_ub_zt)
+
+    # Keep Fortran's diagnostic values at the bottom, top, and top-adjacent
+    # thermodynamic levels. Only the other destination levels require a search.
+    low_lev_effect = jnp.broadcast_to(levels[:, None], (nzt, ngrdcol)).at[interior].set(low)
+    high_boundary = jnp.where(levels == gr.k_ub_zt - grid_dir, gr.k_ub_zt, levels)
+    high_lev_effect = jnp.broadcast_to(high_boundary[:, None], (nzt, ngrdcol)).at[interior].set(high)
     return low_lev_effect, high_lev_effect, stats
-
-
-# Target-only split of the two grid-direction branches inside Fortran
-# `calc_turb_adv_range`; keep these helpers adjacent to that routine.
-def _calc_turb_adv_range_ascending(nzt, ngrdcol, gr, dt, mean_w_down_zm, mean_w_up_zm):
-    """Ascending-grid branch of calc_turb_adv_range.
-
-    Porting deviation: this helper is extracted from the active non-constant
-    thickness branch of Fortran `calc_turb_adv_range` solely to keep JAX loop
-    carries small and static.
-    """
-    low_lev_effect = jnp.zeros((ngrdcol, nzt), dtype=jnp.int32)
-    high_lev_effect = jnp.zeros((ngrdcol, nzt), dtype=jnp.int32)
-
-    def loop_body(k, effects):
-        low_lev_effect, high_lev_effect = effects
-        # Compute the number of levels that effect the central thermodynamic
-        # level through upwards motion (traveling from lower thermodynamic
-        # levels to reach the central thermodynamic level).
-        start_low = jnp.full((ngrdcol,), k - 1, dtype=jnp.int32)
-
-        def low_cond(carry):
-            j, _dt_all, _low, done = carry
-            return jnp.any((j >= 0) & (~done))
-
-        def low_body(carry):
-            j, dt_all, low, done = carry
-            active = (j >= 0) & (~done)
-            j_adj = j + 1
-            # Continue if there is some component of upwards vertical velocity.
-            vert_vel_up = jnp.take_along_axis(mean_w_up_zm, j_adj[:, None], axis=1)[:, 0]
-            dzm = jnp.take_along_axis(gr.dzm, j_adj[:, None], axis=1)[:, 0]
-            has_up = vert_vel_up > zero
-            # Compute the amount of time it takes to travel one grid level
-            # upwards:  delta_t = delta_z / vert_vel_up_zm.
-            dt_one = gr.grid_dir * dzm / jnp.where(has_up, vert_vel_up, one)
-            # Total time elapsed for crossing all grid levels that have been
-            # passed, thus far.
-            dt_next = jnp.where(active & has_up, dt_all + dt_one, dt_all)
-            # Stop if has taken more than one model time step (overall) to
-            # travel the entire extent of the current vertical grid level.
-            reached = active & has_up & (dt_next >= dt)
-            # Stop if there isn't a component of upwards vertical velocity.
-            no_up = active & (~has_up)
-            low_next = jnp.where(active, j, low)
-            low_next = jnp.where(no_up, j + gr.grid_dir_indx, low_next)
-            done_next = done | reached | no_up
-            j_next = jnp.where(active & (~done_next), j - 1, j)
-            return j_next, dt_next, low_next, done_next
-
-        _j, _dt_all, low_k, _done = jax.lax.while_loop(
-            low_cond,
-            low_body,
-            (
-                start_low,
-                jnp.zeros((ngrdcol,)),
-                start_low,
-                jnp.zeros((ngrdcol,), dtype=bool),
-            ),
-        )
-        low_lev_effect = low_lev_effect.at[:, k].set(low_k)
-
-        # Compute the number of levels that effect the central thermodynamic
-        # level through downwards motion (traveling from higher thermodynamic
-        # levels to reach the central thermodynamic level).
-        start_high = jnp.full((ngrdcol,), k + 1, dtype=jnp.int32)
-
-        def high_cond(carry):
-            j, _dt_all, _high, done = carry
-            return jnp.any((j <= nzt - 1) & (~done))
-
-        def high_body(carry):
-            j, dt_all, high, done = carry
-            active = (j <= nzt - 1) & (~done)
-            j_adj = j
-            # Continue if there is some component of downwards vertical velocity.
-            vert_vel_down = jnp.take_along_axis(mean_w_down_zm, j_adj[:, None], axis=1)[:, 0]
-            dzm = jnp.take_along_axis(gr.dzm, j_adj[:, None], axis=1)[:, 0]
-            has_down = vert_vel_down < zero
-            # Compute the amount of time it takes to travel one grid level
-            # downwards:  delta_t = - delta_z / vert_vel_down_zm.
-            # Note:  There is a (-) sign in front of delta_z because the
-            #        distance traveled is downwards.  Since vert_vel_down
-            #        has a negative value, dt_one_grid_lev will be a
-            #        positive value.
-            dt_one = -gr.grid_dir * dzm / jnp.where(has_down, vert_vel_down, -one)
-            # Total time elapsed for crossing all grid levels that have been
-            # passed, thus far.
-            dt_next = jnp.where(active & has_down, dt_all + dt_one, dt_all)
-            # Stop if has taken more than one model time step (overall) to
-            # travel the entire extent of the current vertical grid level.
-            reached = active & has_down & (dt_next >= dt)
-            # Stop if there isn't a component of downwards vertical velocity.
-            no_down = active & (~has_down)
-            high_next = jnp.where(active, j, high)
-            high_next = jnp.where(no_down, j - gr.grid_dir_indx, high_next)
-            done_next = done | reached | no_down
-            j_next = jnp.where(active & (~done_next), j + 1, j)
-            return j_next, dt_next, high_next, done_next
-
-        _j, _dt_all, high_k, _done = jax.lax.while_loop(
-            high_cond,
-            high_body,
-            (
-                start_high,
-                jnp.zeros((ngrdcol,)),
-                start_high,
-                jnp.zeros((ngrdcol,), dtype=bool),
-            ),
-        )
-        high_lev_effect = high_lev_effect.at[:, k].set(high_k)
-        return low_lev_effect, high_lev_effect
-
-    low_lev_effect, high_lev_effect = jax.lax.fori_loop(
-        1, nzt - 2, loop_body, (low_lev_effect, high_lev_effect)
-    )
-
-    # Information for levels gr%k_lb_zt, gr%k_ub_zt-gr%grid_dir_indx, and
-    # gr%k_ub_zt is not needed. However, set the values at these levels for
-    # purposes of not having odd values in the arrays.
-    low_lev_effect = low_lev_effect.at[:, gr.k_lb_zt].set(gr.k_lb_zt)
-    high_lev_effect = high_lev_effect.at[:, gr.k_lb_zt].set(gr.k_lb_zt)
-    low_lev_effect = low_lev_effect.at[:, gr.k_ub_zt - gr.grid_dir_indx].set(
-        gr.k_ub_zt - gr.grid_dir_indx
-    )
-    high_lev_effect = high_lev_effect.at[:, gr.k_ub_zt - gr.grid_dir_indx].set(gr.k_ub_zt)
-    low_lev_effect = low_lev_effect.at[:, gr.k_ub_zt].set(gr.k_ub_zt)
-    high_lev_effect = high_lev_effect.at[:, gr.k_ub_zt].set(gr.k_ub_zt)
-
-    return low_lev_effect, high_lev_effect
-
-
-def _calc_turb_adv_range_descending(nzt, ngrdcol, gr, dt, mean_w_down_zm, mean_w_up_zm):
-    """Descending-grid branch of calc_turb_adv_range.
-
-    Porting deviation: this helper is extracted from the active non-constant
-    thickness branch of Fortran `calc_turb_adv_range` solely to keep JAX loop
-    carries small and static.
-    """
-    low_lev_effect = jnp.zeros((ngrdcol, nzt), dtype=jnp.int32)
-    high_lev_effect = jnp.zeros((ngrdcol, nzt), dtype=jnp.int32)
-
-    def loop_body(i, effects):
-        low_lev_effect, high_lev_effect = effects
-        # Map the forward lax loop counter to Fortran's descending level order.
-        k = nzt - 2 - i
-        # Compute the number of levels that effect the central thermodynamic
-        # level through upwards motion (traveling from lower thermodynamic
-        # levels to reach the central thermodynamic level).
-        start_low = jnp.full((ngrdcol,), k - gr.grid_dir_indx, dtype=jnp.int32)
-
-        def low_cond(carry):
-            j, _dt_all, _low, done = carry
-            return jnp.any((j <= gr.k_lb_zt) & (~done))
-
-        def low_body(carry):
-            j, dt_all, low, done = carry
-            active = (j <= gr.k_lb_zt) & (~done)
-            j_adj = j
-            # Continue if there is some component of upwards vertical velocity.
-            vert_vel_up = jnp.take_along_axis(mean_w_up_zm, j_adj[:, None], axis=1)[:, 0]
-            dzm = jnp.take_along_axis(gr.dzm, j_adj[:, None], axis=1)[:, 0]
-            has_up = vert_vel_up > zero
-            # Compute the amount of time it takes to travel one grid level
-            # upwards:  delta_t = delta_z / vert_vel_up_zm.
-            dt_one = gr.grid_dir * dzm / jnp.where(has_up, vert_vel_up, one)
-            dt_next = jnp.where(active & has_up, dt_all + dt_one, dt_all)
-            reached = active & has_up & (dt_next >= dt)
-            no_up = active & (~has_up)
-            low_next = jnp.where(active, j, low)
-            low_next = jnp.where(no_up, j + gr.grid_dir_indx, low_next)
-            done_next = done | reached | no_up
-            j_next = jnp.where(active & (~done_next), j - gr.grid_dir_indx, j)
-            return j_next, dt_next, low_next, done_next
-
-        _j, _dt_all, low_k, _done = jax.lax.while_loop(
-            low_cond,
-            low_body,
-            (
-                start_low,
-                jnp.zeros((ngrdcol,)),
-                start_low,
-                jnp.zeros((ngrdcol,), dtype=bool),
-            ),
-        )
-        low_lev_effect = low_lev_effect.at[:, k].set(low_k)
-
-        # Compute the number of levels that effect the central thermodynamic
-        # level through downwards motion (traveling from higher thermodynamic
-        # levels to reach the central thermodynamic level).
-        start_high = jnp.full((ngrdcol,), k + gr.grid_dir_indx, dtype=jnp.int32)
-
-        def high_cond(carry):
-            j, _dt_all, _high, done = carry
-            return jnp.any((j >= gr.k_ub_zt) & (~done))
-
-        def high_body(carry):
-            j, dt_all, high, done = carry
-            active = (j >= gr.k_ub_zt) & (~done)
-            j_adj = j + 1
-            # Continue if there is some component of downwards vertical velocity.
-            vert_vel_down = jnp.take_along_axis(mean_w_down_zm, j_adj[:, None], axis=1)[:, 0]
-            dzm = jnp.take_along_axis(gr.dzm, j_adj[:, None], axis=1)[:, 0]
-            has_down = vert_vel_down < zero
-            # Compute the amount of time it takes to travel one grid level
-            # downwards:  delta_t = - delta_z / vert_vel_down_zm.
-            # Note:  There is a (-) sign in front of delta_z because the
-            #        distance traveled is downwards.  Since vert_vel_down
-            #        has a negative value, dt_one_grid_lev will be a
-            #        positive value.
-            dt_one = -gr.grid_dir * dzm / jnp.where(has_down, vert_vel_down, -one)
-            dt_next = jnp.where(active & has_down, dt_all + dt_one, dt_all)
-            reached = active & has_down & (dt_next >= dt)
-            no_down = active & (~has_down)
-            high_next = jnp.where(active, j, high)
-            high_next = jnp.where(no_down, j - gr.grid_dir_indx, high_next)
-            done_next = done | reached | no_down
-            j_next = jnp.where(active & (~done_next), j + gr.grid_dir_indx, j)
-            return j_next, dt_next, high_next, done_next
-
-        _j, _dt_all, high_k, _done = jax.lax.while_loop(
-            high_cond,
-            high_body,
-            (
-                start_high,
-                jnp.zeros((ngrdcol,)),
-                start_high,
-                jnp.zeros((ngrdcol,), dtype=bool),
-            ),
-        )
-        high_lev_effect = high_lev_effect.at[:, k].set(high_k)
-        return low_lev_effect, high_lev_effect
-
-    low_lev_effect, high_lev_effect = jax.lax.fori_loop(
-        0, nzt - 3, loop_body, (low_lev_effect, high_lev_effect)
-    )
-
-    low_lev_effect = low_lev_effect.at[:, gr.k_lb_zt].set(gr.k_lb_zt)
-    high_lev_effect = high_lev_effect.at[:, gr.k_lb_zt].set(gr.k_lb_zt)
-    low_lev_effect = low_lev_effect.at[:, gr.k_ub_zt - gr.grid_dir_indx].set(
-        gr.k_ub_zt - gr.grid_dir_indx
-    )
-    high_lev_effect = high_lev_effect.at[:, gr.k_ub_zt - gr.grid_dir_indx].set(gr.k_ub_zt)
-    low_lev_effect = low_lev_effect.at[:, gr.k_ub_zt].set(gr.k_ub_zt)
-    high_lev_effect = high_lev_effect.at[:, gr.k_ub_zt].set(gr.k_ub_zt)
-    return low_lev_effect, high_lev_effect
 
 
 @partial(jax.jit, static_argnames=("nzm", "ngrdcol"))
@@ -1706,7 +1508,7 @@ def calc_mean_w_up_down_component(
     )
 
     # Upper and lower levels are not used, set to 0 to be safe and avoid NaN problems.
-    boundary = (jnp.arange(nzm)[None, :] == 0) | (jnp.arange(nzm)[None, :] == nzm - 1)
+    boundary = (jnp.arange(nzm)[:, None] == 0) | (jnp.arange(nzm)[:, None] == nzm - 1)
     mean_w_down_i = jnp.where(boundary, zero, mean_w_down_i)
     mean_w_up_i = jnp.where(boundary, zero, mean_w_up_i)
     return mean_w_down_i, mean_w_up_i

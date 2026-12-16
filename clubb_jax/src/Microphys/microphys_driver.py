@@ -129,7 +129,7 @@ def calc_microphys_scheme_tendcies(
     hydromet_vel_zt = hydromet_vel_covar_zt_impc = hydromet_vel_covar_zt_expc = jnp.zeros_like(
         hydromet
     )
-    wprtp_mc = wpthlp_mc = rtp2_mc = thlp2_mc = rtpthlp_mc = jnp.zeros((gr.ngrdcol, gr.nzm))
+    wprtp_mc = wpthlp_mc = rtp2_mc = thlp2_mc = rtpthlp_mc = jnp.zeros((gr.nzm, gr.ngrdcol))
 
     # Calculate Skw_zm for use in advance_microphys.
     wp3_zm = zt2zm(gr.nzm, gr.nzt, ngrdcol, gr, wp3)
@@ -176,7 +176,7 @@ def calc_microphys_scheme_tendcies(
     wtmp = jnp.sqrt(wp2_zt)
 
     # Morrison delta_zt(k) is zt(k+1)-zt(k), which is CLUBB dzm(k+1).
-    delta_zt = gr.dzm[:, 1:]
+    delta_zt = gr.dzm[1:, :]
 
     # The Morrison/KK source sampling call blocks are identical; their common
     # block is kept visible here, with scheme-specific statistics below.
@@ -241,8 +241,8 @@ def calc_microphys_scheme_tendcies(
             stats,                                   # InOut
         )
         if parameters.microphys_scheme == "khairoutdinov_kogan":
-            stats = stats.update("lh_Vrr", hydromet_vel_zt[..., hm_metadata.iirr])
-            stats = stats.update("lh_VNr", hydromet_vel_zt[..., hm_metadata.iiNr])
+            stats = stats.update("lh_Vrr", hydromet_vel_zt[hm_metadata.iirr, ...])
+            stats = stats.update("lh_VNr", hydromet_vel_zt[hm_metadata.iiNr, ...])
     if (
         parameters.microphys_scheme == "morrison"
         and parameters.lh_microphys_type != parameters.lh_microphys_interactive
@@ -251,7 +251,7 @@ def calc_microphys_scheme_tendcies(
 
         # Source l_morr_xp2_mc is gated at initialization. Its ordinary path
         # clears sampled variance tendencies before computing mean tendencies.
-        rtp2_mc = thlp2_mc = wprtp_mc = wpthlp_mc = rtpthlp_mc = jnp.zeros((ngrdcol, gr.nzm))
+        rtp2_mc = thlp2_mc = wprtp_mc = wpthlp_mc = rtpthlp_mc = jnp.zeros((gr.nzm, ngrdcol))
         l_latin_hypercube_input = False
         (
             stats,
@@ -288,7 +288,7 @@ def calc_microphys_scheme_tendcies(
 
         # P3 does not supply tendencies for the variances and covariances, so
         # any set by SILHS without feedback are reset to zero.
-        rtp2_mc = thlp2_mc = wprtp_mc = wpthlp_mc = rtpthlp_mc = jnp.zeros((ngrdcol, gr.nzm))
+        rtp2_mc = thlp2_mc = wprtp_mc = wpthlp_mc = rtpthlp_mc = jnp.zeros((gr.nzm, ngrdcol))
         (
             stats,
             hydromet_mc,
@@ -381,11 +381,11 @@ def calc_microphys_scheme_tendcies(
     # ordinary microphysics, using whichever tendencies feed the model.
     if parameters.microphys_scheme in ("morrison", "khairoutdinov_kogan"):
         stats = stats.update(
-            "Vrr", zt2zm(gr.nzm, gr.nzt, ngrdcol, gr, hydromet_vel_zt[..., hm_metadata.iirr])
+            "Vrr", zt2zm(gr.nzm, gr.nzt, ngrdcol, gr, hydromet_vel_zt[hm_metadata.iirr, ...])
         )
         if parameters.microphys_scheme == "khairoutdinov_kogan":
             stats = stats.update(
-                "VNr", zt2zm(gr.nzm, gr.nzt, ngrdcol, gr, hydromet_vel_zt[..., hm_metadata.iiNr])
+                "VNr", zt2zm(gr.nzm, gr.nzt, ngrdcol, gr, hydromet_vel_zt[hm_metadata.iiNr, ...])
             )
     stats = stats.update("Nccnm", Nccnm)
     # Cloud water sedimentation.

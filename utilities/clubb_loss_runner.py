@@ -85,7 +85,8 @@ class clubb_loss_runner:
         api = load_loss_backend(self.backend)
         self.field_names, params = api.init_clubb_loss(str(runfile), l_return_default_params=True)
         self.api = api
-        self.default_params = np.asarray(params, dtype=float).copy()
+        params = np.asarray(params, dtype=float)
+        self.default_params = (params.T if self.backend == 'jax' else params).copy()
         self.param_names, self.bounds = parameter_metadata(self.backend)
         return self
 
@@ -103,10 +104,14 @@ class clubb_loss_runner:
         from utilities.loss_metrics import LOSS_METRIC_NAMES
 
         if self.backend == 'jax':
-            result = self.api.evaluate_loss(params, grad=grad,
+            result = self.api.evaluate_loss(np.asarray(params).T, grad=grad,
                                            gradient_parameters=gradient_parameters,
                                            gradient_mode=gradient_mode, gradient_target=gradient_target,
                                            progress=progress)
+            # Tuner workers exchange window-by-field-by-candidate metrics on both backends.
+            result['metrics'] = {name: values.T for name, values in result['metrics'].items()}
+            if 'gradient' in result:
+                result['gradient'] = {name: values.T for name, values in result['gradient'].items()}
             if profiles:
                 request = self.api.active_request
                 writer = request.state['stats_writer']
@@ -114,12 +119,12 @@ class clubb_loss_runner:
                 result['profiles'] = {}
                 for field in request.fields:
                     grid, units, _ = writer.registry[field.clubb_var_name]
-                    batches = [np.stack([np.asarray(self.api._field_profile(field, stats))[:count]
+                    batches = [np.stack([np.asarray(self.api._field_profile(field, stats))[:, :count].T
                                          for stats in windows])
                                for count, windows in request.state['_loss_stats_snapshots']]
                     result['profiles'][field.clubb_var_name] = {
-                        'heights_m': np.asarray(grids[grid])[0, field.k_min:field.k_max + 1],
-                        'units': units, 'benchmark': np.asarray(field.truth_profile),
+                        'heights_m': np.asarray(grids[grid])[field.k_min:field.k_max + 1, 0],
+                        'units': units, 'benchmark': np.asarray(field.truth_profile).T,
                         'model': np.concatenate(batches, axis=1)}
         else:
             if profiles:
