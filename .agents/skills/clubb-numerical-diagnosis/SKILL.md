@@ -76,6 +76,8 @@ stats or change physics to turn a failure green. An approved diagnostic is not
 a permanent acceptance change. Keep exploratory overrides separate from the
 requested validation, and record both. Report numerical and structural findings
 separately, with the tested scope and remaining uncertainty.
+When the user asks for a reproducible conclusion, hand it over as described in
+[reproducible results](../clubb-reproducible-results/SKILL.md).
 
 For performance investigations, retain a compact reproducible timing/profile
 summary plus separate detailed logs, including configuration and repetitions.
