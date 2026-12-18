@@ -162,10 +162,11 @@ module p3_diss_sample_test
 
     ! Maximum overlap: the ratio to the mean is the same at every level
     do k = 2, nz
-      call check( any( abs( diss(:,:,k) / spread( mean(:,k), 2, n_strata ) &
-                            / ( diss(:,:,1) / spread( mean(:,1), 2, n_strata ) ) &
-                            - 1._core_rknd ) > 10._core_rknd * epsilon( 1._core_rknd ) ), &
-                  'Sample differs between levels' )
+      do s = 1, n_strata
+        call check( any( abs( diss(:,s,k) / mean(:,k) / ( diss(:,s,1) / mean(:,1) ) &
+                              - 1._core_rknd ) > 10._core_rknd * epsilon( 1._core_rknd ) ), &
+                    'Sample differs between levels' )
+      end do
     end do
 
     ! Seeding: the same seed and timestep repeat the samples; another
