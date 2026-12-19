@@ -182,11 +182,22 @@ python3 run_scripts/run_scm.py rico_silhs \
 ```
 
 The eddy dissipation rate measures how quickly turbulence loses kinetic
-energy per unit mass. Its mean is `p3_diss_coef` (default 100) times CLUBB's
-turbulent kinetic energy times the inverse of its diagnosed dissipation
-time, interpolated to the thermodynamic grid. A zero mean yields a zero
-rate. With the default, turbulent coalescence increases the 24 h surface rain
-of rico_silhs by about 1.5 times.
+energy per unit mass. Its in-cloud mean is `p3_diss_coef` (default 1) times
+CLUBB's turbulent kinetic energy times the inverse of its diagnosed
+dissipation time, interpolated to the thermodynamic grid and divided by cloud
+fraction (at least `cloud_frac_min`). The division assumes that all of the
+dissipation happens inside the cloud, where turbulent coalescence acts. It
+gives the sparse cumulus of RICO a much larger in-cloud rate than the overcast
+stratocumulus of DYCOMS-II RF02, as in CM1 large-eddy simulations. A zero
+mean yields a zero rate.
+
+With the default, the in-cloud mean rate of rico_silhs is about
+0.01 m² s⁻³, close to CM1's, and turbulent coalescence increases its 24 h
+surface rain by about 40 % (CM1: about +80 %). It increases the surface rain
+of dycoms2_rf02_ds by about 5 % (CM1: under 1 %). These runs use 64 SILHS
+samples, a 1-minute time step and the droplet numbers of the CM1 runs
+(50 cm⁻³ for RICO, 20 cm⁻³ for DYCOMS-II RF02). Single SILHS seeds vary
+widely, so these are averages over 18 seeds.
 
 With SILHS, each sample gets its own lognormal rate. Its variance divided by
 its squared mean is `p3_dissp2_on_dissm2` (default 1.72, a standard deviation
@@ -198,10 +209,10 @@ hypercube sample) and assumed independent of the other sampled fields, such as
 cloud water. Each sample keeps the same quantile at every level, so it is
 turbulent or calm throughout its depth, as SILHS assumes for its own variates
 in cloud. The random numbers are reproducible from `lh_seed` and the timestep
-and leave the SILHS samples unchanged. P3 on the grid means uses the mean
-rate.
+and leave the SILHS samples unchanged. P3 on the grid means uses the
+in-cloud mean rate.
 
 Two statistics report the rate in m² s⁻³ before P3 applies the upper limit of
-its enhancement fit: `p3_mean_eddy_diss_rate` is the mean rate, and, for
-interactive SILHS, `p3_lh_mean_eddy_diss_rate` is the SILHS-weighted mean over
-the samples.
+its enhancement fit: `p3_mean_eddy_diss_rate` is the in-cloud mean rate,
+and, for interactive SILHS, `p3_lh_mean_eddy_diss_rate` is the SILHS-weighted
+mean over the samples.

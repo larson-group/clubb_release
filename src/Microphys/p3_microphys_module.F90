@@ -171,16 +171,24 @@ module p3_microphys_module
   !=============================================================================
   subroutine calc_p3_mean_eddy_diss_rate( gr, ngrdcol, p3_diss_coef,     & ! In
                                           wp2, up2, vp2, invrs_tau_zm,   & ! In
-                                          mean_eddy_diss_rate )            ! Out
+                                          cloud_frac,                    & ! In
+                                          in_cloud_eddy_diss_rate )        ! Out
 
     ! Description:
-    ! Compute the mean eddy dissipation rate for P3's turbulent coalescence:
-    ! p3_diss_coef times CLUBB's turbulent kinetic energy, (wp2 + up2 + vp2)/2,
-    ! times its inverse dissipation time, interpolated from momentum to
-    ! thermodynamic levels. Negative values are set to zero.
+    ! Compute the in-cloud mean eddy dissipation rate for P3's turbulent
+    ! coalescence: p3_diss_coef times CLUBB's turbulent kinetic energy,
+    ! (wp2 + up2 + vp2)/2, times its inverse dissipation time, interpolated
+    ! from momentum to thermodynamic levels and divided by cloud fraction.
+    ! Negative values are set to zero.
+    !
+    ! The division assumes that all of the grid-mean dissipation happens
+    ! inside the cloud. Turbulent coalescence acts only in cloud, so this
+    ! gives the sparse cumulus of RICO a large in-cloud rate and the
+    ! overcast stratocumulus of DYCOMS-II RF02 a small one, as in CM1 large-
+    ! eddy simulations. Cloud fraction is limited below by cloud_frac_min.
 
     use clubb_precision, only: core_rknd
-    use constants_clubb, only: one_half, zero
+    use constants_clubb, only: one_half, zero, cloud_frac_min
     use grid_class, only: grid, zm2zt_api
 
     implicit none
@@ -198,27 +206,31 @@ module p3_microphys_module
       vp2, &          ! Meridional velocity variance [m^2/s^2]
       invrs_tau_zm    ! Inverse TKE dissipation time [1/s]
 
+    real( kind = core_rknd ), intent(in), dimension(ngrdcol,gr%nzt) :: &
+      cloud_frac      ! Cloud fraction [-]
+
     !--------------------------- Output Variables ---------------------------
     real( kind = core_rknd ), intent(out), dimension(ngrdcol,gr%nzt) :: &
-      mean_eddy_diss_rate ! Mean eddy dissipation rate on thermodynamic levels [m^2/s^3]
+      in_cloud_eddy_diss_rate ! In-cloud mean eddy dissipation rate on thermodynamic levels [m^2/s^3]
 
     !--------------------------- Local Variables ---------------------------
     real( kind = core_rknd ), dimension(ngrdcol,gr%nzm) :: &
-      mean_eddy_diss_rate_zm ! Mean eddy dissipation rate on momentum levels [m^2/s^3]
+      mean_eddy_diss_rate_zm ! Grid-mean eddy dissipation rate on momentum levels [m^2/s^3]
 
     !--------------------------- Begin Code ---------------------------
     mean_eddy_diss_rate_zm = max( zero, p3_diss_coef * one_half * ( wp2 + up2 + vp2 ) &
                                         * invrs_tau_zm )
 
-    mean_eddy_diss_rate = max( zero, zm2zt_api( gr%nzm, gr%nzt, ngrdcol, gr, &
-                                                mean_eddy_diss_rate_zm, zt_min = zero ) )
+    in_cloud_eddy_diss_rate = max( zero, zm2zt_api( gr%nzm, gr%nzt, ngrdcol, gr, &
+                                                    mean_eddy_diss_rate_zm, zt_min = zero ) ) &
+                              / max( cloud_frac, cloud_frac_min )
 
   end subroutine calc_p3_mean_eddy_diss_rate
 
   !=============================================================================
   subroutine sample_p3_eddy_diss_rate( nzt, ngrdcol, num_samples,           & ! In
                                        itime, lh_seed, p3_dissp2_on_dissm2, & ! In
-                                       mean_eddy_diss_rate,                 & ! In
+                                       in_cloud_eddy_diss_rate,             & ! In
                                        lh_eddy_diss_rate )                    ! Out
 
     ! Description:
@@ -235,11 +247,11 @@ module p3_microphys_module
     ! point within it. With z the standard normal value of the variate and
     ! s2 the variance of ln(eddy dissipation rate),
     !
-    !   lh_eddy_diss_rate = mean_eddy_diss_rate * exp( sqrt(s2) * z - s2/2 ),
+    !   lh_eddy_diss_rate = in_cloud_eddy_diss_rate * exp( sqrt(s2) * z - s2/2 ),
     !   s2 = ln( 1 + p3_dissp2_on_dissm2 ).
     !
     ! Subtracting s2/2 in the exponent keeps the mean of the samples equal to
-    ! mean_eddy_diss_rate, and their variance divided by the squared mean is
+    ! in_cloud_eddy_diss_rate, and their variance divided by the squared mean is
     ! p3_dissp2_on_dissm2. The default 1.72 (s2 = 1) follows the CAMP2Ex
     ! analysis in issue #1359.
     !
@@ -270,7 +282,7 @@ module p3_microphys_module
       p3_dissp2_on_dissm2 ! Variance of the eddy dissipation rate / squared mean [-]
 
     real( kind = core_rknd ), intent(in), dimension(ngrdcol,nzt) :: &
-      mean_eddy_diss_rate ! Mean eddy dissipation rate [m^2/s^3]
+      in_cloud_eddy_diss_rate ! In-cloud mean eddy dissipation rate [m^2/s^3]
 
     !--------------------------- Output Variables ---------------------------
     real( kind = core_rknd ), intent(out), dimension(ngrdcol,num_samples,nzt) :: &
@@ -319,7 +331,7 @@ module p3_microphys_module
     do k = 1, nzt
       do sample = 1, num_samples
         do i = 1, ngrdcol
-          lh_eddy_diss_rate(i,sample,k) = mean_eddy_diss_rate(i,k) &
+          lh_eddy_diss_rate(i,sample,k) = in_cloud_eddy_diss_rate(i,k) &
             * exp( sqrt( ln_var ) * stdized_normal_sample(1,i,1,sample) - one_half * ln_var )
         end do
       end do

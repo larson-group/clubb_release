@@ -317,10 +317,10 @@ module microphys_driver
     ! The eddy dissipation rates are allocated only for P3 with l_p3_turbcoal.
     ! Otherwise they are passed to P3 as absent optional arguments.
     real( kind = core_rknd ), dimension(:,:), allocatable :: &
-      mean_eddy_diss_rate    ! Mean eddy dissipation rate [m^2/s^3]
+      in_cloud_eddy_diss_rate ! In-cloud mean eddy dissipation rate [m^2/s^3]
 
     real( kind = core_rknd ), dimension(:,:,:), allocatable :: &
-      lh_eddy_diss_rate      ! Eddy dissipation rate of each SILHS sample [m^2/s^3]
+      lh_eddy_diss_rate       ! Eddy dissipation rate of each SILHS sample [m^2/s^3]
 
     real( kind = core_rknd ), dimension(ngrdcol,gr%nzt) :: &
       delta_zt  ! Difference in thermo. height levels     [m]
@@ -620,11 +620,13 @@ module microphys_driver
 
         !$acc update host( up2, vp2, invrs_tau_zm )
 
-        ! Mean eddy dissipation rate, used directly when P3 runs on the grid means
-        allocate( mean_eddy_diss_rate(ngrdcol,gr%nzt) )
+        ! In-cloud mean eddy dissipation rate, used directly when P3 runs on the
+        ! grid means
+        allocate( in_cloud_eddy_diss_rate(ngrdcol,gr%nzt) )
         call calc_p3_mean_eddy_diss_rate( gr, ngrdcol, p3_diss_coef,   & ! In
                                           wp2, up2, vp2, invrs_tau_zm, & ! In
-                                          mean_eddy_diss_rate )          ! Out
+                                          cloud_frac,                  & ! In
+                                          in_cloud_eddy_diss_rate )      ! Out
 
         if ( lh_microphys_type /= lh_microphys_disabled ) then
 
@@ -632,13 +634,13 @@ module microphys_driver
           allocate( lh_eddy_diss_rate(ngrdcol,lh_num_samples,gr%nzt) )
           call sample_p3_eddy_diss_rate( gr%nzt, ngrdcol, lh_num_samples,     & ! In
                                          itime, lh_seed, p3_dissp2_on_dissm2, & ! In
-                                         mean_eddy_diss_rate,                 & ! In
+                                         in_cloud_eddy_diss_rate,             & ! In
                                          lh_eddy_diss_rate )                    ! Out
 
         end if
 
         if ( stats%l_sample ) then
-          call stats_update( "p3_mean_eddy_diss_rate", mean_eddy_diss_rate, stats )
+          call stats_update( "p3_mean_eddy_diss_rate", in_cloud_eddy_diss_rate, stats )
           if ( lh_microphys_type == lh_microphys_interactive ) then
             call stats_update( "p3_lh_mean_eddy_diss_rate", &
                                compute_sample_mean( gr%nzt, lh_num_samples, ngrdcol, &
@@ -708,7 +710,7 @@ module microphys_driver
                rcm_mc, rvm_mc, thlm_mc, & ! Out
                rrm_auto_diag, rrm_accr_diag, rrm_evap_diag, & ! Out
                Nrm_auto_diag, Nrm_evap_diag, & ! Out
-               mean_eddy_diss_rate ) ! Optional In
+               in_cloud_eddy_diss_rate ) ! Optional In
       endif
 
     case ( "khairoutdinov_kogan" )
