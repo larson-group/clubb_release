@@ -16,6 +16,7 @@ from clubb_jax.src.Microphys.cloud_sed_module import cloud_drop_sed
 from clubb_jax.src.CLUBB_core.grid_class import zt2zm, zm2zt, zm2zt2zm
 from clubb_jax.src.CLUBB_core.Skx_module import Skx_func
 from clubb_jax.src.CLUBB_core.constants_clubb import w_tol, w_tol_sqd
+from clubb_jax.src.SILHS.math_utilities import compute_sample_mean
 
 
 # -----------------------------------------------------------------------------
@@ -25,14 +26,16 @@ from clubb_jax.src.CLUBB_core.constants_clubb import w_tol, w_tol_sqd
         'ngrdcol', 'time_current', 'pdf_dim', 'hydromet_dim',
         'runtype', 'saturation_formula',
         'l_lh_importance_sampling', 'l_lh_instant_var_covar_src',
+        'l_lh_deterministic_test',
     ),
 )
 def calc_microphys_scheme_tendcies(
-    gr, ngrdcol, dt, time_current,            # In
+    gr, ngrdcol, itime, dt, time_current,     # In
     pdf_dim, hydromet_dim, runtype,           # In
     thlm, p_in_Pa, exner, rho,                # In
     rho_zm, rtm,                              # In
     rcm, cloud_frac, wm_zt, wm_zm, wp2, wp3,  # In
+    up2, vp2, invrs_tau_zm,                   # In
     clubb_params,                             # In
     hydromet, Nc_in_cloud,                    # In
     hm_metadata,                              # In
@@ -48,6 +51,7 @@ def calc_microphys_scheme_tendcies(
     lh_Nc_clipped,                            # In
     l_lh_importance_sampling,                 # In
     l_lh_instant_var_covar_src,               # In
+    l_lh_deterministic_test,                  # In
     saturation_formula,                       # In
     stats,                                    # InOut
     Nccnm,                                    # InOut
@@ -60,6 +64,7 @@ def calc_microphys_scheme_tendcies(
     Arguments:
         gr: Grid coordinates, interpolation weights and vertical metrics.
         ngrdcol: Number of grid columns.
+        itime: Timestep index [-]
         dt: Timestep [s]
         time_current: Current time [s]
         pdf_dim: Number of variables in the multivariate PDF.
@@ -77,6 +82,9 @@ def calc_microphys_scheme_tendcies(
         wm_zm: w wind component on momentum levels [m/s]
         wp2: w'^2 on the momentum grid [m^2/s^2]
         wp3: w'^3 on the thermo. grid [m^3/s^3]
+        up2: Zonal velocity variance [m^2/s^2]
+        vp2: Meridional velocity variance [m^2/s^2]
+        invrs_tau_zm: Inverse dissipation time [1/s]
         clubb_params: Column-dependent tunable CLUBB parameters.
         hydromet: Hydrometeor mean, < h_m > (thermodynamic levels) [units]
         Nc_in_cloud: Mean (in-cloud) cloud droplet concentration [num/kg]
@@ -100,6 +108,7 @@ def calc_microphys_scheme_tendcies(
         lh_Nc_clipped: Nc generated from silhs sample points
         l_lh_importance_sampling: Do importance sampling (SILHS) [-]
         l_lh_instant_var_covar_src: Produce instantaneous var/covar tendencies [-]
+        l_lh_deterministic_test: Ordered strata/repeating draws for repeatable testing [-]
         saturation_formula: Choice of liquid/ice saturation formula.
         stats: Immutable statistics state; return its updated value.
         Nccnm: Cloud condensation nuclei concentration (COAMPS) [num/kg]
@@ -110,6 +119,10 @@ def calc_microphys_scheme_tendcies(
     # Description:
     # Call a microphysics scheme and output microphysics tendencies for the
     # predictive variables.
+    #
+    # With P3 and l_p3_turbcoal, P3 also receives the eddy dissipation rate:
+    # a lognormal sample for each SILHS sample, or the mean rate when P3 runs
+    # on the grid means.
     # References:
     # H. Morrison, J. A. Curry, and V. I. Khvorostyanov, 2005: A new double-
     # moment microphysics scheme for application in cloud and
@@ -178,6 +191,45 @@ def calc_microphys_scheme_tendcies(
     # Morrison delta_zt(k) is zt(k+1)-zt(k), which is CLUBB dzm(k+1).
     delta_zt = gr.dzm[1:, :]
 
+    # The eddy dissipation rates are set only for P3 with l_p3_turbcoal.
+    # Otherwise they are passed to P3 as absent optional arguments (None).
+    in_cloud_eddy_diss_rate = None
+    lh_eddy_diss_rate = None
+    if parameters.microphys_scheme == "p3" and parameters.l_p3_turbcoal:
+        from clubb_jax.src.Microphys.p3_microphys_module import (
+            calc_p3_mean_eddy_diss_rate,
+            sample_p3_eddy_diss_rate,
+        )
+
+        # In-cloud mean eddy dissipation rate, used directly when P3 runs on the
+        # grid means
+        in_cloud_eddy_diss_rate = calc_p3_mean_eddy_diss_rate(
+            gr, ngrdcol, parameters.p3_diss_coef,  # In
+            wp2, up2, vp2, invrs_tau_zm,           # In
+            cloud_frac,                            # In
+        )
+
+        if parameters.lh_microphys_type != parameters.lh_microphys_disabled:
+
+            # Lognormal eddy dissipation rate of each SILHS sample
+            lh_eddy_diss_rate = sample_p3_eddy_diss_rate(
+                gr.nzt, ngrdcol, parameters.lh_num_samples,                  # In
+                itime, parameters.lh_seed, parameters.p3_dissp2_on_dissm2,  # In
+                l_lh_deterministic_test,                                     # In
+                in_cloud_eddy_diss_rate,                                     # In
+            )
+
+        stats = stats.update("p3_mean_eddy_diss_rate", in_cloud_eddy_diss_rate)
+        if parameters.lh_microphys_type == parameters.lh_microphys_interactive:
+            stats = stats.update(
+                "p3_lh_mean_eddy_diss_rate",
+                compute_sample_mean(
+                    gr.nzt, parameters.lh_num_samples, ngrdcol,
+                    lh_sample_point_weights,
+                    lh_eddy_diss_rate,
+                ),
+            )
+
     # The Morrison/KK source sampling call blocks are identical; their common
     # block is kept visible here, with scheme-specific statistics below.
     if parameters.lh_microphys_type != parameters.lh_microphys_disabled:
@@ -231,6 +283,7 @@ def calc_microphys_scheme_tendcies(
             saturation_formula,                                          # In
             stats,                                                       # InOut
             microphys_sub,                                               # In
+            lh_eddy_diss_rate,                                           # Optional In
         )
         stats = stats_accumulate_lh_tend(
             gr, ngrdcol, hydromet_dim, hm_metadata,  # In
@@ -311,6 +364,7 @@ def calc_microphys_scheme_tendcies(
             saturation_formula,                                      # In
             unit_sample_weight,                                      # In
             stats,                                                   # InOut
+            in_cloud_eddy_diss_rate,                                 # Optional In
         )
     elif (
         parameters.microphys_scheme == "khairoutdinov_kogan"

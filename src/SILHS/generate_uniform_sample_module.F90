@@ -3,12 +3,21 @@
 !===============================================================================
 module generate_uniform_sample_module
 
+  use clubb_precision, only: &
+    core_rknd ! Precision
+
   implicit none
 
   public :: permute_height_time, rand_permute, rand_uniform_real, generate_uniform_lh_sample, &
-            choose_permuted_random
+            choose_permuted_random, deterministic_uniform_sample
 
   private ! Default Scope
+
+  ! Positions within a stratum (an interval of (0,1), see deterministic_uniform_sample)
+  ! that replace random draws for l_lh_deterministic_test [-]
+  real( kind = core_rknd ), parameter, private :: &
+    test_uniform_draws(4) = [ 0.125_core_rknd, 0.625_core_rknd, &
+                              0.375_core_rknd, 0.875_core_rknd ]
 
   integer, private :: &
     prior_iter ! Prior iteration number (for diagnostic purposes)
@@ -86,15 +95,11 @@ module generate_uniform_sample_module
       one_height_time_matrix  ! Variable
 
     use constants_clubb, only: &
-      one, fstderr ! Constants
+      fstderr ! Constant
 
     implicit none
 
     ! Local Constants
-    real(kind=core_rknd), parameter :: &
-      test_uniform_draws(4) = [0.125_core_rknd, 0.625_core_rknd, &
-                               0.375_core_rknd, 0.875_core_rknd]
-
     logical, parameter :: &
       l_diagnostic_iter_check = .true.  ! Perform check to make sure SILHS is being called
                                         ! correctly
@@ -117,7 +122,7 @@ module generate_uniform_sample_module
 
     ! Local Variables
 
-    integer :: j, k, nt_repeat, i_rmd, i_draw
+    integer :: j, k, nt_repeat, i_rmd
 
     ! ---- Begin Code ----
 
@@ -169,12 +174,10 @@ module generate_uniform_sample_module
       do k = 1,n_vars
         if ( l_lh_deterministic_test ) then
           ! Repeatable testing only; numerically acceptable sampling is not guaranteed.
-          ! Cycle through offsets (0.125, 0.625, 0.375, 0.875) using the sum of
-          ! zero-based sample, variate and timestep indices modulo four.
-          ! Each point is (stored stratum + offset)/nt_repeat.
-          i_draw = mod( (j-1) + (k-1) + (iter-1), 4 ) + 1
-          X_u_one_lev(j,k) = (one / real( nt_repeat, kind=core_rknd )) &
-            * (real( one_height_time_matrix(j,k), kind=core_rknd ) + test_uniform_draws(i_draw))
+          ! Cycle the offset with the sum of zero-based sample, variate and
+          ! timestep indices.
+          X_u_one_lev(j,k) = deterministic_uniform_sample( one_height_time_matrix(j,k), nt_repeat, &
+                                                    (j-1) + (k-1) + (iter-1) )
         else
           X_u_one_lev(j,k) = choose_permuted_random( nt_repeat, one_height_time_matrix(j,k) )
         end if
@@ -224,6 +227,57 @@ module generate_uniform_sample_module
 
     return
   end function choose_permuted_random
+!-----------------------------------------------------------------------
+
+!-----------------------------------------------------------------------
+  elemental function deterministic_uniform_sample( stratum, n_strata, i_offset )
+
+  ! Description:
+  !   Returns a fixed number in (0,1) for l_lh_deterministic_test, in place of
+  !   the random number that choose_permuted_random returns.
+  !
+  !   Latin hypercube sampling splits (0,1) into n_strata equal intervals, called
+  !   strata, and puts one sample in each. Stratum s, counted from 0, is the
+  !   interval from s/n_strata to (s+1)/n_strata; with 4 strata, stratum 2 is
+  !   (0.5, 0.75). Normally the point within the stratum is random. Here it is
+  !
+  !     deterministic_uniform_sample = (stratum + offset) / n_strata,
+  !
+  !   where the offset, the position within the stratum, cycles through 0.125,
+  !   0.625, 0.375 and 0.875 as i_offset increases. With 4 strata, stratum 2 and
+  !   offset 0.625 give 0.65625. Callers form i_offset from their zero-based loop
+  !   indices, so that neighboring samples, levels or variates get different
+  !   offsets. For repeatable testing only; the points are not a numerically
+  !   acceptable sample.
+  !
+  ! References:
+  !   None
+  !-----------------------------------------------------------------------
+
+    use constants_clubb, only: &
+      one ! Constant
+
+    implicit none
+
+    !--------------------------- Input Variables ---------------------------
+    integer, intent(in) :: &
+      stratum,  & ! Interval of (0,1) that holds the point, from 0 to n_strata-1 [-]
+      n_strata, & ! Number of equal intervals (strata) that (0,1) is split into [-]
+      i_offset    ! Nonnegative index that selects the offset, modulo four [-]
+
+    !--------------------------- Output Variable ---------------------------
+    real( kind = core_rknd ) :: &
+      deterministic_uniform_sample ! Uniform variate in (0,1) [-]
+
+    !--------------------------- Begin Code ---------------------------
+
+    ! Multiply by the inverse of n_strata, as choose_permuted_random does
+    deterministic_uniform_sample = ( one / real( n_strata, kind = core_rknd ) ) &
+                            * ( real( stratum, kind = core_rknd ) &
+                                + test_uniform_draws(mod( i_offset, 4 ) + 1) )
+
+    return
+  end function deterministic_uniform_sample
 !-----------------------------------------------------------------------
 
 !-----------------------------------------------------------------------

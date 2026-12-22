@@ -693,12 +693,13 @@ def _advance_microphysics(state, itime, time_current, l_rad_itime):
             Skw_zm_smooth,
             l_microphys_error,
         ) = calc_microphys_scheme_tendcies(
-            gr, gr.ngrdcol, state["dt_main"], micro_time,                                     # In
+            gr, gr.ngrdcol, itime, state["dt_main"], micro_time,                              # In
             state["pdf_dim"], state["hydromet_dim"], state["runtype"],                        # In
             state["thlm"], state["p_in_Pa"], state["exner"], state["rho"],                    # In
             state["rho_zm"], state["rtm"],                                                    # In
             state["rcm"], state["cloud_frac"], state["wm_zt"], state["wm_zm"], state["wp2"],  # In
             state["wp3"],                                                                     # In
+            state["up2"], state["vp2"], state["invrs_tau_zm"],                                # In
             state["clubb_params"],                                                            # In
             state["hydromet"], state["Nc_in_cloud"],                                          # In
             state["hm_metadata"],                                                             # In
@@ -714,6 +715,7 @@ def _advance_microphysics(state, itime, time_current, l_rad_itime):
             state["lh_Nc_clipped"],                                                           # In
             state["silhs_config_flags"].l_lh_importance_sampling,                             # In
             state["silhs_config_flags"].l_lh_instant_var_covar_src,                           # In
+            state["silhs_config_flags"].l_lh_deterministic_test,                              # In
             state["saturation_formula"],                                                      # In
             state["_jax_stats"],                                                              # InOut
             state["Nccnm"],                                                                   # InOut

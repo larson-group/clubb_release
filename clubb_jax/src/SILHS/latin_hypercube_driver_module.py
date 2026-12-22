@@ -23,6 +23,7 @@ from clubb_jax.src.SILHS.parameters_silhs import single_prec_thresh
 from clubb_jax.src.SILHS.generate_uniform_sample_module import (
     rand_uniform_real,
     generate_uniform_lh_sample,
+    deterministic_uniform_sample,
 )
 from clubb_jax.src.SILHS.silhs_importance_sample_module import (
     importance_sampling_driver,
@@ -252,19 +253,18 @@ def generate_random_pool(
     """
     if l_lh_deterministic_test:
         # Repeatable testing only; numerically acceptable sampling is not guaranteed.
-        # Cycle through (0.125, 0.625, 0.375, 0.875), offset by the sum of
-        # zero-based column, sample, level and variate indices modulo four.
+        # Use the offsets of deterministic_uniform_sample with a single stratum, cycled
+        # with the sum of zero-based column, sample, level and variate indices.
         # For ngrdcol=4, the first three samples at the first level and variate
         # are (one row per sample, columns 1:4):
         #   0.125  0.625  0.375  0.875
         #   0.625  0.375  0.875  0.125
         #   0.375  0.875  0.125  0.625
-        test_uniform_draws = jnp.array((0.125, 0.625, 0.375, 0.875))
         i = jnp.arange(ngrdcol, dtype=jnp.int32)[None, None, None, :]
         sample = jnp.arange(num_samples, dtype=jnp.int32)[None, None, :, None]
         k = jnp.arange(nzt, dtype=jnp.int32)[None, :, None, None]
         p = jnp.arange(pdf_dim + d_uniform_extra, dtype=jnp.int32)[:, None, None, None]
-        return test_uniform_draws[(i + sample + k + p) % 4]
+        return deterministic_uniform_sample(0, 1, i + sample + k + p)
     return rand_uniform_real(
         jax.random.PRNGKey(lh_seed),
         (pdf_dim + d_uniform_extra, nzt, num_samples, ngrdcol),

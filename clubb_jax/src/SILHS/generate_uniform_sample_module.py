@@ -9,6 +9,10 @@ import jax.numpy as jnp
 from clubb_jax.src.CLUBB_core.clubb_precision import core_rknd
 from clubb_jax.src.SILHS.latin_hypercube_arrays import LatinHypercubeArrays
 
+# Positions within a stratum (an interval of (0,1), see deterministic_uniform_sample)
+# that replace random draws for l_lh_deterministic_test [-]
+test_uniform_draws = jnp.array((0.125, 0.625, 0.375, 0.875), dtype=core_rknd)
+
 
 # -----------------------------------------------------------------------------
 def rand_uniform_real(key, shape=()):
@@ -77,16 +81,12 @@ def generate_uniform_lh_sample(
     # Preserve Fortran's first-num_samples row selection between reshuffles.
     if l_lh_deterministic_test:
         # Repeatable testing only; numerically acceptable sampling is not guaranteed.
-        # Cycle through offsets (0.125, 0.625, 0.375, 0.875) using the sum of
-        # zero-based sample, variate and timestep indices modulo four.
-        # Each point is (stored stratum + offset)/nt_repeat.
-        test_uniform_draws = jnp.array((0.125, 0.625, 0.375, 0.875))
+        # Cycle the offset with the sum of zero-based sample, variate and
+        # timestep indices.
         j = jnp.arange(num_samples, dtype=jnp.int32)[None, :]
         k = jnp.arange(n_vars, dtype=jnp.int32)[:, None]
-        i_draw = (j + k + (iter - 1)) % 4
-        X_u_one_lev = (1.0 / nt_repeat) * (
-            one_height_time_matrix[:, :num_samples] + test_uniform_draws[i_draw]
-        )
+        X_u_one_lev = deterministic_uniform_sample(one_height_time_matrix[:, :num_samples], nt_repeat,
+                                                   j + k + (iter - 1))
     else:
         X_u_one_lev = choose_permuted_random(nt_repeat, one_height_time_matrix[:, :num_samples], draw_key)
 
@@ -133,6 +133,41 @@ def choose_permuted_random(nt_repeat, p_matrix_element, key):
     rand = rand_uniform_real(key, jnp.shape(p_matrix_element))
     choose_permuted_random = (1.0 / nt_repeat) * (p_matrix_element + rand)
     return choose_permuted_random
+
+
+# -----------------------------------------------------------------------------
+def deterministic_uniform_sample(stratum, n_strata, i_offset):
+    """Returns a fixed number in (0,1) for l_lh_deterministic_test, in place of
+    the random number that choose_permuted_random returns.
+
+    Latin hypercube sampling splits (0,1) into n_strata equal intervals, called
+    strata, and puts one sample in each. Stratum s, counted from 0, is the
+    interval from s/n_strata to (s+1)/n_strata; with 4 strata, stratum 2 is
+    (0.5, 0.75). Normally the point within the stratum is random. Here it is
+
+      deterministic_uniform_sample = (stratum + offset) / n_strata,
+
+    where the offset, the position within the stratum, cycles through 0.125,
+    0.625, 0.375 and 0.875 as i_offset increases. With 4 strata, stratum 2 and
+    offset 0.625 give 0.65625. Callers form i_offset from their zero-based loop
+    indices, so that neighboring samples, levels or variates get different
+    offsets. For repeatable testing only; the points are not a numerically
+    acceptable sample.
+
+    JAX adaptation: the Fortran function is elemental; here stratum and
+    i_offset may be integer arrays that broadcast against each other.
+
+    Arguments:
+        stratum: Interval of (0,1) that holds the point, from 0 to n_strata-1 [-]
+        n_strata: Number of equal intervals (strata) that (0,1) is split into [-]
+        i_offset: Nonnegative index that selects the offset, modulo four [-]
+
+    Returns:
+        deterministic_uniform_sample: Uniform variate in (0,1) [-]
+    """
+    # Multiply by the inverse of n_strata, as choose_permuted_random does
+    deterministic_uniform_sample = (1.0 / n_strata) * (stratum + test_uniform_draws[i_offset % 4])
+    return deterministic_uniform_sample
 
 
 # -----------------------------------------------------------------------------

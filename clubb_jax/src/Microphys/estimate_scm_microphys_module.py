@@ -36,6 +36,7 @@ def est_silhs_tndcy(
     saturation_formula,                                            # In
     stats,                                                         # InOut
     microphys_sub,                                                 # In
+    lh_eddy_diss_rate=None,                                        # Optional In
 ):
     """Estimate the tendency of a microphysics scheme via latin hypercube sampling
 
@@ -69,6 +70,7 @@ def est_silhs_tndcy(
         saturation_formula: Integer that stores the saturation formula to be used
         stats: JAX statistics state; updated state is returned
         microphys_sub: Static microphysics procedure (local KK or Morrison)
+        lh_eddy_diss_rate: Eddy dissipation rate of each sample, for P3 [m^2/s^3]
     """
     # ---- Begin Code ----
 
@@ -89,6 +91,10 @@ def est_silhs_tndcy(
     def sample_microphysics(stats, sample):
         # Call the microphysics scheme to obtain one sample-point tendency.
         l_latin_hypercube = True  # We are the Latin hypercube!
+        # Without lh_eddy_diss_rate, eddy_diss_rate is passed as absent (None).
+        eddy_diss_rate_sample = None
+        if lh_eddy_diss_rate is not None:
+            eddy_diss_rate_sample = lh_eddy_diss_rate[..., sample, :]
         result = microphys_sub(
             gr, ngrdcol, dt, nzt, hydromet_dim, hm_metadata,          # In
             l_latin_hypercube, lh_thl_clipped[..., sample, :],            # In
@@ -99,6 +105,7 @@ def est_silhs_tndcy(
             hydromet_all_points[..., sample, :], saturation_formula,     # In
             lh_sample_point_weights[..., sample, :],                     # In
             stats,                                                   # InOut
+            eddy_diss_rate_sample,                                   # Optional In
         )
         return result[0], result[1:]
 

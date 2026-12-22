@@ -1,5 +1,6 @@
 // Compare CPU JAX kernels, statistics and model cases with the GNU Fortran reference.
-// Check essential_stats for the curated cases and P3 with SILHS in dycoms2_rf02_ds.
+// Check essential_stats for the curated cases and P3 with SILHS in dycoms2_rf02_ds,
+// with and without P3's turbulent coalescence (l_p3_turbcoal).
 // Use minimal_stats for the mutation test and the varying-flag comparisons.
 // From the repository root with gcc and netcdf-fortran loaded, run:
 //   export CLUBB_JAX_ACCELERATOR=cpu
@@ -135,6 +136,39 @@ pipeline {
               "configurable_silhs_flags_nl.l_lh_importance_sampling": false,
               "configurable_silhs_flags_nl.l_random_k_lh_start": false,
               "microphysics_setting.p3_lookup_table_dir": "/home/pub/p3_microphys_input_table"
+            }'
+          '''
+        }
+      }
+    }
+    stage('Jax vs Fortran: P3 turbulent coalescence with SILHS') {
+      steps {
+        catchError(buildResult: 'FAILURE', stageResult: 'FAILURE', catchInterruptions: false) {
+          sh '''
+            source /etc/profile.d/larson-group.sh
+            module load gcc netcdf-fortran
+            ulimit -s 8388608
+
+            # The P3 with SILHS stage above, with l_p3_turbcoal. The stage fails if JAX leaves
+            # out turbulent coalescence or computes it differently from Fortran:
+            # - l_lh_deterministic_test also fixes the eddy dissipation rate of each SILHS
+            #   sample, so JAX and Fortran use the same rates and differ only by roundoff.
+            #   The two dissipation statistics compare those rates directly.
+            # - Turbulent coalescence changes rain by far more than the comparison limits.
+            #   JAX with it compared against Fortran without it fails, in rain number from
+            #   the first step and in surface rain from the second.
+
+            human_reviewed_tests/run_jax_vs_fortran_cases.py -debug 0 -cases dycoms2_rf02_ds -max_iters 120 -bindiff_percent_threshold 3e-2 \
+              -stats essential_stats+var:p3_mean_eddy_diss_rate+var:p3_lh_mean_eddy_diss_rate -override '{
+              "microphysics_setting.microphys_scheme": "p3",
+              "microphysics_setting.l_ice_microphys": true,
+              "microphysics_setting.l_cloud_sed": false,
+              "microphysics_setting.lh_microphys_type": "interactive",
+              "configurable_silhs_flags_nl.l_lh_deterministic_test": true,
+              "configurable_silhs_flags_nl.l_lh_importance_sampling": false,
+              "configurable_silhs_flags_nl.l_random_k_lh_start": false,
+              "microphysics_setting.p3_lookup_table_dir": "/home/pub/p3_microphys_input_table",
+              "microphysics_setting.l_p3_turbcoal": true
             }'
           '''
         }

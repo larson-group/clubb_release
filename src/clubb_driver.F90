@@ -3884,6 +3884,7 @@ module clubb_driver
                                 lh_Nc_clipped, &                                          ! In
                                 silhs_config_flags%l_lh_importance_sampling, &            ! In
                                 silhs_config_flags%l_lh_instant_var_covar_src, &          ! In
+                                silhs_config_flags%l_lh_deterministic_test, &             ! In
                                 clubb_config_flags%saturation_formula, &                  ! In
                                 stats,         &                                          ! Inout
                                 Nccnm, &                                                  ! Inout

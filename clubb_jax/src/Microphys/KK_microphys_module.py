@@ -35,6 +35,7 @@ def KK_local_microphys_driver(
     Ncm, chi, rvm, hydromet,            # In
     saturation_formula, sample_weight,  # In
     stats,                              # InOut
+    eddy_diss_rate=None,                # Optional In
 ):
     """Run local K-K microphysics and accumulate full-column diagnostics.
 
@@ -66,6 +67,7 @@ def KK_local_microphys_driver(
         saturation_formula: Choice of liquid/ice saturation formula.
         sample_weight: SILHS sample weight; unity for an ordinary call [-]
         stats: Immutable statistics state; return its updated value.
+        eddy_diss_rate: Eddy dissipation rate; unused, required by microphys_sub [m^2/s^3]
     """
     # Run local K-K microphysics for all model columns and update statistics
     # with full-column fields after the microphysics calculations finish.

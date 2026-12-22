@@ -515,7 +515,8 @@ module latin_hypercube_driver_module
       core_rknd      ! Constant     
     
     use generate_uniform_sample_module, only: &
-      rand_uniform_real ! Procedure
+      rand_uniform_real,           & ! Procedure
+      deterministic_uniform_sample   ! Procedure
       
     use mt95, only: &
       genrand_intg, &
@@ -532,12 +533,6 @@ module latin_hypercube_driver_module
     
     implicit none 
     
-    ! ------------------- Local Constants -------------------
-
-    real(kind=core_rknd), parameter :: &
-      test_uniform_draws(4) = [0.125_core_rknd, 0.625_core_rknd, &
-                               0.375_core_rknd, 0.875_core_rknd]
-
     ! ------------------- Input Variables -------------------
     
     integer, intent(in) :: &
@@ -583,8 +578,8 @@ module latin_hypercube_driver_module
 
     if ( l_lh_deterministic_test ) then
       ! Repeatable testing only; numerically acceptable sampling is not guaranteed.
-      ! Cycle through (0.125, 0.625, 0.375, 0.875), offset by the sum of
-      ! zero-based column, sample, level and variate indices modulo four.
+      ! Use the offsets of deterministic_uniform_sample with a single stratum, cycled
+      ! with the sum of zero-based column, sample, level and variate indices.
       ! For ngrdcol=4, the first three samples at the first level and variate
       ! are (one row per sample, columns 1:4):
       !   0.125  0.625  0.375  0.875
@@ -595,7 +590,7 @@ module latin_hypercube_driver_module
           do sample = 1, num_samples
             do i = 1, ngrdcol
               rand_pool(i,sample,k,p) = &
-                test_uniform_draws(mod( (i-1) + (sample-1) + (k-1) + (p-1), 4 ) + 1)
+                deterministic_uniform_sample( 0, 1, (i-1) + (sample-1) + (k-1) + (p-1) )
             end do
           end do
         end do

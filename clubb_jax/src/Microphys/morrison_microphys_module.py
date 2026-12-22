@@ -27,6 +27,7 @@ def morrison_microphys_driver(
     saturation_formula,                       # In
     sample_weight,                            # In
     stats,                                    # InOut
+    eddy_diss_rate=None,                      # Optional In
 ):
     """Apply Morrison microphysics to all columns and update diagnostics.
 
@@ -58,6 +59,7 @@ def morrison_microphys_driver(
         saturation_formula: Choice of liquid/ice saturation formula.
         sample_weight: SILHS sample weight; unity for an ordinary call
         stats: Immutable statistics state; return its updated value.
+        eddy_diss_rate: Eddy dissipation rate; unused, required by microphys_sub [m^2/s^3]
     """
 
     # Wrapper for the Morrison microphysics.

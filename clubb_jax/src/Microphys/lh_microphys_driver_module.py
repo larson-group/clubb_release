@@ -23,6 +23,7 @@ def lh_microphys_driver(
     saturation_formula,                             # In
     stats,                                          # InOut
     microphys_sub,                                  # In
+    lh_eddy_diss_rate=None,                         # Optional In
 ):
     """Estimate microphysics changes given subcolumns of thlm, rtm,
     et cetera from the subcolumn generator.
@@ -61,6 +62,7 @@ def lh_microphys_driver(
         saturation_formula: Integer that stores the saturation formula to be used
         stats: JAX statistics state; updated state is returned
         microphys_sub: Static microphysics procedure (local KK or Morrison)
+        lh_eddy_diss_rate: Eddy dissipation rate of each sample, for P3 [m^2/s^3]
     """
     # ---- Begin Code ----
     # TODO(port-mirror): compiled JAX cannot perform source ERROR STOPs;
@@ -107,6 +109,7 @@ def lh_microphys_driver(
         saturation_formula,                                            # In
         stats,                                                         # InOut
         microphys_sub,                                                 # In
+        lh_eddy_diss_rate,                                             # Optional In
     )
     return (
         stats,

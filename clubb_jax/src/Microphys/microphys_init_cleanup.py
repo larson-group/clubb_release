@@ -186,9 +186,22 @@ def init_microphys(
         "Nc0_in_cloud",
         "p3_iparam",
         "p3_lookup_table_dir",
+        "l_p3_turbcoal",
+        "p3_diss_coef",
+        "p3_dissp2_on_dissm2",
     ):
         if name.lower() in cfg:
             setattr(parameters, name, cfg[name.lower()])
+
+    if parameters.l_p3_turbcoal and (
+        parameters.microphys_scheme != "p3" or parameters.p3_iparam != 1
+    ):
+        raise SystemExit(
+            "l_p3_turbcoal requires microphys_scheme = p3 and p3_iparam = 1 (Seifert-Beheng)."
+        )
+
+    if parameters.p3_diss_coef < 0.0 or parameters.p3_dissp2_on_dissm2 < 0.0:
+        raise SystemExit("p3_diss_coef and p3_dissp2_on_dissm2 must be nonnegative.")
 
     parameters.lh_microphys_type = {"disabled": 3, "interactive": 1, "non-interactive": 2}.get(
         parameters.lh_microphys_type, parameters.lh_microphys_type
@@ -364,6 +377,9 @@ def init_microphys(
         ):
             report.append(f"{name} = {float(np.float32(cfg.get(name, default)))}")
         report.append(f"p3_iparam = {parameters.p3_iparam}")
+        report.append(f"l_p3_turbcoal = {parameters.l_p3_turbcoal}")
+        report.append(f"p3_diss_coef = {parameters.p3_diss_coef}")
+        report.append(f"p3_dissp2_on_dissm2 = {parameters.p3_dissp2_on_dissm2}")
         report.append(f"p3_lookup_table_dir = {str(parameters.p3_lookup_table_dir).strip()}")
         from clubb_jax.src.CLUBB_core.precipitation_fraction import precip_frac_calc_type
 
@@ -438,7 +454,8 @@ def init_microphys(
         p3_lookup_table_dir = Path(str(parameters.p3_lookup_table_dir).strip())
         if not p3_lookup_table_dir.is_absolute():
             p3_lookup_table_dir = Path(__file__).resolve().parents[3] / "run_scripts" / p3_lookup_table_dir
-        p3_microphys_init(parameters.p3_iparam, p3_lookup_table_dir.resolve())
+        p3_microphys_init(parameters.p3_iparam, p3_lookup_table_dir.resolve(),
+                          parameters.l_p3_turbcoal)
     elif parameters.microphys_scheme == "khairoutdinov_kogan":
         if parameters.l_predict_Nc:
             raise ValueError("Khairoutdinov-Kogan does not support l_predict_Nc")

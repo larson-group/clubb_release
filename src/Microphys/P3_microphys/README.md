@@ -114,8 +114,7 @@ would otherwise leave inconsistent ice properties.
   The predicted-cloud-droplet-number budget with SILHS has not been validated.
   Ice samples use the grid-mean rime fraction and density described above.
   P3 sediments cloud droplets, rain and ice within each sample subcolumn.
-- The Seifert and Onishi (2016) turbulent collision option and the Python and
-  JAX drivers are not supported.
+- The Python driver does not support P3.
 
 ## Source of the code and lookup table
 
@@ -170,14 +169,16 @@ for more than one ice category, which CLUBB does not support.
 
 ### Turbulent enhancement of warm rain
 
-In the Fortran standalone, set `l_p3_turbcoal = true` to use the
-Seifert and Onishi (2016) enhancement of collision-coalescence. This
-option defaults to false and requires P3 with the Seifert–Beheng
-warm-rain scheme (`p3_iparam = 1`).
+Set `l_p3_turbcoal = true` to use the Seifert and Onishi (2016)
+enhancement of collision-coalescence. This option defaults to false and
+requires P3 with the Seifert–Beheng warm-rain scheme (`p3_iparam = 1`).
+Add `-jax` to run it with [CLUBB JAX](../../../clubb_jax/README.md):
 
 ```bash
 python3 run_scripts/run_scm.py rico_silhs \
   -stats standard+var:p3_mean_eddy_diss_rate+var:p3_lh_mean_eddy_diss_rate \
+  -override "microphysics_setting.microphys_scheme=p3,microphysics_setting.l_ice_microphys=true,microphysics_setting.l_p3_turbcoal=true"
+python3 run_scripts/run_scm.py -jax rico_silhs \
   -override "microphysics_setting.microphys_scheme=p3,microphysics_setting.l_ice_microphys=true,microphysics_setting.l_p3_turbcoal=true"
 ```
 
@@ -209,7 +210,10 @@ hypercube sample) and assumed independent of the other sampled fields, such as
 cloud water. Each sample keeps the same quantile at every level, so it is
 turbulent or calm throughout its depth, as SILHS assumes for its own variates
 in cloud. The random numbers are reproducible from `lh_seed` and the timestep
-and leave the SILHS samples unchanged. P3 on the grid means uses the
+and leave the SILHS samples unchanged. CLUBB JAX draws its own random
+numbers, as it does for SILHS, so its samples differ from the Fortran ones.
+With the SILHS option `l_lh_deterministic_test`, both use the same fixed
+rates instead, for comparing the two. P3 on the grid means uses the
 in-cloud mean rate.
 
 Two statistics report the rate in m² s⁻³ before P3 applies the upper limit of

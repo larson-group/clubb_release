@@ -49,6 +49,7 @@ module microphys_driver
                                 lh_Nc_clipped, &                          ! In
                                 l_lh_importance_sampling, &               ! In
                                 l_lh_instant_var_covar_src, &             ! In
+                                l_lh_deterministic_test, &                ! In
                                 saturation_formula, &                     ! In
                                 stats,         &                          ! Inout
                                 Nccnm, &                                  ! Inout
@@ -267,8 +268,9 @@ module microphys_driver
       lh_Nc_clipped     ! Nc generated from silhs sample points
 
     logical, intent(in) :: &
-      l_lh_importance_sampling, & ! Do importance sampling (SILHS) [-]
-      l_lh_instant_var_covar_src  ! Produce instantaneous var/covar tendencies [-]
+      l_lh_importance_sampling,   & ! Do importance sampling (SILHS) [-]
+      l_lh_instant_var_covar_src, & ! Produce instantaneous var/covar tendencies [-]
+      l_lh_deterministic_test       ! Ordered strata/repeating draws for repeatable testing [-]
 
     integer, intent(in) :: &
       saturation_formula ! Integer that stores the saturation formula to be used
@@ -634,6 +636,7 @@ module microphys_driver
           allocate( lh_eddy_diss_rate(ngrdcol,lh_num_samples,gr%nzt) )
           call sample_p3_eddy_diss_rate( gr%nzt, ngrdcol, lh_num_samples,     & ! In
                                          itime, lh_seed, p3_dissp2_on_dissm2, & ! In
+                                         l_lh_deterministic_test,             & ! In
                                          in_cloud_eddy_diss_rate,             & ! In
                                          lh_eddy_diss_rate )                    ! Out
 

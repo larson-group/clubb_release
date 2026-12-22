@@ -91,6 +91,9 @@ module p3_diss_sample_test
     integer, parameter :: &
       itime = 7 ! Timestep index used for seeding [-]
 
+    logical, parameter :: &
+      l_lh_deterministic_test = .false. ! Use the random Latin hypercube sample under test
+
     ! Output Variable
     integer :: p3_diss_sample_unit_test ! Returns the exit code of the test
 
@@ -172,13 +175,15 @@ module p3_diss_sample_test
     ! Seeding: the same seed and timestep repeat the samples; another
     ! timestep changes them.
     allocate( diss_again(nc,n_strata,nz) )
-    call sample_p3_eddy_diss_rate( nz, nc, n_strata, itime, lh_seed, dissp2_on_dissm2, mean, & ! In
-                                   diss_again )                                                ! Out
+    call sample_p3_eddy_diss_rate( nz, nc, n_strata, itime, lh_seed, dissp2_on_dissm2, & ! In
+                                   l_lh_deterministic_test, mean,                      & ! In
+                                   diss_again )                                          ! Out
     call check( maxval( abs( diss_again - diss ) ) > 0._core_rknd, &
                 'Same seed and timestep gave different samples' )
 
-    call sample_p3_eddy_diss_rate( nz, nc, n_strata, itime+1, lh_seed, dissp2_on_dissm2, mean, & ! In
-                                   diss_again )                                                  ! Out
+    call sample_p3_eddy_diss_rate( nz, nc, n_strata, itime+1, lh_seed, dissp2_on_dissm2, & ! In
+                                   l_lh_deterministic_test, mean,                        & ! In
+                                   diss_again )                                            ! Out
     call check( .not. ( maxval( abs( diss_again - diss ) ) > 0._core_rknd ), &
                 'Another timestep gave the same samples' )
     deallocate( diss_again )
@@ -264,7 +269,7 @@ module p3_diss_sample_test
       allocate( diss(nc,n_samples,nz) )
 
       call sample_p3_eddy_diss_rate( nz, nc, n_samples, itime_in, lh_seed, dissp2_on_dissm2_in, & ! In
-                                     mean_in,                                                  & ! In
+                                     l_lh_deterministic_test, mean_in,                         & ! In
                                      diss )                                                      ! Out
 
     end subroutine sample

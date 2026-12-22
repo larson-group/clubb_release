@@ -27,6 +27,7 @@ def test_fatal_column_respects_source_host_debug_guard(monkeypatch, boundary, de
         flags=SimpleNamespace(tridiag_solve_method=1, fill_holes_type=1, l_upwind_xm_ma=True),
         silhs_config_flags=SimpleNamespace(
             l_lh_importance_sampling=False, l_lh_instant_var_covar_src=False,
+            l_lh_deterministic_test=False,
         ),
     )
     monkeypatch.setattr(error_code, '_debug_level', debug_level)

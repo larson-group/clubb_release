@@ -260,4 +260,4 @@ from clubb_python.CLUBB_core.pdf_closure import (
     calc_w_up_in_cloud,
 )
 from clubb_python.radiation import cos_solar_zen, sunray_sw, set_simplified_radiation_params
-from clubb_python.microphys import cloud_drop_sed
+from clubb_python.microphys import cloud_drop_sed, p3_init, p3_main, p3_set_options

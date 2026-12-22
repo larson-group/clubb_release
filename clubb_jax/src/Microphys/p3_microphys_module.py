@@ -71,13 +71,20 @@ import sys
 import jax
 import jax.numpy as jnp
 
+from clubb_jax.src.CLUBB_core.clubb_precision import core_rknd
 from clubb_jax.src.CLUBB_core.constants_clubb import (
-    Lv, Lf, Cp, sec_per_day, mm_per_m, micron_per_m,
+    Lv, Lf, Cp, sec_per_day, mm_per_m, micron_per_m, one, one_half, zero, cloud_frac_min,
 )
 from clubb_jax.src.CLUBB_core.error_code import clubb_at_least_debug_level
+from clubb_jax.src.CLUBB_core.grid_class import zm2zt
 from clubb_jax.src.CLUBB_core.T_in_K_module import thlm2T_in_K
 from clubb_jax.src.Microphys import parameters_microphys as parameters
 from clubb_jax.src.Microphys.P3_microphys import module_mp_p3
+from clubb_jax.src.SILHS.parameters_silhs import single_prec_thresh
+from clubb_jax.src.SILHS.generate_uniform_sample_module import (
+    rand_permute, choose_permuted_random, deterministic_uniform_sample,
+)
+from clubb_jax.src.SILHS.transform_to_pdf_module import cdfnorminv
 
 # Smallest ice mass mixing ratio P3 keeps (qsmall in module_mp_p3.F90).
 # Newly nucleated ice is far below CLUBB's ri_tol, so P3's ice tolerances use
@@ -89,15 +96,21 @@ p3_iparam_initialized = -1
 
 
 # =============================================================================
-def p3_microphys_init(p3_iparam, p3_lookup_table_dir):
-    """Set P3's warm-rain scheme and read its ice lookup table. P3 initializes
-    only once per process, so a later call must use the same warm-rain scheme.
+def p3_microphys_init(p3_iparam, p3_lookup_table_dir, l_p3_turbcoal):
+    """Set P3's warm-rain scheme and turbulent coalescence switch and read its
+    ice lookup table. P3 initializes only once per process, so a later call
+    must use the same warm-rain scheme.
 
     Arguments:
         p3_iparam: Warm-rain scheme: 1 = SB2001, 2 = Beheng 1994, 3 = KK2000 [-]
         p3_lookup_table_dir: Directory holding the P3 ice lookup table
+        l_p3_turbcoal: Apply SO16 turbulent coalescence in P3
     """
     global p3_iparam_initialized
+
+    # P3 applies turbulent coalescence wherever log_turbcoal is set, and then
+    # requires the dissipation rate in every call
+    module_mp_p3.log_turbcoal = l_p3_turbcoal
 
     if p3_iparam_initialized > 0:
 
@@ -130,6 +143,149 @@ def p3_microphys_init(p3_iparam, p3_lookup_table_dir):
 
 
 # =============================================================================
+def calc_p3_mean_eddy_diss_rate(
+    gr, ngrdcol, p3_diss_coef,    # In
+    wp2, up2, vp2, invrs_tau_zm,  # In
+    cloud_frac,                   # In
+):
+    """Compute the in-cloud mean eddy dissipation rate for P3's turbulent
+    coalescence: p3_diss_coef times CLUBB's turbulent kinetic energy,
+    (wp2 + up2 + vp2)/2, times its inverse dissipation time, interpolated
+    from momentum to thermodynamic levels and divided by cloud fraction.
+    Negative values are set to zero.
+
+    The division assumes that all of the grid-mean dissipation happens
+    inside the cloud. Turbulent coalescence acts only in cloud, so this
+    gives the sparse cumulus of RICO a large in-cloud rate and the
+    overcast stratocumulus of DYCOMS-II RF02 a small one, as in CM1 large-
+    eddy simulations. Cloud fraction is limited below by cloud_frac_min.
+
+    Arguments:
+        gr: CLUBB vertical grid
+        ngrdcol: Number of columns [-]
+        p3_diss_coef: Tuning factor on CLUBB's TKE dissipation rate [-]
+        wp2: Vertical velocity variance [m^2/s^2]
+        up2: Zonal velocity variance [m^2/s^2]
+        vp2: Meridional velocity variance [m^2/s^2]
+        invrs_tau_zm: Inverse TKE dissipation time [1/s]
+        cloud_frac: Cloud fraction [-]
+
+    Returns:
+        in_cloud_eddy_diss_rate: In-cloud mean eddy dissipation rate on
+                                 thermodynamic levels [m^2/s^3]
+    """
+    mean_eddy_diss_rate_zm = jnp.maximum(
+        zero, p3_diss_coef * one_half * (wp2 + up2 + vp2) * invrs_tau_zm
+    )
+
+    in_cloud_eddy_diss_rate = (
+        jnp.maximum(zero, zm2zt(gr.nzm, gr.nzt, ngrdcol, gr, mean_eddy_diss_rate_zm, zero))
+        / jnp.maximum(cloud_frac, cloud_frac_min)
+    )
+
+    return in_cloud_eddy_diss_rate
+
+
+# =============================================================================
+def sample_p3_eddy_diss_rate(
+    nzt, ngrdcol, num_samples,            # In
+    itime, lh_seed, p3_dissp2_on_dissm2,  # In
+    l_lh_deterministic_test,              # In
+    in_cloud_eddy_diss_rate,              # In
+):
+    """Sample a lognormal eddy dissipation rate for each SILHS sample, for P3's
+    turbulent coalescence. The rates are independent of the other sampled
+    fields: each sample is assumed to be equally likely to be turbulent or
+    calm, whether it is cloudy or not.
+
+    Each sample gets one uniform variate per column, used at every level, so
+    a sample is turbulent or calm throughout its depth. This matches SILHS's
+    default maximum vertical overlap in cloud (l_max_overlap_in_cloud). The
+    variates form a Latin hypercube sample: (0,1) is split into num_samples
+    equal strata, each sample gets one stratum in random order and a random
+    point within it. With z the standard normal value of the variate and
+    s2 the variance of ln(eddy dissipation rate),
+
+      lh_eddy_diss_rate = in_cloud_eddy_diss_rate * exp( sqrt(s2) * z - s2/2 ),
+      s2 = ln( 1 + p3_dissp2_on_dissm2 ).
+
+    Subtracting s2/2 in the exponent keeps the mean of the samples equal to
+    in_cloud_eddy_diss_rate, and their variance divided by the squared mean is
+    p3_dissp2_on_dissm2. The default 1.72 (s2 = 1) follows the CAMP2Ex
+    analysis in issue #1359.
+
+    The random numbers are seeded from lh_seed and itime, so they are
+    reproducible, including in restarted runs, and differ from SILHS's own
+    random numbers.
+
+    With l_lh_deterministic_test, the variates use no random numbers: sample
+    j gets stratum j-1 and a fixed point in it from
+    deterministic_uniform_sample, as in SILHS's generate_uniform_lh_sample, so
+    that other implementations can be compared with this one.
+
+    JAX adaptation: native JAX random keys replace the source's MT95
+    generator, as in SILHS, so the random samples differ from the source's.
+    The key starts from lh_seed and folds in the tag 3 and then itime; SILHS's
+    keys start from lh_seed * itime and fold in 1, 2 or nothing, so they differ
+    from this one. lh_eddy_diss_rate has shape (level, sample, column).
+
+    Arguments:
+        nzt: Number of thermodynamic levels [-]
+        ngrdcol: Number of columns [-]
+        num_samples: Number of SILHS samples [-]
+        itime: Timestep index [-]
+        lh_seed: SILHS random number seed [-]
+        p3_dissp2_on_dissm2: Variance of the eddy dissipation rate / squared mean [-]
+        l_lh_deterministic_test: Ordered strata and repeating draws for repeatable testing
+        in_cloud_eddy_diss_rate: In-cloud mean eddy dissipation rate [m^2/s^3]
+
+    Returns:
+        lh_eddy_diss_rate: Eddy dissipation rate of each sample [m^2/s^3]
+    """
+    # --------------------------- Begin Code ---------------------------
+
+    if l_lh_deterministic_test:
+
+        # Repeatable testing only; numerically acceptable sampling is not guaranteed.
+        # Sample j gets stratum j-1 in every column and an offset cycled with the
+        # sum of the zero-based sample and timestep indices.
+        sample = jnp.arange(num_samples, dtype=jnp.int32)
+        X_u = deterministic_uniform_sample(sample, num_samples, sample + (itime - 1))
+        X_u = jnp.broadcast_to(X_u[:, None], (num_samples, ngrdcol))
+
+    else:
+
+        # A key separate from SILHS's (see the JAX adaptation above).
+        key = jax.random.fold_in(jax.random.fold_in(jax.random.PRNGKey(lh_seed), 3), itime)
+
+        # Latin hypercube sample of one uniform variate per sample and column,
+        # kept away from 0 and 1 where the normal quantile is infinite. Scaling a
+        # uniform variate into the top stratum can round it to exactly 1.
+        def column_variates(column_key):
+            perm_key, draw_key = jax.random.split(column_key)
+            strata = rand_permute(num_samples, perm_key)
+            return choose_permuted_random(num_samples, strata, draw_key)
+
+        X_u = jax.vmap(column_variates, out_axes=-1)(jax.random.split(key, ngrdcol))
+        X_u = jnp.maximum(single_prec_thresh, jnp.minimum(one - single_prec_thresh, X_u))
+
+    stdized_normal_sample = cdfnorminv(
+        1, 1, ngrdcol, num_samples, X_u[None, None, :, :],  # In
+    )[:, 0, :, 0]
+
+    # For a lognormal variable, variance / squared mean = exp(s2) - 1, where s2
+    # is the variance of its logarithm. Invert this for s2.
+    ln_var = jnp.log(one + p3_dissp2_on_dissm2)
+
+    # Same variate at every level (maximum vertical overlap)
+    lh_eddy_diss_rate = in_cloud_eddy_diss_rate[:, None, :] * jnp.exp(
+        jnp.sqrt(ln_var) * stdized_normal_sample[None, :, :] - one_half * ln_var
+    )
+
+    return lh_eddy_diss_rate
+
+
+# =============================================================================
 def p3_microphys_driver(
     gr, ngrdcol, dt, nzt,                 # In
     hydromet_dim, hm_metadata,            # In
@@ -139,6 +295,7 @@ def p3_microphys_driver(
     dzq_in, rcm, Ncm, chi, rvm, hydromet, # In
     saturation_formula,                   # In
     sample_weight, stats,                 # In, InOut
+    eddy_diss_rate=None,                  # Optional In
 ):
     """Call P3 for all columns for one timestep and return its changes as
     tendencies of CLUBB's fields. P3 updates the fields by process rates and
@@ -193,6 +350,7 @@ def p3_microphys_driver(
         saturation_formula: Saturation formula; unused (P3 uses its own) [-]
         sample_weight: SILHS sample weight; unity for an ordinary call [-]
         stats: Statistics output; the updated state is returned
+        eddy_diss_rate: Eddy dissipation rate for turbulent coalescence [m^2/s^3]
 
     Returns:
         (stats, hydromet_mc, hydromet_vel_zt, Ncm_mc, rcm_mc, rvm_mc, thlm_mc,
@@ -287,6 +445,10 @@ def p3_microphys_driver(
         nitot = jnp.zeros((nCat,) + rcm.shape, jnp.float32)
         birim = jnp.zeros((nCat,) + rcm.shape, jnp.float32)
 
+    diss = None
+    if eddy_diss_rate is not None:
+        diss = eddy_diss_rate.astype(jnp.float32)
+
     ssat = jnp.zeros_like(qc)
 
     log_predictNc = True
@@ -306,6 +468,7 @@ def p3_microphys_driver(
         "WRF", 1.0, 1.0,                                 # In
         debug_on, scpf_on,                               # In
         0.0, 0.0,                                        # In
+        diss=diss,                                       # Optional In
     )
     qc, nc, qr, nr = p3["qc"], p3["nc"], p3["qr"], p3["nr"]
     th, qv = p3["th"], p3["qv"]

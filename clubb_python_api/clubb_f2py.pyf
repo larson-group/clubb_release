@@ -1105,6 +1105,47 @@ python module clubb_f2py
       double precision, dimension(ngrdcol, nzt), intent(in,out) :: rcm_mc, thlm_mc
     end subroutine
 
+    ! --- module_mp_p3_wrapper ---
+
+    subroutine f2py_p3_set_options(iparam_host_in, log_turbcoal_in, iso16_kern_in, &
+        log_so16_scc_in, so16_epsfac_in)
+      integer, intent(in) :: iparam_host_in, iso16_kern_in
+      logical, intent(in) :: log_turbcoal_in, log_so16_scc_in
+      real, intent(in) :: so16_epsfac_in
+    end subroutine
+
+    subroutine f2py_p3_init(lookup_file_dir, ncat, trplmomi, model, stat)
+      character(len=*), intent(in) :: lookup_file_dir, model
+      integer, intent(in) :: ncat
+      logical, intent(in) :: trplmomi
+      integer, intent(out) :: stat
+    end subroutine
+
+    subroutine f2py_p3_main(ni, nk, ncat, n_diag_2d, n_diag_3d, qc, nc, qr, nr, th_old, th, &
+        qv_old, qv, dt, qitot, qirim, nitot, birim, ssat, uzpl, pres, dzq, it, log_predictnc, &
+        typediags_on, model, clbfact_dep, clbfact_sub, debug_on, scpf_on, scpf_pfrac, &
+        scpf_resfact, l_types, l_zitot, l_vis, l_hail, l_diss, zitot, diss, prt_liq, prt_sol, &
+        diag_ze, diag_effc, diag_effi, diag_vmi, diag_di, diag_rhoi, diag_2d, diag_3d, scf_out, &
+        prt_types, qi_type, diag_vis, diag_hail)
+      integer, intent(in) :: ni, nk, ncat, n_diag_2d, n_diag_3d, it
+      real, dimension(ni, nk), intent(in,out) :: qc, nc, qr, nr, th_old, th, qv_old, qv, ssat
+      real, dimension(ni, nk, ncat), intent(in,out) :: qitot, qirim, nitot, birim, zitot
+      real, dimension(ni, nk), intent(in) :: uzpl, pres, dzq, diss
+      real, intent(in) :: dt, clbfact_dep, clbfact_sub, scpf_pfrac, scpf_resfact
+      logical, intent(in) :: log_predictnc, typediags_on, debug_on, scpf_on
+      logical, intent(in) :: l_types, l_zitot, l_vis, l_hail, l_diss
+      character(len=*), intent(in) :: model
+      real, dimension(ni), intent(out) :: prt_liq, prt_sol
+      real, dimension(ni, nk), intent(out) :: diag_ze, diag_effc, scf_out
+      real, dimension(ni, nk, ncat), intent(out) :: diag_effi, diag_vmi, diag_di, diag_rhoi
+      real, dimension(ni, n_diag_2d), intent(out) :: diag_2d
+      real, dimension(ni, nk, n_diag_3d), intent(out) :: diag_3d
+      real, dimension(ni, 8), intent(out) :: prt_types
+      real, dimension(ni, nk, 6), intent(out) :: qi_type
+      real, dimension(ni, nk, 4), intent(out) :: diag_vis
+      real, dimension(ni, nk, ncat, 3), intent(out) :: diag_hail
+    end subroutine
+
     ! --- util_wrappers ---
 
     subroutine f2py_zero_pdf_params(which)

@@ -230,6 +230,7 @@ module p3_microphys_module
   !=============================================================================
   subroutine sample_p3_eddy_diss_rate( nzt, ngrdcol, num_samples,           & ! In
                                        itime, lh_seed, p3_dissp2_on_dissm2, & ! In
+                                       l_lh_deterministic_test,             & ! In
                                        in_cloud_eddy_diss_rate,             & ! In
                                        lh_eddy_diss_rate )                    ! Out
 
@@ -258,11 +259,17 @@ module p3_microphys_module
     ! The random numbers are seeded from lh_seed and itime, so they are
     ! reproducible, including in restarted runs, and differ from SILHS's own
     ! random numbers. SILHS reseeds the generator before its next use.
+    !
+    ! With l_lh_deterministic_test, the variates use no random numbers: sample
+    ! j gets stratum j-1 and a fixed point in it from
+    ! deterministic_uniform_sample, as in SILHS's generate_uniform_lh_sample, so
+    ! that other implementations can be compared with this one.
 
     use clubb_precision, only: core_rknd
     use constants_clubb, only: one, one_half
     use parameters_silhs, only: single_prec_thresh
-    use generate_uniform_sample_module, only: rand_permute, choose_permuted_random
+    use generate_uniform_sample_module, only: rand_permute, choose_permuted_random, &
+                                              deterministic_uniform_sample
     use mt95, only: genrand_init_api, genrand_intg
     use transform_to_pdf_module, only: cdfnorminv
 
@@ -280,6 +287,9 @@ module p3_microphys_module
 
     real( kind = core_rknd ), intent(in) :: &
       p3_dissp2_on_dissm2 ! Variance of the eddy dissipation rate / squared mean [-]
+
+    logical, intent(in) :: &
+      l_lh_deterministic_test ! Ordered strata and repeating draws for repeatable testing
 
     real( kind = core_rknd ), intent(in), dimension(ngrdcol,nzt) :: &
       in_cloud_eddy_diss_rate ! In-cloud mean eddy dissipation rate [m^2/s^3]
@@ -305,20 +315,36 @@ module p3_microphys_module
 
     !--------------------------- Begin Code ---------------------------
 
-    ! An array seed starts a different random sequence than SILHS's scalar seed.
-    call genrand_init_api( put = [lh_seed, int( itime, kind = genrand_intg )] )
+    if ( l_lh_deterministic_test ) then
 
-    ! Latin hypercube sample of one uniform variate per sample and column,
-    ! kept away from 0 and 1 where the normal quantile is infinite. Scaling a
-    ! uniform variate into the top stratum can round it to exactly 1.
-    do i = 1, ngrdcol
-      call rand_permute( num_samples, strata )
-      do sample = 1, num_samples
-        X_u(i,sample,1,1) = max( single_prec_thresh, &
-                                 min( one - single_prec_thresh, &
-                                      choose_permuted_random( num_samples, strata(sample) ) ) )
+      ! Repeatable testing only; numerically acceptable sampling is not guaranteed.
+      ! Sample j gets stratum j-1 in every column and an offset cycled with the
+      ! sum of the zero-based sample and timestep indices.
+      do i = 1, ngrdcol
+        do sample = 1, num_samples
+          X_u(i,sample,1,1) = deterministic_uniform_sample( sample-1, num_samples, &
+                                                            (sample-1) + (itime-1) )
+        end do
       end do
-    end do
+
+    else
+
+      ! An array seed starts a different random sequence than SILHS's scalar seed.
+      call genrand_init_api( put = [lh_seed, int( itime, kind = genrand_intg )] )
+
+      ! Latin hypercube sample of one uniform variate per sample and column,
+      ! kept away from 0 and 1 where the normal quantile is infinite. Scaling a
+      ! uniform variate into the top stratum can round it to exactly 1.
+      do i = 1, ngrdcol
+        call rand_permute( num_samples, strata )
+        do sample = 1, num_samples
+          X_u(i,sample,1,1) = max( single_prec_thresh, &
+                                   min( one - single_prec_thresh, &
+                                        choose_permuted_random( num_samples, strata(sample) ) ) )
+        end do
+      end do
+
+    end if
 
     call cdfnorminv( 1, 1, ngrdcol, num_samples, X_u, & ! In
                      stdized_normal_sample )            ! Out

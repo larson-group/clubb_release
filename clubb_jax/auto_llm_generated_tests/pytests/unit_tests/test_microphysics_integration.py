@@ -274,8 +274,9 @@ def test_morrison_silhs_feedback_boundary_and_velocity_statistics(monkeypatch, m
     stats = JaxStats.empty(l_sample=True, names=("Vrr",), grids=("zm",), ncol=1, max_nlev=gr.nzm)
 
     def sampled_tendencies(*args):
+        # stats precedes microphys_sub and lh_eddy_diss_rate
         return (
-            args[-2], 3 * hm, 4 * hm, one, one, one, one,
+            args[-3], 3 * hm, 4 * hm, one, one, one, one,
             *(zm,) * 5, *(one,) * 7, jnp.zeros(1, dtype=bool),
         )
 
