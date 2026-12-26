@@ -1,0 +1,873 @@
+commit 0c1964593841581d2ef36a22f866c7fedd585c7a
+Author: Daniel Ebel <124399436+shellwitz@users.noreply.github.com>
+Date:   Mon Dec 21 20:16:22 2026 -0600
+
+    Port P3 turbulent coalescence to CLUBB JAX (#1462)
+    
+    * Make P3 dissipation samples repeatable with l_lh_deterministic_test
+    
+    SILHS's l_lh_deterministic_test replaces its random draws with fixed ones,
+    so that other implementations, such as CLUBB JAX, can be compared with the
+    Fortran. The eddy dissipation rate that P3's turbulent coalescence samples
+    for each SILHS sample still used random numbers, so the two could not be
+    compared with l_p3_turbcoal.
+    
+    With the flag, sample_p3_eddy_diss_rate gives sample j stratum j-1 and an
+    offset from the fixed list of generate_uniform_lh_sample, without random
+    numbers. calc_microphys_scheme_tendcies passes the flag through.
+    
+    Technically BIT_CHANGING only when l_p3_turbcoal and l_lh_deterministic_test
+    are both true, a test-only combination that no BFB test uses. With the flag
+    off, rico_silhs with P3 and l_p3_turbcoal matches master bit for bit in all
+    638 floating-point statistics (gcc debug, 120 steps).
+    
+    Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+    
+    * Port P3 turbulent coalescence to CLUBB JAX
+    
+    CLUBB JAX stopped with an error when l_p3_turbcoal was set. Port the
+    Seifert and Onishi (2016) factors of module_mp_p3 (so16_kcc_fac, so16_eta
+    and their use in autoconversion, accretion and self-collection), the
+    in-cloud mean and per-sample eddy dissipation rates of p3_microphys_module,
+    and their path through the microphysics drivers, namelist settings and
+    statistics. As in SILHS, native JAX random keys replace MT95, so the random
+    samples differ from the Fortran ones; with l_lh_deterministic_test they are
+    the same.
+    
+    Over 120 steps of dycoms2_rf02_ds with P3, interactive SILHS and
+    l_lh_deterministic_test, JAX matches Fortran within the limits of the
+    existing P3 Jenkins comparison (1e-7, 0.03 %), including both dissipation
+    statistics. The P3 README no longer lists turbulent coalescence and JAX as
+    unsupported.
+    
+    Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+    
+    * Compare JAX and Fortran P3 turbulent coalescence in Jenkins
+    
+    Add a clubb_jax stage that repeats the P3 with SILHS comparison of
+    dycoms2_rf02_ds with l_p3_turbcoal and the two eddy dissipation rate
+    statistics. It keeps the 120 steps and the 0.03 % limit of the existing
+    stage, which pass locally.
+    
+    Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+    
+    * Explain why the JAX turbcoal stage detects turbulent coalescence
+    
+    Replace the rain-number percentage in the comment of the clubb_jax stage
+    with the reasons the stage fails when JAX leaves out turbulent
+    coalescence or computes it differently: the deterministic SILHS mode
+    gives JAX and Fortran the same dissipation rates, and the change in rain
+    is far larger than the comparison limits, as shown by comparing JAX with
+    turbcoal against Fortran without it. Comment only.
+    
+    Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+    
+    * Share the deterministic SILHS test points in deterministic_uniform
+    
+    With l_lh_deterministic_test, the SILHS Latin hypercube sample, the SILHS
+    overlap pool and the P3 eddy dissipation samples each replaced random
+    draws with fixed points, using their own copy of the offset list. Add
+    deterministic_uniform to generate_uniform_sample_module, which returns
+    (stratum + offset) / n_strata from one shared offset list, and call it
+    from all three, in Fortran and JAX.
+    
+    Answers are unchanged with the default 8 samples. The P3 samples now
+    multiply by 1 / num_samples instead of dividing by num_samples, as
+    choose_permuted_random does. With 10 samples, this changes only
+    p3_lh_mean_eddy_diss_rate by up to 2e-16 relative. No BFB test uses
+    deterministic mode.
+    
+    Tested locally (gcc debug):
+    - Fortran before vs after, deterministic mode, 120 steps, 4 columns:
+      identical stats files for dycoms2_rf02_ds with P3 and SILHS, with and
+      without l_p3_turbcoal, and rico_silhs with KK and SILHS.
+    - clubb_jax stages "P3 with SILHS" and "P3 turbulent coalescence with
+      SILHS" match; the JAX output is identical to the previous commit's.
+    - SILHS sampling, P3 turbcoal and file-name parity pytests, G unit
+      p3_diss_sample_test and silhs_category_test pass.
+    
+    Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+    
+    * Rename deterministic_uniform to deterministic_uniform_sample
+    
+    The name now says that the function returns a sample point, the fixed
+    replacement for a random Latin hypercube sample under
+    l_lh_deterministic_test. Fortran and JAX callers are renamed with it.
+    
+    The gcc debug standalone gives byte-identical stats for the four
+    deterministic SILHS runs used to introduce the function (P3 with SILHS,
+    with turbulent coalescence at 8 and 10 samples, and rico_silhs with KK).
+    
+    Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+    
+    * Port all of module_mp_p3.F90 to CLUBB JAX
+    
+    The JAX P3 covered only the configuration CLUBB uses: one two-moment ice
+    category, WRF level order, no subgrid cloud fractions and predicted
+    droplet number after the first step. The rest of the module, 14 routines
+    and most branches of p3_main, raised NotImplementedError.
+    
+    module_mp_p3.py now ports the whole module: any number of ice categories
+    (ice-ice collection, destination category, Hallett-Mossop, merging),
+    3-moment ice (zitot), the SCPF cloud fractions, GEM/KIN1D level order,
+    specified droplet number, the first step, the type, visibility and hail
+    diagnostics, check_values and the WRF, WRF 2-category and GEM wrappers.
+    Category loops stay ordered Python loops over level arrays, because
+    categories exchange mass in source order. Errors that the source signals
+    through global_status inside p3_main are returned in its result. diss is
+    now passed to p3_main by keyword, after the new optional arguments.
+    
+    New F2PY wrappers expose Fortran p3_init and p3_main. The new f2py test
+    compares JAX and Fortran p3_main on synthetic columns for 12
+    configurations with the KK2000, SB2001 (with turbulent coalescence) and
+    Beheng warm-rain schemes. They agree to 4e-5 relative. The 3-moment
+    group is skipped: its lookup table, p3_lookupTable_1.dat-3momI_v5.1.6,
+    is not available, so 3-moment ice is untested. Groups with nCat > 1 need
+    p3_lookupTable_2.dat-4.1 through CLUBB_P3_TABLE_DIRS, because it is not
+    in /home/pub/p3_microphys_input_table. The local clubb_jax P3 stages
+    (P3 with SILHS, turbulent coalescence) match, and the JAX turbulent
+    coalescence stats are byte-identical to the previous revision.
+    
+    Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+    
+    * reordered the p3 turbcoal microphys configs in jenkinsfile
+    
+    ---------
+    
+    Co-authored-by: Claude Opus 5.5 <noreply@anthropic.com>
+    Co-authored-by: shellwitz <shellwitz@thinkpad-E590.local>
+
+commit e4f69ab6b19aeaa133a4d6540c1b0c54f8c91584
+Author: Daniel Ebel <124399436+shellwitz@users.noreply.github.com>
+Date:   Fri Dec 18 18:17:08 2026 -0600
+
+    Divide the P3 eddy dissipation rate by cloud fraction (#1461)
+    
+    * Divide the P3 eddy dissipation rate by cloud fraction
+    
+    The mean eddy dissipation rate for P3's turbulent coalescence was a
+    grid mean scaled by p3_diss_coef = 100, a factor tuned to RICO. It gave
+    the overcast stratocumulus of DYCOMS-II RF02 a larger in-cloud rate than
+    the sparse cumulus of RICO, and turbulent coalescence then raised the
+    DYCOMS surface rain 3.8 times, where CM1 large-eddy simulations show
+    under 1 %.
+    
+    Divide the rate by cloud fraction (at least cloud_frac_min), so all of
+    the dissipation happens inside the cloud, where turbulent coalescence
+    acts, and lower the default p3_diss_coef to 1. Over 18 SILHS seeds,
+    rico_silhs then has an in-cloud mean of about 0.012 m^2/s^3 (CM1:
+    0.01) and about twice the 24 h surface rain (CM1: +80 %), and
+    dycoms2_rf02_ds gains about 5 % (CM1: under 1 %).
+    
+    Technically BIT_CHANGING only for Fortran standalone P3 with l_p3_turbcoal enabled,
+    which changes the rate passed to P3. With the option off, rico_silhs
+    with P3 matches master bit for bit (gcc debug, 120 steps).
+    
+    Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+    
+    * Update P3 README turbulent coalescence numbers
+    
+    Rerun with 64 SILHS samples, a 1-minute rico_silhs time step and the CM1
+    droplet numbers (50 cm^-3 RICO, 20 cm^-3 DYCOMS-II RF02). Over 18 seeds,
+    turbulent coalescence raises the rico_silhs 24 h surface rain about 40 %
+    instead of doubling it.
+    
+    Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+    
+    * Rename mean_eddy_diss_rate to in_cloud_eddy_diss_rate
+    
+    The rate is divided by cloud fraction, so the new name says that it is
+    the in-cloud rate. The grid-mean rate on momentum levels keeps its name.
+    Answers are unchanged.
+    
+    Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+    
+    ---------
+    
+    Co-authored-by: Claude Opus 5.5 <noreply@anthropic.com>
+
+commit 04b2dd15c022f3abf5a38638d1fbb7bd68bc6d10
+Author: Daniel Ebel <124399436+shellwitz@users.noreply.github.com>
+Date:   Fri Dec 18 15:22:32 2026 -0600
+
+    Avoid an nvfortran 26.9 crash in the P3 dissipation sampling test (#1459)
+    
+    nvfortran 26.9 crashes (fort1 signal 11, internal compiler error in
+    lowering) on p3_diss_sample_test.F90 when spread() appears in the
+    expression passed to the internal check() routine. This broke the
+    nvhpc builds of the GPU BFB, monoflux CPU vs GPU and basic full-run
+    Jenkins jobs after #1458. Check each sample's ratio to the mean
+    across levels in a loop over samples instead; the check is unchanged.
+    
+    Co-authored-by: Claude Opus 5.5 <noreply@anthropic.com>
+
+commit dd1fe4e44899f949496a946f57e758f65aec5a35
+Author: Daniel Ebel <124399436+shellwitz@users.noreply.github.com>
+Date:   Fri Dec 18 15:22:00 2026 -0600
+
+    Add a skill for handing over reproducible results as short scripts (#1460)
+    
+    * Add a skill for handing over reproducible results as short scripts
+    
+    When a user asks for reproducible or interactive work, or a result is
+    meant for someone else, the agent hands over one short, readable bash
+    script that compiles, runs and analyzes or plots, and checks that it
+    works. The agent still explores freely; only the final conclusion or
+    artifact must be reproducible. The skill says where such throwaway
+    scripts live and includes an example that compares rico_silhs surface
+    rain with and without P3 turbulent coalescence over six seeds.
+    
+    Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+    
+    * Limit inline Python in reproduction scripts to 10 lines
+    
+    Longer inline Python is hard to read without syntax highlighting, so
+    the skill asks for a separate Python script instead. The example's
+    analysis moves to example_turbcoal_rain.py.
+    
+    Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+    
+    * Revise script writing instructions in skill to include Python more
+    
+    Updated instructions for writing scripts to allow Python as an option for complex tasks.
+    
+    ---------
+    
+    Co-authored-by: Claude Opus 5.5 <noreply@anthropic.com>
+
+commit 62bbee426379c76657cb85ad4b6eeed14cacb793
+Author: Daniel Ebel <124399436+shellwitz@users.noreply.github.com>
+Date:   Wed Dec 16 17:44:33 2026 -0600
+
+    Sample dissipation for P3 turbulent coalescence (#1458)
+    
+    * first draft of diss for p3
+    
+    * Keep valid tail probabilities in the normal quantile
+    
+    Use exact endpoint comparisons so small positive probabilities and values just below one reach the finite quantile calculation. The old tolerance could return NaN or trap in single-precision P3 sampling.
+    
+    * Sample dissipation for P3 turbulent coalescence
+    
+    Use the diagnosed TKE dissipation as the mean of an independent
+    lognormal draw for each thermodynamic level and SILHS subcolumn.
+    Keep sampling and the diagnostic in the P3 branch of the microphysics
+    driver and preserve the existing SILHS random stream.
+    
+    BIT_CHANGING only for Fortran standalone P3 with l_p3_turbcoal enabled
+    and Seifert–Beheng warm rain. The sampled rate changes the input to
+    the turbulent enhancement of autoconversion and accretion.
+    
+    * Sample the P3 eddy dissipation rate with a Latin hypercube
+    
+    Review on #1458 asked to use cdfnorminv instead of ltqnorm, to avoid
+    pointers and to keep the calculation in P3. The previous plain random
+    draws also gave noisy sample means, and P3 on the grid means used one
+    random draw.
+    
+    sample_p3_eddy_diss_rate now draws one Latin hypercube uniform per
+    SILHS sample and column, using SILHS's rand_permute and
+    choose_permuted_random, and applies it at every level. A sample is
+    therefore turbulent or calm throughout its depth, as SILHS assumes for
+    its own variates in cloud. cdfnorminv turns the uniforms into lognormal
+    rates with unit log variance. The draws are seeded from lh_seed and the
+    timestep, are independent of the other sampled fields, and leave the
+    SILHS samples unchanged; SILHS itself is not modified. P3 on the grid
+    means uses the mean rate. The ltqnorm endpoint change is reverted, the
+    statistic is renamed p3_eddy_diss_rate, and allocatables replace the
+    pointers.
+    
+    BIT_CHANGING only for Fortran standalone P3 with l_p3_turbcoal = true,
+    which changes the rates passed to P3. With the option off, bomex, rico
+    with P3 and rico_silhs with KK and P3 match master bit for bit (gcc
+    debug, 120 steps).
+    
+    Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+    
+    * added simplified random drawing comment, let's see and decide
+    
+    * Add P3 eddy dissipation tuning parameters and rename per review
+    
+    The mean eddy dissipation rate for P3 turbulent coalescence is now
+    p3_diss_coef (default 50) times CLUBB's TKE dissipation rate, and the
+    variance of its logarithm is p3_diss_ln_var (default 1). Both are
+    microphysics_setting namelist parameters, so they can be tuned.
+    
+    Following the review, the grid-box mean is renamed mean_eddy_diss_rate
+    and its routine calc_p3_mean_eddy_diss_rate. The per-sample values keep
+    lh_eddy_diss_rate, since they are not means. The statistic is split:
+    p3_mean_eddy_diss_rate (zt) is the mean rate, and
+    p3_lh_mean_eddy_diss_rate (lh_zt) the SILHS-weighted sample mean.
+    
+    Answers change only with l_p3_turbcoal = true. With it off, bomex,
+    rico with P3 and rico_silhs with KK and P3 match master bit for bit
+    (GNU debug, 120 steps, all statistics).
+    
+    Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+    
+    * Add a G unit test for the P3 eddy dissipation rate sampler. Decided for lh sampling eddy diss rate
+    
+    p3_diss_sample_test checks sample_p3_eddy_diss_rate: the samples
+    reproduce the lognormal mean, median and 99th percentile, fill each
+    Latin hypercube stratum once, keep the same ratio to the mean at every
+    level, repeat for the same seed and timestep, and converge to the mean
+    as the number of samples grows. A zero log variance returns the mean,
+    a zero mean returns zero, and with the default log variance and a mean
+    of 0.01 m^2/s^3 about 0.25% of samples exceed 0.1 m^2/s^3.
+    
+    The test is on by default and can be run alone with
+    run_G_unit_tests.py -p3_diss_sample_test.
+    
+    Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+    
+    * Raise the default p3_diss_coef to 100
+    
+    In a 16-seed rico_silhs scan (P3, interactive SILHS, 64 samples, 24 h),
+    turbulent coalescence with p3_diss_coef = 100 increased surface rain by
+    1.44 times over 24 h and 1.58 +- 0.27 times over hours 20-24, inside the
+    targeted 1.3 to 1.6. With 50 the increase was 1.20 and 1.32 +- 0.20.
+    Answers change only with l_p3_turbcoal = true.
+    
+    Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+    
+    * Keep module_mp_p3.F90 unchanged and set the dissipation spread by p3_dissp2_on_dissm2
+    
+    Restore module_mp_p3.F90 to its CM1 version. p3_microphys_init now sets
+    P3's public log_turbcoal from l_p3_turbcoal before p3_init, which also runs
+    P3's own checks of the turbulent coalescence settings. The per-call
+    use_turbcoal override is no longer needed: with l_p3_turbcoal, every P3 call
+    receives a dissipation rate, and without it none does.
+    
+    Replace p3_diss_ln_var by p3_dissp2_on_dissm2, the variance of the eddy
+    dissipation rate divided by its squared mean, named like ncnp2_on_ncnm2. The
+    sampler uses ln(1 + p3_dissp2_on_dissm2) as the variance of the logarithm.
+    The default 1.72 gives a log variance of 1.0006 instead of 1, which changes
+    answers slightly with l_p3_turbcoal on.
+    
+    Per review, rename z to stdized_normal_sample in the sampler and the
+    per-sample rate in estimate_scm_microphys_module to eddy_diss_rate_sample,
+    and drop the median and 99th percentile checks and the sort routine from
+    p3_diss_sample_test.
+    
+    Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+    
+    * Explain the conversion from p3_dissp2_on_dissm2 to the log variance
+    
+    Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+    
+    ---------
+    
+    Co-authored-by: Claude Opus 5.5 <noreply@anthropic.com>
+
+commit 8117f1d64680b4548cbe49de3c14a5e657710c89
+Author: Gunther Huebler <37674341+huebleruwm@users.noreply.github.com>
+Date:   Wed Dec 16 00:19:57 2026 -0600
+
+    Reduce vertical work and store columns contiguously in CLUBB JAX (#1456)
+    
+    * Reduce GPU work in CLUBB's vertical recurrences
+    
+    ARM spends much of its GPU time launching kernels for short vertical
+    recurrences and testing inactive levels. Compile neighboring levels
+    together, fuse band factorization with forward substitution, and evaluate
+    independent PDF levels in parallel. Keep the parcel crossing tests,
+    boundary conditions and overlapping hole-filling updates in source order.
+    
+    Use active intervals for flux limits, checkpoint long reductions, and
+    skip inactive coherent launches. A wider surviving span uses the entire
+    column. CLUBB_JAX_VERTICAL_UNROLL accepts a positive factor or full.
+    CUDA defaults to four levels and the other backends to one.
+    
+    The tridiagonal and pentadiagonal solves matched native Fortran for 12
+    systems. Forward and reverse derivatives agreed with differentiated
+    reference solves within 1.8e-15. Separate limiter and parcel checks
+    covered both grid directions, tied extrema and broad active intervals.
+    
+    * Store CLUBB JAX columns together at each model level
+    
+    The accelerator processes independent columns at each step of a vertical
+    recurrence. Lay out native JAX fields as (level, column), tunables as
+    (parameter, column), and higher-rank fields with the axes in the reverse
+    order of their Fortran declarations. Reverse the band and right-hand-side
+    axes throughout the model and its callers. Keep Fortran and NetCDF
+    formats at their respective boundaries.
+    
+    Update the core, coupled physics, statistics, restart, tuning, and JAX
+    loss interfaces for their native axes. Use level scans directly and map
+    per-column routines over the column axis. Align numerical fixtures and
+    Fortran oracle comparisons with the public JAX shapes. Broadcast M-PACE
+    forcing profiles across columns after interpolating in time.
+    
+    On Archer's RTX 2060, warmed FP64 ARM with 4,096 columns and 133 levels
+    took 2.81 s for 30 synchronized core steps compared with 3.20 s on the
+    vertical-only commit. The optimized 100-step core took 9.29 s, compared
+    with 22.34 s on the original checkout. Times are medians of three runs.
+    The BOMEX and ATEX driver-timestep JVPs and VJPs agreed with centered
+    finite differences on this GPU. Four-column restart agreed at all 624
+    final time-dependent fields. M-PACE forcing agreed with GNU Fortran at
+    1, 3 and 38 columns. Both revisions used the same Fortran code.
+    
+    * Exercise the native JAX layout in reviewed driver and oracle tests
+    
+    Pass level-by-column fields to JAX and compare them against the existing Fortran inputs and expected values. Select candidate columns and perturb the same physical levels and parameters in the driver checks. Point the intentional mutations at the corresponding assignments in the reversed layout.
+    
+    All 55 human-reviewed hole-filling comparisons passed against the GNU Fortran oracle.
+    
+    * Match the loss-gradient scoring fixtures to the master driver
+    
+    The two generated gradient fixtures still required the three trajectory-window arguments from the old branch parent. Restore the master scoring signature so the tests exercise the existing numerical assertions through the rebased loss driver.
+    
+    All 64 tests in the two affected modules passed locally, including the 56 cases that failed in Jenkins JAX build 79.
+    
+    * Preserve pressure-coefficient rounding in the vertical velocity solve
+    
+    Fortran stores the pressure coefficient before applying its implicit time weight. On the reversed JAX layout, XLA can cancel the weight against factors in that coefficient. Preserve the intermediate value for the solver and its budget terms.
+    
+    All 632 statistics fields passed the four-column, 120-step P3/SILHS comparison against the Jenkins Fortran output. The mean percentage difference in rain-number tendency was 0.02424% at the existing 0.03% limit.
+    
+    * Skip inactive JAX vertical work and default to unroll factor 1
+    
+    Use nearby levels for narrow averaging windows and block the general
+    reduction. Skip clear fill ranges, try a short sweep for localized holes
+    and fall back to the full sweep when corrections can propagate farther.
+    Stop parcel tracking early when no launch can reach the next layer.
+    
+    Use one level per scan iteration on every backend unless the user sets
+    CLUBB_JAX_VERTICAL_UNROLL. Extend Fortran comparisons to cover both
+    smoothing modes, grid directions, fixed boundaries and distant donors.
+    
+    At the new default, four-column ARM on the RTX 2060 matched GNU Fortran
+    through 360 steps. Focused JAX, F2PY and file-name checks passed.
+    
+    * Compare essential statistics in the JAX and P3 Jenkins cases
+    
+    Use 46 fields for the curated cases and P3 with SILHS. Keep the 15-field selection for flag sweeps, mutation checks and GPU comparisons under the name minimal_stats.
+    
+    Remove the pressure-coefficient optimization barrier used for the rain-number tendency comparison. The essential list checks rain number but omits its budget terms. Group the unit checks under one stage while preserving separate failure handling and reports.
+    
+    The stats selection and namelist tests passed. Jenkins validated all three affected pipelines.
+    
+    * Capitalize the JAX Unit Tests stage and its README references
+
+commit 8bae80182ee4dcb760115dea384c9f7ee593d09a
+Author: Daniel Ebel <124399436+shellwitz@users.noreply.github.com>
+Date:   Tue Dec 8 12:11:36 2026 -0600
+
+    P3 jax (#1455)
+    
+    * first draft of p3 port to jax
+    
+    * run and plot script for p3+silhs
+    
+    * hopefully sped up plot and run script and added running dycom
+    
+    * Simplify P3 rime bounding and lower boundary condition
+    
+    The rime bound in clip_hydromet_conc_mvr ran inside the per-field loop,
+    once for each rime field, so it had to work out which output it was
+    writing. advance_hydrometeor paired rime mass and volume at the lower
+    boundary in a separate block placed before the per-species boundary
+    condition that it corrects.
+    
+    The rime bound now runs once after the loop and writes both fields.
+    The per-species lower boundary condition moved out of the covariance
+    loop into one block right after hole filling, followed by the rime
+    pairing. JAX mirrors both changes.
+    
+    Fortran gcc debug double: rico_silhs, mpace_b_silhs and dycoms2_rf02_ds
+    with P3 and deterministic SILHS give stats output identical to the parent
+    (ncdump -p 9,17 data sections), and the P3 SILHS rime unit test passes.
+    Negative-value debug warnings no longer report the lowest level, which
+    is now zeroed first. JAX before/after comparison of the same cases is
+    still running.
+    
+    Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+    
+    * cm1 nc converter + make plots generated by pyplotgen searchable by ctrl+f
+    
+    * Add P3 with SILHS JAX vs Fortran comparison to clubb_jax
+    
+    The clubb_jax pipeline had no comparison covering the JAX P3 port. The
+    new stage runs dycoms2_rf02_ds with P3 on interactive, deterministic
+    SILHS subcolumns through run_jax_vs_fortran_cases.py, setting the case
+    changes with an inline override.
+    
+    P3 output exceeds the default 1e-7 thresholds after the first step,
+    as it does between the Fortran debug and release builds. The stage
+    therefore uses an average percentage threshold of 3e-2 and stops at
+    140 steps. With this settings we should be lax enough to allow
+    for some rain formation in the run and still know if jax and fortran diverge.
+    Locally, against the gcc debug double build, roundoff growth
+    first exceeds that threshold after 162 steps. The exact stage command
+    passed locally.
+    
+    Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+    
+    * deleted throwaway plotting/testing scripts
+    
+    * Added p3 lookup table to jenkinsfile and deleted the cm1 netcdf to clubb attributes netcdf converter
+    
+    * deleted unnecessary former clipping below ground code and added comments
+    
+    ---------
+    
+    Co-authored-by: shellwitz <shellwitz@thinkpad-E590.local>
+    Co-authored-by: Claude Opus 5.5 <noreply@anthropic.com>
+
+commit e536e9f7442e04e92650c3f40bf627598137bff9
+Author: Daniel Ebel <124399436+shellwitz@users.noreply.github.com>
+Date:   Thu Nov 26 18:30:36 2026 -0600
+
+    Add P3 microphysics with SILHS ice support (#1454)
+    
+    * Add P3 microphysics to CLUBB standalone (warm rain, no ice yet)
+    
+    Issue #1359 asks for P3 in CLUBB so it can later be ported to JAX.
+    microphys_scheme = "p3" now calls P3 v4.0.7-HM-TurbCC from the
+    CM1R21-SDM rico_turb branch (6702544) for all columns. P3 reads the
+    two-moment ice lookup table from CM1 release 21.0, added under
+    input/p3_lookup_tables. The P3 source is unchanged except for the .F90
+    name and allocating its unused 3-moment and multi-category tables only
+    when needed (about 80 MB per executable in debug builds).
+    
+    P3 runs with one ice category, two-moment ice and the Seifert-Onishi
+    option off. CLUBB carries only rain (rrm, Nrm), so a run stops if P3
+    forms ice. CLUBB keeps diagnosing cloud water: P3 receives grid-mean
+    rcm and Ncm, sediments rain and droplets itself, and its changes return
+    as tendencies. thlm_mc uses CLUBB's constants, as for KK, so P3's
+    condensation of cloud water does not change theta_l. p3_iparam selects
+    the warm-rain formula (default Seifert-Beheng 2001). New cases:
+    dycoms2_rf02_p3 and rico_p3.
+    
+    Tested locally with gfortran 10: debug, release and single-precision
+    builds pass the standards check. dycoms2_rf02_p3 runs 6 h in all three
+    builds; with p3_iparam = 3 (KK2000) its autoconversion and rain number
+    match CLUBB's KK case closely. rico_p3 runs 72 h without ice but forms
+    almost no rain because grid-mean cloud water is small in partly cloudy
+    layers; passing in-cloud values is the next step. Intel/NVHPC builds
+    and Jenkins not run. Existing schemes are unchanged.
+    
+    Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+    
+    * Update P3 source reference and clarify coupling comments
+    
+    The CM1R21-SDM rico_turb branch moved to 8ecef10, which adds the P3
+    lookup tables to run/ and leaves module_mp_p3.F unchanged. The README
+    now names that commit as the source of both the code and table 1 (same
+    checksum as the copy from the CM1 21.0 archive), and notes that the
+    CM1 RICO runs use the same P3 configuration (ptype = 51).
+    
+    The p3_microphys_module header now says where rcm_mc and rvm_mc enter
+    rtm (rtm_forcing in clubb_driver, applied in the next timestep) and
+    that P3's droplet number change is discarded unless l_predict_Nc is set.
+    
+    Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+    
+    * Pass CLUBB's cloud fraction to P3 for in-cloud process rates
+    
+    P3 received only grid means, so in partly cloudy layers it computed
+    autoconversion from cloud water spread over the whole grid box.
+    Autoconversion grows much faster than linearly with cloud water, so the
+    rate was far too small, and rico_p3 produced no rain.
+    
+    P3 computes cloud processes from in-cloud values when its subgrid cloud
+    and precipitation fraction option (SCPF) is on, but then estimates the
+    cloud fraction itself from grid-mean relative humidity. In rico_p3 that
+    estimate is about 20-30 % where CLUBB's cloud_frac is 1-3 %, so the cloud
+    water is still spread too thin and the case still gives no surface rain.
+    p3_main now takes an optional SCF_host argument, and compute_SCPF uses
+    it in place of that estimate, with saturated cloudy air and the
+    remaining vapor in the clear part. The CLUBB driver passes cloud_frac
+    and turns SCPF on.
+    
+    P3 still derives the rain fraction with its own overlap. Rain gets the
+    cloud fraction of the topmost level with rain, and that area is not
+    extended where the cloud widens below. CLUBB resolves the cloud top over
+    several thin levels with cloud fractions near 1 %, so in RF02 rain kept
+    about 1 % of the area through the fully cloudy layer. In host mode, the
+    rain fraction inside cloud is now at least the cloud fraction.
+    
+    Using CLUBB's own precip_frac as P3's rain fraction would complement
+    this, e.g. to give P3 with KK and CLUBB's KK the same rain area. It is
+    not part of this change.
+    
+    Results (second-half means, release gcc double, against 548436cd7):
+    - rico_p3 surface precipitation 0 -> 0.09 mm/day (SB2001); with
+      p3_iparam = 3 about 0 -> 0.58 mm/day, against 0.49 mm/day for CLUBB's
+      KK rico case.
+    - dycoms2_rf02_p3, where cloud fraction is about 1, changes little
+      (peak rrm 1.3e-8 -> 1.6e-8 kg/kg).
+    RF02 and RICO also ran without errors in a gcc debug double build.
+    No regression test runs P3.
+    
+    Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+    
+    * Add P3 rime ice hydrometeor indices to hm_metadata_type
+    
+    P3 describes ice with four fields per category: mass, number, rime mass
+    and rime volume. CLUBB's hydrometeor set has slots for ice mass and
+    number (iiri, iiNi) but none for the two rime fields, so P3's ice could
+    not be carried as CLUBB hydrometeors.
+    
+    hm_metadata_type gets iiqirim and iibirim (PDF indices iiPDF_qirim and
+    iiPDF_birim), and init_pdf_hydromet_arrays_api takes them as two new
+    required arguments after iiNg. Schemes without rime pass -1. This
+    changes a host-facing API: host models must add the two arguments.
+    
+    The fields are named after P3's variables, qirim and birim, so that the
+    two-letter codes used to build stats names (K_hm_qi, wpqip, ...) do not
+    collide with rim. Rime mass is part of rim, so both fields have
+    l_mix_rat_hm = false: they are not counted as water, borrowed from in
+    hole filling or returned to vapor when small. clip_hydromet_conc_mvr
+    clips them at zero instead of treating them as number concentrations.
+    They have no default correlations (taken as uncorrelated) and use the
+    ice values for hmp2_ip_on_hmm2_ip.
+    
+    The Python API's HmMetadata and the JAX corr_varnce_module, index
+    mapping, fill_holes and stats copies get the same fields.
+    
+    Existing schemes are unaffected: rico, dycoms2_rf02_morr, mpace_a,
+    mpace_b, rico_silhs, dycoms2_rf02_p3 and rico_p3 are bit-identical to
+    the previous commit (release gcc double, full runs). G_unit tests and
+    the Python API pytests pass. In the JAX pytests, the only failures
+    (test_runtime_interface_has_no_fortran_fallback and the file-name
+    parity test) also fail before this change; they come from P3 having no
+    JAX port yet.
+    
+    Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+    
+    * Carry P3 ice in CLUBB with l_ice_microphys
+    
+    P3 could only run warm: CLUBB had no fields for its ice, so the driver
+    passed ice as zero and stopped when P3 formed any.
+    
+    With l_ice_microphys, the P3 setup now uses six hydrometeors: rain mass
+    and number plus P3's ice mass, ice number, rime mass and rime volume
+    (rim, Nim, qirim, birim). The driver passes them to p3_main and returns
+    their changes as tendencies; P3 sediments ice itself.
+    
+    - Tolerances: P3 nucleates ice far below CLUBB's ri_tol (1e-10 kg/kg),
+      and CLUBB returned that ice to vapor every step, so rim stayed zero in
+      mpace_b_p3. The four ice tolerances are scaled to P3's smallest ice
+      mass, 1e-14 kg/kg.
+    - Cloud fraction: P3 keeps ice inside its cloud fraction, so with ice it
+      gets max(cloud_frac, ice_supersat_frac). A new optional p3_main
+      argument SLF_host gives the liquid part (cloud_frac); it is saturated
+      with respect to liquid and the rest with respect to ice.
+    - theta_l: freezing and deposition heat the air. The freezing rate comes
+      from P3's heat budget (temperature and vapor change), not from the
+      change in ice mass, which includes ice falling between levels.
+    - precip_rate_sfc includes P3's liquid-equivalent solid rate, and
+      eff_rad_ice is output.
+    
+    New preset mpace_b_p3: the MPACE-B mixed-phase Arctic stratocumulus with
+    P3 and a prescribed 30 /cm3 droplet number.
+    
+    Results: warm P3 runs are unchanged (dycoms2_rf02_p3 and rico_p3
+    bit-identical to the previous commit, release gcc double); mpace_a is
+    also bit-identical. mpace_b_p3 runs for the full 12 h in debug and
+    release gcc double builds. Ice reaches 8e-5 kg/kg and 1e4 /kg, but the
+    cloud glaciates: LWP falls from 0.22 to about 0.02 kg/m^2 within 6 h,
+    while Morrison (mpace_b_silhs without SILHS) keeps about 0.14 kg/m^2
+    with about 10x fewer ice crystals. The cause, likely P3's ice
+    nucleation for this case, is not yet investigated.
+    
+    Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+    
+    * Remove the P3 rain-fraction floor
+    
+    With CLUBB's cloud fraction in P3, the rain fraction inside cloud was
+    held at no less than the cloud fraction. Without that floor, P3 gives
+    rain the cloud fraction of the topmost level with rain and does not
+    extend it where the cloud widens below. CLUBB resolves the RF02 cloud
+    top over several thin levels with cloud fractions near 1 %, so rain
+    covers about 0.5 % of the fully cloudy layer.
+    
+    A comparison with the SAM LES of RF02 (DYCOMS_RF02_128x128x96_dr_sed)
+    does not support the floor. It spreads the rain over the whole cloud
+    and lowers accretion, moving surface rain further below LES. All CLUBB
+    RF02 runs, Morrison included, have about half the LES liquid water path
+    and far too little autoconversion, so this case cannot tell which rain
+    fraction is right. compute_SCPF uses P3's own rain fraction again; only
+    SCF_host and SLF_host remain as CLUBB changes.
+    
+    CLUBB still passes cloud_frac: P3's own estimate is about 20-30 % in
+    rico_p3 where CLUBB's cloud_frac is 1-3 %, and with it rico_p3 gives no
+    surface rain.
+    
+    Results (second-half means, release gcc double, against the previous
+    commit):
+    - dycoms2_rf02_p3: surface rain 7.5e-5 -> 1.9e-3 mm/day (LES about
+      0.1-0.25), peak accretion 7.8e-14 -> 3.0e-11 kg/kg/s, LWP unchanged
+      (0.066 kg/m^2).
+    - rico_p3: surface rain 0.088 -> 0.12 mm/day.
+    - mpace_b_p3: practically unchanged (LWP 0.019 -> 0.020 kg/m^2).
+    dycoms2_rf02_p3 also runs in a gcc debug double build. Other
+    microphysics schemes do not reach this code.
+    
+    Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+    
+    * Run P3 without SCPF, as in CM1
+    
+    Passing CLUBB's cloud fraction to P3 required changing P3's
+    compute_SCPF and p3_main (optional SCF_host and SLF_host arguments).
+    To check how far the unmodified scheme gets, this commit drops those
+    changes and calls P3 with scpf_on = .false., as CM1 does through
+    mp_p3_wrapper_wrf. module_mp_p3.F90 again matches the CM1R21-SDM
+    rico_turb source except for the allocatable lookup tables, which change
+    only memory use.
+    
+    P3 now treats each grid box as fully cloudy, so CLUBB's grid means
+    serve as in-cloud values and condensation and rain evaporation use the
+    grid-mean supersaturation. In partly cloudy layers this underestimates
+    autoconversion; in Seifert and Beheng (2001) it is about proportional
+    to the cloud fraction. cloud_frac and ice_supersat_frac are no longer
+    passed to p3_microphys_driver.
+    
+    Results (second-half means, gcc debug double):
+    - rico_p3: no surface rain; peak autoconversion 2.7e-15 kg/kg/s, against
+      8.3e-11 with KK (rico) and 9.3e-11 with Morrison. Cloud fraction peaks
+      at 2-4 %.
+    - dycoms2_rf02_p3: surface rain 1.9e-5 mm/day, peak autoconversion
+      8.6e-11 kg/kg/s (KK 2.5e-9, Morrison 2.5e-9), LWP 0.065 kg/m^2.
+    - mpace_b_p3: surface precipitation 0.78 mm/day, LWP 0.057 kg/m^2,
+      IWP 0.043 kg/m^2.
+    All three P3 presets ran to completion. Other microphysics schemes do
+    not reach this code.
+    
+    Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+    
+    * WIP: Run P3 on SILHS samples
+    
+    With grid means, P3 sees a thin cloud spread over a partly cloudy box and
+    forms little rain. With lh_microphys_type = "interactive", SILHS now calls
+    P3 on each sample subcolumn, which is fully cloudy or clear at each level
+    as P3 expects, and averages the tendencies. p3_microphys_driver follows
+    microphys_interface.inc for this. Only warm P3 with prescribed droplet
+    number is allowed; new preset rico_p3_silhs.
+    
+    Without SILHS, rico_p3 is bitwise identical to the parent (gcc debug).
+    rico_p3_silhs: surface rain 0.14 mm/day (grid means 0). RF02 with SILHS:
+    peak autoconversion 8.6e-11 -> 1.5e-9 kg/kg/s.
+    
+    Open: P3 still sediments within each sample; ice and l_predict_Nc are
+    not supported with SILHS.
+    
+    Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+    
+    * added bash script for plotting
+    
+    * made pyplotgen fetching les data use input/confirm_les_data.py
+    
+    * Bound P3 mean rime mass and volume consistently
+    
+    Finite-sample tendencies and transport can leave mean rime mass above
+    mean total ice. Bound rime by total ice and scale its volume by the same
+    factor to retain density. Remove tiny bottom-boundary rime properties
+    together before computing their variances and fluxes.
+    
+    BIT_CHANGING for standalone P3 with l_ice_microphys=.true. when the
+    coupled rime correction or paired boundary cleanup acts. Total ice water
+    is unchanged by the correction itself; subsequent P3 evolution can change.
+    Existing non-P3 regression cases do not exercise these rime fields.
+    
+    * Allow P3 ice on consistent SILHS samples
+    
+    Construct rime samples immediately after SILHS clipping using the
+    grid-mean rime fraction and density, then copy the prepared fields into
+    microphysics and statistics. Assert valid mean rime and sampled ice.
+    
+    Allow l_ice_microphys with P3 and SILHS; keep prescribed cloud droplet
+    number required while its predicted-number budget remains unvalidated.
+    Document the construction and test native sampling, fallback, assertions
+    and coupled mean-rime clipping with bounds and floating-point traps.
+    
+    Validation: focused native p3_silhs_rime pytest passes. Earlier full
+    MPACE-B debug comparison preserved all 638 numeric fields when moving
+    the same construction from copying to sample preparation.
+    
+    * Wrap the paired rime boundary condition
+    
+    Keep the new condition within the Fortran line-length limit. The executable expression is unchanged. Focused CLUBB source standards checks pass.
+    
+    * Use CLI overrides instead of copied P3 cases
+    
+    Remove the four P3-specific case definitions and keep the existing
+    case catalog unchanged. Update the comparison script and README to
+    select P3 through explicit overrides, including sedimentation and
+    droplet-number flags where needed. Existing case PDF and droplet
+    settings remain in force unless an override changes them.
+    
+    Validate catalog preservation, shell syntax, and two-step native debug
+    runs of the four P3 script commands and six README examples.
+    
+    * Warn about grid-mean P3 and move rime test to G-unit
+    
+    Print a startup warning when P3 runs without interactive SILHS, since
+    P3 uses no cloud fraction. Stop tracking the P3 lookup table; the README
+    says where to download it. Share P3 namelist defaults between the
+    declaration and the reset. Move the P3 SILHS rime check from a pytest
+    harness into G_unit_tests (without its error-stop cases).
+    
+    Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+    
+    ---------
+    
+    Co-authored-by: Claude Opus 5.5 <noreply@anthropic.com>
+    Co-authored-by: shellwitz <shellwitz@thinkpad-E590.local>
+
+commit 08fd20181a18a9a0fe7a229142c47341a8367cad
+Author: Gunther Huebler <huebler@uwm.edu>
+Date:   Fri Nov 20 00:01:25 2026 -0600
+
+    Moving time-dependent forcing to the GPU unexpectedly changed two cases in the NVHPC multicolumn bit-for-bit test. This is normal bit changing that can happen when moving code from CPU to GPU, it just didn't manifest on the machine I tested on initially. ARM’s first difference is one ULP from CPU and GPU rounding. GABLS3 now uses the correct momentum-grid subsidence on the GPU, where the old code left it at zero. So this commit was technically BIT_CHANGING:298423d4337944509d16618f730dfe922ecf3838
+
+commit 298423d4337944509d16618f730dfe922ecf3838
+Author: Gunther Huebler <37674341+huebleruwm@users.noreply.github.com>
+Date:   Tue Nov 17 18:22:42 2026 -0600
+
+    Keep time-dependent forcing on the GPU and batch JAX initialization (#1453)
+    
+    * Keep time-dependent forcing on the GPU and batch JAX setup
+    
+    Time-dependent forcing spent most of the OpenACC ARM runtime interpolating
+    profiles on the CPU. JAX initialization separately dispatched interpolation
+    for every field and column, synchronizing each result back to NumPy.
+    
+    Store forcing data as (column, level, variable, time) with separate names
+    and times. Keep native interpolation and validity checks on the device,
+    and batch JAX setup with vmap around a compiled interpolation routine.
+    Array readers share the parser with existing record-based consumers.
+    
+    Local ARM at 3072 columns: whole-run wall time falls from 130.39 to 54.11 s
+    for OpenACC and from 364.20 to 204.91 s for JAX. New values average two runs;
+    the historical baselines have one run each on the shared RTX 4000.
+    
+    GNU 16.2 Debug/O0 outputs remain bit-identical for nine four-column,
+    20-step cases against c64fbed03, including CPU adaptation and dycore paths.
+    Short GPU comparisons pass for native ARM/CGILS-S6/COBRA and JAX ARM/COBRA.
+    Focused JAX checks cover pressure interpolation and distinct column grids.
+    
+    * Keep existing readers for forcing initialization
+    
+    The forcing performance change does not require new file-reader interfaces.
+    Restore both shared reader modules and the surface-input calls, then pack
+    temporary forcing records into the retained dense arrays during setup.
+    Device forcing kernels and compiled JAX interpolation remain unchanged.
+    
+    The 39 focused JAX checks pass. Against 8dffcec03, native initialization is
+    byte-identical for all 25 forcing tables across three grid updates; JAX
+    initialization also matches those tables and 33 surface tables. These checks
+    cover initialization, not whole-model or GPU numerical equivalence.
+    
+    * Use the shared grid interpolation API for subsidence
+    
+    Forcing-specific linear dispatch duplicated the interpolation choice already
+    owned by grid_class. Restore zt2zm_api with the mapped output array, remove
+    the extra flag imports and public helper export, and regenerate its JAX note.
+    
+    The actual forcing routine matches b85ff2fe2 byte-for-byte on GNU/O0 and
+    NVHPC 24.5 OpenACC at O0 and O2 for six nonzero subsidence/grid combinations,
+    including device-only input updates and a missing-data column. The focused
+    GPU transfer trace is unchanged. Relevant JAX checks pass (19); no new
+    whole-model numerical or performance claim is made.
