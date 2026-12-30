@@ -88,8 +88,8 @@ def _runtime_base_candidates(uid: str) -> list[Path]:
 
     candidates = [Path(os.environ["XDG_RUNTIME_DIR"])] if os.environ.get("XDG_RUNTIME_DIR") else []
     # A dashboard launched from a graphical/login shell commonly receives
-    # XDG_RUNTIME_DIR=/run/user/<uid>, while a separately launched Codex/MCP
-    # client may not inherit that environment variable.  Both processes still
+    # XDG_RUNTIME_DIR=/run/user/<uid>, while a separately launched dashboard
+    # process may not inherit that environment variable.  Both processes still
     # need to discover the *same* private broker record.  Prefer the standard
     # per-user runtime location before the intentionally less-preferred /tmp
     # fallback when the environment is absent.
@@ -103,7 +103,7 @@ def _runtime_base_candidates(uid: str) -> list[Path]:
 def private_runtime_candidates(repo_root: Path | str, name: str) -> list[Path]:
     """Return every plausible private runtime path for one checkout.
 
-    A Dash process launched from a graphical shell and an MCP adapter launched
+    A Dash process launched from a graphical shell and a manager launched
     by an editor do not always inherit the same ``XDG_RUNTIME_DIR``.  They must
     nevertheless discover the same broker record.  Writers still use
     :func:`private_runtime_dir`; readers use this ordered list to find an

@@ -10,7 +10,6 @@ from dash import dcc, html
 
 from dash_app.shared import styled_dropdown, information_body, notecard
 from dash_app.shared.provenance import source_provenance
-from dash_app.compile_tab.build_selector import build_selector_trigger
 from tuner.taylor_metrics import (
     DEFAULT_AGGREGATION_WEIGHTS,
     DEFAULT_LOSS_WEIGHTS,
@@ -280,44 +279,12 @@ def build_top_controls(initial_data):
             html.Div(
                 [
                     html.Div("Run Tuner", className="tune-section-title"),
+                    html.Div([
+                        dcc.Input(id="tune-batch-size", type="number", value=initial_data["batch_size"]),
+                        dcc.Input(id="tune-max-workers", type="number", value=initial_data["max_workers"]),
+                    ], id="tune-compute-values", hidden=True),
                     html.Div(
                         [
-                            html.Div(
-                                [
-                                    html.Label("Batch Size", htmlFor="tune-batch-size"),
-                                    dcc.Input(
-                                        id="tune-batch-size",
-                                        type="number",
-                                        min=1,
-                                        step=1,
-                                        value=initial_data["batch_size"],
-                                        debounce=True,
-                                        style={"width": "96px"},
-                                    ),
-                                ],
-                                style={"display": "flex", "flexDirection": "column", "gap": "4px"},
-                            ),
-                            html.Div(
-                                [
-                                    html.Label("Max Workers", htmlFor="tune-max-workers"),
-                                    dcc.Input(
-                                        id="tune-max-workers",
-                                        type="number",
-                                        min=1,
-                                        step=1,
-                                        value=initial_data["max_workers"],
-                                        debounce=True,
-                                        style={"width": "96px"},
-                                    ),
-                                ],
-                                style={"display": "flex", "flexDirection": "column", "gap": "4px"},
-                            ),
-                        ],
-                        style={"display": "flex", "gap": "10px", "flexWrap": "wrap", "marginBottom": "8px"},
-                    ),
-                    html.Div(
-                        [
-                            build_selector_trigger("tune-selected-build-badge"),
                             html.Button(
                                 "Start",
                                 id="tune-start-button",
@@ -1168,9 +1135,8 @@ def build_layout(initial_data):
                                                     config={"displayModeBar": False, "responsive": True},
                                                     style={"width": "100%", "height": "310px"},
                                                 ),
-                                                html.Div(id="tune-runtime-error", className="tune-runtime-error"),
                                                 html.Div(id="tune-loss-run-message", className="tune-runtime-message tune-info-message"),
-                                                html.Div(id="tune-validation-message", className="tune-runtime-message tune-validation-message"),
+                                                html.Div(id="tune-validation-message", hidden=True),
                                             ],
                                             className="tune-runtime-pane",
                                         ),
@@ -1186,7 +1152,7 @@ def build_layout(initial_data):
                         style={"paddingLeft": "16px", "height": "auto", "minHeight": 0, "overflow": "visible", "opacity": 0.45, "pointerEvents": "none"},
                     ),
                 ],
-                id="tune-tab-layout",
+                id="tune-tab-layout", **{"data-sidebar": "true"},
                 className="tune-tab-layout",
                 style={
                     "display": "grid",

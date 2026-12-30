@@ -10,10 +10,9 @@ from .plot_types.registry import PLOT_TYPES
 from .case_cache import compact_case_data, resolve_case_data
 from dash_app.services.profiles import (
     build_case_metadata as build_case_data,
-    normalize_output_directories,
     scan_case_outputs as scan_output_cases,
 )
-from dash_app.services.plots import apply_plot_request, resolve_benchmark_sources, toggle_benchmark_source
+from dash_app.services.plots import toggle_benchmark_source
 from .plot_types.shared import (
     duration_slider_marks,
     ordered_case_names,
@@ -100,7 +99,6 @@ def register_case_callbacks(app):
         Output("plots-time-override", "data", allow_duplicate=True),
         Input({"type": "plots-case-button", "name": ALL}, "n_clicks"),
         Input("plots-output-dirs", "data"),
-        Input("dashboard-request", "data"),
         State("plots-plot-order", "data"),
         State("plots-plot-state", "data"),
         State("plots-next-id", "data"),
@@ -118,7 +116,6 @@ def register_case_callbacks(app):
     def select_case(
         _clicks,
         output_dirs,
-        agent_request,
         plot_order,
         plot_state,
         next_id,
@@ -151,21 +148,6 @@ def register_case_callbacks(app):
                 return (*empty_case_selection(), None)
             preferred_name = (current_case_data or {}).get("name")
             case_name = preferred_name if preferred_name in cases else available_names[0]
-        elif trigger == "dashboard-request":
-            if (agent_request or {}).get("tab") != "plots" or (agent_request or {}).get("operation") not in {"set_view", "add_budget"}:
-                return (no_update,) * 23
-            requested_output_dirs = (agent_request or {}).get("output_dirs")
-            if requested_output_dirs:
-                output_dirs = normalize_output_directories(requested_output_dirs)
-            else:
-                requested_output_dir = str((agent_request or {}).get("output_dir") or "").strip()
-                if requested_output_dir:
-                    output_dirs = [requested_output_dir]
-            cases = scan_output_cases(output_dirs)
-            requested_case = str((agent_request or {}).get("case") or "")
-            if requested_case not in cases:
-                return (no_update,) * 23
-            case_name = requested_case
         elif isinstance(trigger, dict):
             if not _triggered_click_is_positive():
                 return (no_update,) * 23
@@ -184,45 +166,22 @@ def register_case_callbacks(app):
         updated_order = list(plot_order or [])
         updated_state = remap_plot_types_for_case_mode(plot_state, case_data)
         updated_next_id = int(next_id or 0)
-        if trigger == "dashboard-request":
-            request = dict(agent_request or {})
-            # An explicit set_view replaces card variables/types as well as
-            # the case. Ordinary case clicks retain their mounted controls.
-            case_data["replace_plot_cards"] = request.get("operation") == "set_view"
-            if request.get("operation") == "add_budget" and not same_case:
-                updated_order, updated_state, updated_next_id = initial_plot_state_for_case(case_data)
-            transition = apply_plot_request(
-                case_data,
-                request,
-                updated_order,
-                updated_state,
-                updated_next_id,
-            )
-            updated_order = transition.plot_order
-            updated_state = transition.plot_state
-            updated_next_id = transition.next_id
         if not updated_order and not updated_state and updated_next_id == 0:
             updated_order, updated_state, updated_next_id = initial_plot_state_for_case(case_data)
         slider_min, slider_max, slider_step = average_length_bounds(case_data)
         default_duration = default_average_length(slider_min, slider_max)
-        requested_average = (agent_request or {}).get("average_minutes") if trigger == "dashboard-request" else None
         active_duration = clamp_float(
-            requested_average if requested_average is not None else (current_average_minutes if same_case else default_duration),
+            current_average_minutes if same_case else default_duration,
             slider_min,
             slider_max,
             default_duration,
         )
         start_min = float(case_data.get("time_slider_start_min_seconds", 0))
         start_max = time_start_max_for_duration(case_data, active_duration)
-        requested_start = None
-        if trigger == "dashboard-request":
-            requested_start = (agent_request or {}).get("time_start_seconds")
-            if requested_start is None:
-                requested_start = (agent_request or {}).get("time_seconds")
         active_start = snap_start_time_to_step(
             case_data,
             clamp_float(
-                requested_start if requested_start is not None else (current_start_time if same_case else case_data.get("default_time_start_seconds", start_min)),
+                current_start_time if same_case else case_data.get("default_time_start_seconds", start_min),
                 start_min,
                 start_max,
                 start_min,
@@ -242,33 +201,8 @@ def register_case_callbacks(app):
         max_column = max(int(case_data.get("columns_len") or 1) - 1, 0)
         active_column = int(clamp_float(current_column if same_case else 0, 0, max_column, 0))
         active_column_mode = current_column_mode if same_case and current_column_mode in {"single", "all"} else "single"
-        if trigger == "dashboard-request" and "benchmark_sources" in (agent_request or {}):
-            enabled_benchmarks = resolve_benchmark_sources(
-                case_data,
-                (agent_request or {}).get("benchmark_sources"),
-                strict=True,
-            )
-        else:
-            enabled_benchmarks = sanitize_enabled_sources(case_data, current_enabled_benchmarks)
-        time_override = current_time_override if same_case and trigger != "dashboard-request" else None
-        preset = str((agent_request or {}).get("window_preset") or "") if trigger == "dashboard-request" else ""
-        if preset in {"loss", "pyplotgen"}:
-            exact_start = case_data.get(f"{preset}_time_start_seconds")
-            exact_duration = case_data.get(f"{preset}_time_duration_minutes")
-            try:
-                exact_start = float(exact_start)
-                exact_duration = float(exact_duration)
-            except (TypeError, ValueError):
-                exact_start = None
-                exact_duration = None
-            if exact_start is not None and exact_duration is not None:
-                time_override = {
-                    "mode": preset,
-                    "start_seconds": exact_start,
-                    "duration_minutes": exact_duration,
-                    "slider_start_seconds": float(active_start),
-                    "slider_duration_minutes": float(active_duration),
-                }
+        enabled_benchmarks = sanitize_enabled_sources(case_data, current_enabled_benchmarks)
+        time_override = current_time_override if same_case else None
         return (
             compact_case_data(case_data),
             enabled_benchmarks,

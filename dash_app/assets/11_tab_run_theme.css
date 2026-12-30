@@ -1072,52 +1072,6 @@ body.run-ui-dragging * {
   padding: 9px 14px !important;
 }
 
-.run-limit-panel {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 12px;
-  margin: 0;
-  padding: 0;
-}
-
-.run-limit-control {
-  display: flex;
-  flex: 0 0 auto;
-  align-items: center;
-  gap: 8px;
-  margin: 0;
-  min-width: 0;
-}
-
-.run-limit-label {
-  display: inline-flex;
-  align-items: center;
-  margin: 0;
-  padding: 0;
-  background: transparent !important;
-  border: 0 !important;
-  box-shadow: none !important;
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 1.2;
-  white-space: nowrap;
-}
-
-#app-root .run-limit-input {
-  box-sizing: border-box;
-  width: 84px;
-  height: 30px;
-  padding: 6px 8px;
-  box-shadow: none !important;
-}
-
-#app-root #run-max-tasks:disabled,
-#app-root #run-batch-size:disabled {
-  cursor: not-allowed;
-  opacity: 0.5;
-}
-
 #app-root.theme-dark .run-setup-title,
 #app-root.theme-dark .run-launch-title,
 #app-root.theme-dark .run-setup-section-title {

@@ -1,4 +1,4 @@
-"""Category selections and portable stats lists shared by Dash and MCP."""
+"""Category selections and portable stats lists shared by dashboard jobs."""
 
 import os
 import json

@@ -13,7 +13,7 @@ import threading
 import uuid
 import webbrowser
 
-from dash import ClientsideFunction, Dash, dcc, html, Input, Output, State
+from dash import Dash
 from flask import request
 
 DASH_APP_ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -21,13 +21,14 @@ REPO_ROOT = os.path.abspath(os.path.join(DASH_APP_ROOT, ".."))
 if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
 
-from dash_app.agent_integration import client
-from dash_app.agent_integration.handoff import dashboard_handoff, register_dashboard_handoff_callbacks
-from dash_app.agent_integration.dashboard_lifecycle import DashboardRegistration
+from dash_app.shared import dashboard_registry
+from dash_app.shared.job_activity import job_activity, register_job_activity_callbacks
 from dash_app.compile_tab.tab import build_tab as build_compile_tab
-from dash_app.compile_tab.build_selector import build_selector_overlay
+from dash_app.compile_tab.build_selector import runner_stores
 from dash_app.misc_tab.tab import build_tab as build_misc_tab
-from dash_app.persistence import enable_workspace_persistence, utility_drawer
+from dash_app.client.layout import dashboard, navigation
+from dash_app.client.local import register_client
+from dash_app.persistence import enable_workspace_persistence
 from dash_app.lazy_tabs import LazyTabs
 from dash_app.plot_tab.tab import build_tab as build_plots_tab
 from dash_app.plot_tab.static import register_pyplotgen_routes
@@ -39,7 +40,6 @@ from dash_app.run_tab.telemetry import run_telemetry
 from dash_app.shared.background import create_background_manager
 from dash_app.shared.broker import ensure_broker
 from dash_app.shared.gateway import BROKER_LOG_PATH, read_connection, update_connection_logs
-from dash_app.shared.runtime import private_path
 from dash_app.shared.runtime_logging import dashboard_log_path
 from dash_app.shared.provenance import runtime_source_fingerprint
 from dash_app.tune_tab.tab import build_tab as build_tune_tab
@@ -167,11 +167,7 @@ def _open_browser(url: str, *, new: int = 2) -> None:
 
 def _existing_dashboard_url(host: str) -> str | None:
     """Return the live checkout dashboard URL, if one is already registered."""
-    try:
-        status = client.connect()
-    except (OSError, RuntimeError, ValueError):
-        return None
-    dashboard = status.get("dashboard") or {}
+    dashboard = dashboard_registry.dashboard_status()
     if dashboard.get("status") != "available":
         return None
     try:
@@ -194,7 +190,7 @@ def _reuse_existing_dashboard(host: str) -> bool:
 def build_dashboard_tabs(app):
     from dash_app.compile_tab.runner_selector import register_runner_selector
     register_runner_selector(app)
-    lazy = LazyTabs("dashboard-tabs", handoff_id="dashboard-request")
+    lazy = LazyTabs("dashboard-tabs")
     tabs = [
         build_tutorial_tab(app, defer=True),
         build_compile_tab(app, lazy=lazy),
@@ -206,10 +202,7 @@ def build_dashboard_tabs(app):
         build_misc_tab(app, defer=True),
     ]
     loaders = lazy.register(app)
-    return html.Div([
-        dcc.Store(id="dashboard-config-catalog"), build_selector_overlay(), loaders,
-        dcc.Tabs(tabs, id="dashboard-tabs", value="tutorial"),
-    ])
+    return navigation(tabs, runner_stores(), loaders)
 
 
 def main():
@@ -240,7 +233,7 @@ def main():
     parser.add_argument(
         "--restart-runtime",
         action="store_true",
-        help="Safely replace an idle stale broker/MCP endpoint; requires no live dashboard or active jobs.",
+        help="Safely replace an idle stale broker; requires no live dashboard or active jobs.",
     )
     args = parser.parse_args()
     port, auto_port, inherited_port = _resolve_port(args.host, args.port)
@@ -273,6 +266,7 @@ def main():
         update_title=None,
         background_callback_manager=create_background_manager(REPO_ROOT),
     )
+    register_client(app)
     _register_dashboard_generation_route(app)
     _register_run_telemetry_route(app)
     register_document_routes(app)
@@ -285,117 +279,21 @@ def main():
         {
             **dict(broker_connection.get("log_paths") or {}),
             "broker": str(BROKER_LOG_PATH),
-            "endpoint": str(private_path(REPO_ROOT, "mcp-endpoint/endpoint.log")),
             "app": str(dashboard_log_path(REPO_ROOT)),
         }
     )
     dashboard_registration = None
     if not args.debug or os.environ.get("WERKZEUG_RUN_MAIN") == "true":
-        endpoint_details = dict(broker_connection.get("mcp_endpoint") or {})
-        if endpoint_details.get("endpoint_url") and endpoint_details.get("endpoint_token"):
-            try:
-                dashboard_registration = DashboardRegistration.register(port=port)
-            except client.DashboardAlreadyRegisteredError:
-                # A second process can race the preflight above.  Reuse the
-                # winning dashboard if it registered between the two checks.
-                if not _reuse_existing_dashboard(args.host):
-                    raise
-                return
-            atexit.register(dashboard_registration.stop)
-        else:
-            endpoint_details = {
-                "status": "waiting for the broker endpoint migration to finish",
-            }
-    else:
-        endpoint_details = {"status": "waiting for the debug reloader"}
+        try:
+            dashboard_registration = dashboard_registry.DashboardRegistration.register(port=port)
+        except dashboard_registry.DashboardAlreadyRegistered:
+            if not _reuse_existing_dashboard(args.host):
+                raise
+            return
+        atexit.register(dashboard_registration.stop)
 
-    app.layout = html.Div(
-        [
-            dcc.Store(id="theme-store", data="dark"),
-            dashboard_handoff(_app_title()),
-            tabs,
-            utility_drawer(endpoint_details),
-        ],
-        id="app-root",
-        className="theme-dark",
-        style={"padding": "0px", "minHeight": "100vh"},
-    )
-
-    @app.callback(
-        Output("theme-store", "data"),
-        Input("theme-toggle-button", "n_clicks"),
-        State("theme-store", "data"),
-        prevent_initial_call=True,
-    )
-    def _toggle_theme(_n_clicks, current_theme):
-        return "light" if (current_theme or "dark") == "dark" else "dark"
-
-    @app.callback(
-        Output("dashboard-utility-drawer", "className"),
-        Output("dashboard-utility-open", "data"),
-        Input("dashboard-utility-toggle", "n_clicks"),
-        State("dashboard-utility-open", "data"),
-        prevent_initial_call=True,
-    )
-    def _toggle_utility_drawer(_clicks, is_open):
-        next_open = not bool(is_open)
-        return (
-            "dashboard-utility-drawer dashboard-utility-drawer-open"
-            if next_open
-            else "dashboard-utility-drawer dashboard-utility-drawer-closed",
-            next_open,
-        )
-
-    @app.callback(
-        Output("app-root", "className"),
-        Output("theme-toggle-button", "children"),
-        Input("theme-store", "data"),
-    )
-    def _apply_theme(theme_name):
-        theme = (theme_name or "dark").lower()
-        if theme == "light":
-            return "theme-light", "Theme: Light"
-        return "theme-dark", "Theme: Dark"
-
-    register_dashboard_handoff_callbacks(app)
-
-    app.clientside_callback(
-        ClientsideFunction(
-            namespace="dashboardWorkspace", function_name="initializeWorkspace"
-        ),
-        Output("dashboard-workspace-ready-status", "children"),
-        Input("dashboard-workspace-meta", "data"),
-    )
-    app.clientside_callback(
-        ClientsideFunction(
-            namespace="dashboardWorkspace", function_name="exportWorkspace"
-        ),
-        Output("dashboard-workspace-export-status", "children"),
-        Input("dashboard-workspace-export", "n_clicks"),
-        State("dashboard-workspace-meta", "data"),
-        prevent_initial_call=True,
-    )
-    app.clientside_callback(
-        ClientsideFunction(
-            namespace="dashboardWorkspace", function_name="importWorkspace"
-        ),
-        Output("dashboard-workspace-import-status", "children"),
-        Input("dashboard-workspace-import", "contents"),
-        State("dashboard-workspace-import", "filename"),
-        State("dashboard-workspace-meta", "data"),
-        prevent_initial_call=True,
-    )
-    app.clientside_callback(
-        ClientsideFunction(
-            namespace="dashboardWorkspace", function_name="resetWorkspace"
-        ),
-        Output("dashboard-workspace-reset-status", "children"),
-        Input("dashboard-workspace-reset", "n_clicks"),
-        State("dashboard-workspace-meta", "data"),
-        prevent_initial_call=True,
-    )
-
-    app.layout = enable_workspace_persistence(app.layout)
+    app.layout = dashboard(enable_workspace_persistence(tabs), job_activity(_app_title()))
+    register_job_activity_callbacks(app)
 
     logging.getLogger("werkzeug").setLevel(logging.WARNING)
 

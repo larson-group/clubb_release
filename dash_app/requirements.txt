@@ -10,7 +10,6 @@ netCDF4~=1.7
 matplotlib>=3.10,<3.11
 # Image and atlas utilities use Pillow.
 pillow>=10,<13
-mcp>=1.0,<2
 pydantic>=2,<3
 # Dash DiskcacheManager runs explicitly expensive callbacks in a separate
 # process.  This keeps the UI responsive without concurrent HDF5 access from

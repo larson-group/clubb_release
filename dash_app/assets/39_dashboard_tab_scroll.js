@@ -70,7 +70,7 @@
   }
 
   function rememberBeforeTabChange(event) {
-    if (event.target && event.target.closest && event.target.closest("#dashboard-tabs .tab")) {
+    if (event.target && event.target.closest && event.target.closest("#dashboard-tabs .tab, #nav [data-tab]")) {
       remember(activeTab || selectedTabKey());
     }
   }

@@ -180,27 +180,6 @@ def test_run_acknowledgement_during_idle_fetch_preserves_immediate_refresh():
     ''')
 
 
-def test_runner_opens_and_closes_locally_without_metadata_response():
-    """The anchored menu opens and dismisses synchronously, before any server response."""
-    node('''const fs = require('fs'), assert = require('assert'); global.window = global;
-      const updates = {}; let requests = 0;
-      global.fetch = () => {requests++;}; innerWidth = 1000; innerHeight = 800;
-      global.document = {addEventListener() {}, getElementById() {return {getBoundingClientRect() {return {left: 900, top: 50, bottom: 90};}};}};
-      global.dash_clientside = {no_update: 'unchanged', set_props(id, props) {updates[id] = props;},
-        callback_context: {triggered_id: 'run-selected-build-badge', triggered: [{prop_id:'run-selected-build-badge.n_clicks',value: 1}]}};
-      eval(fs.readFileSync('dash_app/assets/35_runner_selector.js', 'utf8'));
-      const anchor = clubbRunnerSelector.position();
-      assert.equal(anchor.trigger_id, 'run-selected-build-badge');
-      assert.equal(updates['compile-build-selector-popover'].className, 'compile-build-selector-popover');
-      assert.equal(updates['runner-surface'].style.left, '472px');
-      dash_clientside.callback_context.triggered_id = 'compile-build-selector-dismiss';
-      dash_clientside.callback_context.triggered[0].prop_id = 'compile-build-selector-dismiss.n_clicks';
-      assert.equal(clubbRunnerSelector.position(), null);
-      assert(updates['compile-build-selector-popover'].className.endsWith('-closed'));
-      assert.equal(requests, 0);
-    ''')
-
-
 def test_uptime_advances_without_status_ticks_and_stops_at_completion():
     """A browser clock keeps running through quiet workers and freezes for terminal jobs."""
     node('''const fs = require('fs'), assert = require('assert'); global.window = global;
@@ -318,8 +297,8 @@ def test_runner_ignores_unrelated_jobs_and_compile_log_heartbeats():
     """Log traffic cannot repeatedly rebuild an open menu; lifecycle changes still propagate."""
     node('''const fs = require('fs'), assert = require('assert'); global.window = global;
       global.document = {addEventListener() {}}; global.dash_clientside = {no_update: 'unchanged'};
-      eval(fs.readFileSync('dash_app/assets/35_runner_selector.js', 'utf8'));
-      const fn = clubbRunnerSelector.compileState;
+      eval(fs.readFileSync('dash_app/assets/35_runner_catalog.js', 'utf8'));
+      const fn = clubbRunnerCatalog.compileState;
       const jobs = {compile: {state: 'running', job: {pid: 123}, log_tail: 'one'}};
       const first = fn(jobs, {});
       assert.equal(fn({...jobs, tune: {state: 'running'}}, first), 'unchanged');

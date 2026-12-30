@@ -11,7 +11,6 @@ from .plot_types.specs import PLOT_FAMILY_SPECS
 from .plot_types import shared
 from .state import default_plot_state
 from dash_app.services import plots as plot_service
-from dash_app.shared.activity import acknowledge_ui_request, set_plot_instances
 
 
 _SEARCH_TOKEN_RE = re.compile(r"[_\-\s]+")
@@ -238,29 +237,6 @@ def register_grid_callbacks(app):
     def next_available_plot_id(plot_order, plot_state, next_id):
         """Choose an id not already mounted, even after a stale UI callback."""
         return plot_service.next_plot_id(plot_order, plot_state, next_id)
-
-    @app.callback(
-        Output("plots-instance-snapshot", "data"),
-        Input("plots-case-data", "data"),
-        Input("plots-plot-order", "data"),
-        Input("plots-plot-state", "data"),
-        State("plots-next-id", "data"),
-        State("dashboard-request", "data"),
-    )
-    def synchronize_plot_instances(case_data, plot_order, plot_state, next_id, dashboard_request):
-        """Publish a safe current-card snapshot for typed Plot inspection."""
-        case_data = resolve_case_data(case_data)
-        snapshot = {
-            "case": str((case_data or {}).get("name") or ""),
-            "output_dirs": [str(path) for path in (case_data or {}).get("output_dirs") or []],
-            "plots": plot_service.list_plot_instances(plot_order, plot_state),
-            "next_id": int(next_id or 0),
-        }
-        set_plot_instances(snapshot)
-        request_id = (dashboard_request or {}).get("id") if isinstance(dashboard_request, dict) else None
-        if request_id and (dashboard_request or {}).get("operation") in {"set_view", "add_budget", "remove"}:
-            acknowledge_ui_request(request_id)
-        return snapshot
 
     @app.callback(
         Output("plots-help-modal", "children"),
@@ -552,28 +528,14 @@ def register_grid_callbacks(app):
         Output("plots-plot-state", "data", allow_duplicate=True),
         Input({"type": "plots-close", "index": ALL}, "n_clicks_timestamp"),
         State({"type": "plots-close", "index": ALL}, "id"),
-        Input("dashboard-request", "data"),
         State("plots-case-data", "data"),
         State("plots-plot-order", "data"),
         State("plots-plot-state", "data"),
         State("plots-next-id", "data"),
         prevent_initial_call=True,
     )
-    def remove_plot(timestamps, ids, dashboard_request, case_data, plot_order, plot_state, next_id):
-        """Remove one native or typed-requested card through the shared service."""
-        case_data = resolve_case_data(case_data)
-        if (
-            isinstance(dashboard_request, dict)
-            and dashboard_request.get("tab") == "plots"
-            and dashboard_request.get("operation") == "remove"
-        ):
-            transition = plot_service.remove_plot_instance(
-                dashboard_request.get("plot_id"),
-                plot_order,
-                plot_state,
-                next_id,
-            )
-            return transition.plot_order, transition.plot_state
+    def remove_plot(timestamps, ids, case_data, plot_order, plot_state, next_id):
+        """Remove the card selected by its close button."""
         if not timestamps or not ids:
             return no_update, no_update
         indexed = [(ts, meta) for ts, meta in zip(timestamps, ids) if ts]

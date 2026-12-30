@@ -303,8 +303,10 @@
   }
 }
 
-#app-root.theme-dark .mlt-graph .main-svg {
-  background: var(--ui-surface) !important;
+/* Plotly stacks multiple SVGs over the curves, WebGL canvas and heatmaps.
+   Put the dark surface on the graph card, never on the interaction layers. */
+#app-root.theme-dark .mlt-graph .svg-container > .main-svg {
+  background: transparent !important;
 }
 #app-root.theme-dark .mlt-graph .plot .bg {
   fill: var(--ui-surface) !important;

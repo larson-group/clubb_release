@@ -59,9 +59,9 @@ def test_reuse_existing_dashboard_opens_registered_url(monkeypatch):
 
 def test_existing_dashboard_url_uses_registered_dashboard(monkeypatch):
     monkeypatch.setattr(
-        app.client,
-        "connect",
-        lambda: {"dashboard": {"status": "available", "port": 23407}},
+        app.dashboard_registry,
+        "dashboard_status",
+        lambda: {"status": "available", "port": 23407},
     )
 
     assert app._existing_dashboard_url("127.0.0.1") == "http://127.0.0.1:23407"
@@ -69,16 +69,16 @@ def test_existing_dashboard_url_uses_registered_dashboard(monkeypatch):
 
 def test_existing_dashboard_url_returns_none_without_live_registration(monkeypatch):
     monkeypatch.setattr(
-        app.client,
-        "connect",
-        lambda: {"dashboard": {"status": "unavailable"}},
+        app.dashboard_registry,
+        "dashboard_status",
+        lambda: {"status": "unavailable"},
     )
 
     assert app._existing_dashboard_url("127.0.0.1") is None
 
 
-def test_existing_dashboard_url_handles_broker_connection_failure(monkeypatch):
-    monkeypatch.setattr(app.client, "connect", lambda: (_ for _ in ()).throw(RuntimeError("offline")))
+def test_existing_dashboard_url_ignores_invalid_registrations(monkeypatch):
+    monkeypatch.setattr(app.dashboard_registry, "dashboard_status", lambda: {"status": "available", "port": "bad"})
 
     assert app._existing_dashboard_url("127.0.0.1") is None
 
@@ -113,7 +113,8 @@ def test_initial_dashboard_defers_discovery_and_scientific_controls(monkeypatch)
 
     assert "tutorial-start-equations" in payload
     assert "compile-env-select" not in payload
-    assert "compile-build-selector-anchor" in payload
+    assert "runner-options" in payload
+    assert "compile-build-selector-anchor" not in payload
     assert "run-selected-cases" not in payload
     assert "plots-case-data" not in payload
     assert "notes-adg1-gaussian-figure" not in payload
@@ -173,7 +174,7 @@ def test_browser_gate_loads_restored_page_once_and_requires_active_parent():
     lazy = LazyTabs("lessons", parent=("dashboard-tabs", "tutorial"))
     lazy.tab(value="equations", label="Equations", build=lambda: html.Div())
     lazy.register(dash)
-    top = LazyTabs("tabs", handoff_id="dashboard-request")
+    top = LazyTabs("tabs")
     top.tab(value="plots", label="Plots", build=lambda: html.Div())
     top.register(dash)
     script = "const window = {dash_clientside: {no_update: Symbol('no-update')}};\n"
@@ -188,8 +189,8 @@ def test_browser_gate_loads_restored_page_once_and_requires_active_parent():
         assert.equal(gate('equations', 'tutorial', true, true), noUpdate);
         assert.equal(gate('welcome', 'tutorial', false, null), noUpdate);
         const topGate = Object.values(window.dash_clientside._dashprivate_clientside_funcs)[1];
-        assert.equal(topGate('tutorial', null, false, null), noUpdate);
-        assert.equal(topGate('tutorial', {tab: 'plots', preserve_tab: true}, false, null), true);
-        assert.equal(topGate('tutorial', {tab: 'plots'}, false, true), noUpdate);
+        assert.equal(topGate('tutorial', false, null), noUpdate);
+        assert.equal(topGate('plots', false, null), true);
+        assert.equal(topGate('plots', false, true), noUpdate);
     """
     subprocess.run([node, "-e", script], check=True, capture_output=True, text=True)

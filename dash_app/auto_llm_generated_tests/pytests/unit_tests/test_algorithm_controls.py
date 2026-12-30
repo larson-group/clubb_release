@@ -9,7 +9,7 @@ from dash_app.tune_tab.algorithm_controls import (
     algorithm_summary, build_algorithm_controls, option_ids, option_values, options_from_values,
 )
 from dash_app.tune_tab.callbacks_display import register_display_callbacks
-from dash_app.tune_tab.callbacks_runs import agent_request_to_tune_controls
+from dash_app.tune_tab.callbacks_runs import request_to_tune_controls
 from dash_app.shared import actions
 
 
@@ -62,7 +62,7 @@ def test_saved_gradient_algorithm_hydrates_all_its_options():
     request = {'backend': 'jax', 'cases': ['bomex'], 'selected_fields': ['wp2'],
                'strategy': {'name': 'adam_gradient', 'options': {'max_updates': 4, 'beta1': .8}},
                'parameter_ranges': [{'name': 'C8', 'min': .2, 'max': .8}]}
-    controls = agent_request_to_tune_controls(request, {'bomex': {'clubb_fields': ['wp2']}})
+    controls = request_to_tune_controls(request, {'bomex': {'clubb_fields': ['wp2']}})
     assert controls['strategy'] == 'adam_gradient'
     options = options_from_values('adam_gradient', controls['strategy_options'])
     assert options['max_updates'] == 4 and options['beta1'] == .8

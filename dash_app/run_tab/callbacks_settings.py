@@ -780,14 +780,6 @@ def register_settings_callbacks(app):
         updated_max[row_pos] = derived_range.get("max", "")
         return updated_min, updated_max
 
-    @app.callback(
-        Output("run-batch-size", "disabled"),
-        Input({"type": "run-hr-param", "index": ALL}, "value"),
-    )
-    def sync_batch_size_disabled(multicol_param_values):
-        """Enable batch size only when a multicol parameter is selected."""
-        return not any(str(value or "").strip() for value in (multicol_param_values or []))
-
     app.clientside_callback(
         ClientsideFunction(
             namespace="runTab",

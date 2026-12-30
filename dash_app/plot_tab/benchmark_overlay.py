@@ -84,7 +84,7 @@ def resolve_enabled_sources(case_data, requested_sources=None, *, strict=False):
 
     ``None`` disables all benchmark overlays. Explicit selections are normalized,
     deduplicated, and limited to sources configured for this case. Files are
-    acquired separately before browser overlays read them. MCP requests use ``strict``
+    acquired separately before browser overlays read them. Explicit requests use ``strict``
     so an unconfigured source is rejected instead of being silently ignored;
     browser toggles use the permissive mode for the existing UI contract.
     """

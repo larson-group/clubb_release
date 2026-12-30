@@ -21,7 +21,7 @@ import psutil
 from dash_app.shared import dashboard_registry
 from dash_app.shared.activity import ACTIVE_JOB_STATES, broker_jobs, count_active_jobs
 from dash_app.shared.broker import connection_is_live, ensure_broker, reap_started_brokers, stop_broker
-from dash_app.shared.gateway import read_connection
+from dash_app.shared.gateway import broker_headers, read_connection
 from dash_app.shared.manager_lease import (
     HEARTBEAT_INTERVAL_SECONDS,
     MANAGER_LOCK_PATH,
@@ -111,8 +111,7 @@ def _post_broker_action(action: str, payload: dict[str, Any]) -> dict[str, Any]:
         data=json.dumps({"action": action, "payload": payload}).encode("utf-8"),
         headers={
             "Content-Type": "application/json",
-            "X-CLUBB-Agent-Token": str(connection["token"]),
-            "X-CLUBB-Dash-Internal": "1",
+            **broker_headers(connection),
         },
         method="POST",
     )
@@ -227,7 +226,6 @@ class DashboardManager:
         next_heartbeat = 0.0
         next_broker_attempt = 0.0
         next_dash_start = time.monotonic()
-        dash_started = 0.0
         unhealthy_since: float | None = None
         run_was_healthy = False
         outage_started: float | None = None
@@ -261,7 +259,6 @@ class DashboardManager:
                 if now >= next_dash_start:
                     try:
                         self.dash_proc = self._launch_dash()
-                        dash_started = now
                         unhealthy_since = now
                         run_was_healthy = False
                     except OSError as exc:

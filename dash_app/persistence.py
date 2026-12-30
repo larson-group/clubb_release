@@ -49,6 +49,8 @@ EXTRA_LOCAL_STORAGE_KEYS = (
     "plots-ui-right-width",
     "run-ui-right-width",
     "tune-ui-right-width",
+    "clubb.hosted.compute.cpu",
+    "clubb.hosted.compute.gpu",
 )
 
 
@@ -97,7 +99,9 @@ def enable_workspace_persistence(root: Component) -> Component:
         # Tune is workspace-backed, unlike the free-form Run/Plot surfaces.
         # Do not let Dash's automatic component persistence restore stale
         # values into a saved revision after its loader rebuilds the controls.
-        if component_id is not None and "persistence" in properties and not is_tune_control and not is_stats_draft and not is_case_draft:
+        is_compute_value = isinstance(component_id, str) and component_id in {"run-max-tasks", "run-batch-size"}
+        if (component_id is not None and "persistence" in properties and not is_tune_control
+                and not is_stats_draft and not is_case_draft and not is_compute_value):
             component.persistence = WORKSPACE_TOKEN
             if "persistence_type" in properties:
                 component.persistence_type = "local"
@@ -150,33 +154,7 @@ def workspace_toolbar() -> Component:
     )
 
 
-def mcp_endpoint_panel(details: dict[str, Any] | None) -> Component:
-    """Show the stable broker MCP URL and bearer token for manual setup."""
-    details = dict(details or {})
-    endpoint_url = str(details.get("endpoint_url") or "")
-    endpoint_token = str(details.get("endpoint_token") or "")
-    if endpoint_url and endpoint_token:
-        content = [
-            html.Div("Add this dashboard as a Streamable HTTP MCP server in the chat you want to use.", className="dashboard-mcp-endpoint-help"),
-            html.Label("Server URL", className="dashboard-mcp-endpoint-label"),
-            dcc.Input(id="dashboard-mcp-endpoint-url", value=endpoint_url, readOnly=True, className="dashboard-mcp-endpoint-field", type="text"),
-            html.Label("Bearer token", className="dashboard-mcp-endpoint-label"),
-            dcc.Input(id="dashboard-mcp-endpoint-token", value=endpoint_token, readOnly=True, className="dashboard-mcp-endpoint-field", type="text"),
-            html.Div(f"Instance: {details.get('instance_id', '')}", className="dashboard-mcp-endpoint-instance"),
-            html.Div("The endpoint is loopback-only and survives ordinary Dash restarts. Browser actions require one live dashboard; broker-owned jobs do not.", className="dashboard-mcp-endpoint-help"),
-        ]
-    else:
-        content = [
-            html.Div("The stable broker MCP endpoint will appear after the local broker migration is ready.", className="dashboard-mcp-endpoint-help")
-        ]
-    return html.Div(
-        [html.Div("MCP connection", className="dashboard-utility-section-title"), *content],
-        id="dashboard-mcp-endpoint",
-        className="dashboard-mcp-endpoint",
-    )
-
-
-def utility_drawer(endpoint_details: dict[str, Any] | None = None) -> Component:
+def utility_drawer() -> Component:
     """Return the compact bottom-left menu for global dashboard utilities.
 
     The workspace controls retain their existing component IDs and callbacks;
@@ -198,7 +176,6 @@ def utility_drawer(endpoint_details: dict[str, Any] | None = None) -> Component:
                 [
                     html.Div("Workspace", className="dashboard-utility-section-title"),
                     workspace_toolbar(),
-                    mcp_endpoint_panel(endpoint_details),
                     html.Button(
                         "Theme: Dark",
                         id="theme-toggle-button",

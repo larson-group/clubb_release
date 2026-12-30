@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 import time
 
-from dash import ALL, Input, Output, State, ctx, html, no_update
+from dash import ALL, Input, Output, State, ctx, no_update
 
 from .callbacks_settings import parameter_targets_by_row
 from .algorithm_controls import option_ids, option_values, options_from_values
@@ -130,40 +130,6 @@ def _case_configs_from_rows(
             }
         )
     return configs
-
-
-def format_tuning_error(status, active_job):
-    """Render a tuning failure with enough context to diagnose without opening JSON."""
-    error_message = str((status or {}).get("error_message") or "Unknown tuning error.")
-    log_path = (active_job or {}).get("log_path") or (status or {}).get("log_path")
-    visible_lines = error_message.splitlines()[:80]
-    if len(error_message.splitlines()) > len(visible_lines):
-        visible_lines.append("... truncated in UI; see worker.log for the full traceback ...")
-
-    children = [
-        html.Div("Tuning job failed.", style={"fontWeight": "700", "marginBottom": "6px"}),
-        html.Pre(
-            "\n".join(visible_lines),
-            style={
-                "whiteSpace": "pre-wrap",
-                "maxHeight": "360px",
-                "overflowY": "auto",
-                "padding": "8px",
-                "border": "1px solid #fca5a5",
-                "borderRadius": "4px",
-                "backgroundColor": "#fff1f2",
-                "color": "#7f1d1d",
-            },
-        ),
-    ]
-    if log_path:
-        children.append(
-            html.Div(
-                f"Worker log: {log_path}",
-                style={"marginTop": "6px", "fontFamily": "monospace", "fontSize": "12px"},
-            )
-        )
-    return html.Div(children)
 
 
 def build_validation_message(
@@ -422,8 +388,8 @@ def build_request_payload(
     return request
 
 
-def agent_request_to_tune_controls(request, case_data):
-    """Translate a canonical agent request into the native Tune form controls.
+def request_to_tune_controls(request, case_data):
+    """Translate a saved worker request into the native Tune form controls.
 
     The worker request is the source of truth.  Rendering it through the same
     row builders used by the manual UI keeps the displayed ranges and case
@@ -617,7 +583,7 @@ def register_run_callbacks(app):
             preset_name = str(selection.get("preset") or "").strip()
             if preset_name:
                 try:
-                    controls = agent_request_to_tune_controls(apply_preset({"preset": preset_name}), case_data or {})
+                    controls = request_to_tune_controls(apply_preset({"preset": preset_name}), case_data or {})
                 except (OSError, TypeError, ValueError) as exc:
                     return _unchanged_workspace_outputs(f"Could not apply Tune preset: {exc}")
                 case_options = [{"label": name, "value": name} for name in sorted((case_data or {}).keys())]
@@ -676,9 +642,9 @@ def register_run_callbacks(app):
         )
         job["broker_managed"] = True
         try:
-            controls = agent_request_to_tune_controls(request, case_data or {})
+            controls = request_to_tune_controls(request, case_data or {})
         except (OSError, TypeError, ValueError) as exc:
-            return _unchanged_workspace_outputs(f"Could not display agent tuning request: {exc}")
+            return _unchanged_workspace_outputs(f"Could not display saved tuning request: {exc}")
         case_names = [row["case_name"] for row in controls["case_rows"]]
         case_options = [
             {"label": name, "value": name}
@@ -1048,7 +1014,6 @@ def register_run_callbacks(app):
         Output("tune-best-results-by-case", "data", allow_duplicate=True),
         Output("tune-active-job", "data", allow_duplicate=True),
         Output("tune-interval", "disabled", allow_duplicate=True),
-        Output("tune-runtime-error", "children", allow_duplicate=True),
         Input("tune-interval", "n_intervals"),
         Input("dashboard-tabs", "value"),
         State("tune-active-job", "data"),
@@ -1058,9 +1023,9 @@ def register_run_callbacks(app):
     def poll_tuning_status(_tick, tab, active_job, displayed_status):
         """Poll the worker status file and retire finished jobs."""
         if tab != "tune":
-            return (no_update,) * 7
+            return (no_update,) * 6
         if not active_job:
-            return no_update, no_update, no_update, no_update, no_update, True, no_update
+            return no_update, no_update, no_update, no_update, no_update, True
 
         # A broker-managed job is leased by its detached broker.  Keeping the
         # old in-process heartbeat here would make two controllers update the
@@ -1085,8 +1050,7 @@ def register_run_callbacks(app):
             # Its old stopped status is valid until the child imports and
             # writes initializing/running, so do not discard the live browser
             # handoff during that short window.
-            return displayed_status, [], [], {}, active_job, False, ""
-        validation_message = ""
+            return displayed_status, [], [], {}, active_job, False
         active_job_out = active_job
         interval_disabled = False
 
@@ -1095,10 +1059,10 @@ def register_run_callbacks(app):
             clear_finished_job(active_job)
             active_job_out = {}
             interval_disabled = True
-            if state == "error":
-                validation_message = format_tuning_error(status, active_job)
+            if state == "error" and active_job.get("log_path"):
+                status = {**status, "log_path": active_job["log_path"]}
 
-        return status, top_results, best_results, best_results_by_case, active_job_out, interval_disabled, validation_message
+        return status, top_results, best_results, best_results_by_case, active_job_out, interval_disabled
 
     @app.callback(
         Output("tune-loss-runs", "data", allow_duplicate=True),

@@ -1,10 +1,13 @@
-"""Broker-owned liveness registry for the one current Dash browser."""
+"""File-locked liveness registry for the current checkout server."""
 
 from __future__ import annotations
 
 import json
+import os
+import threading
 import time
 import uuid
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -137,3 +140,45 @@ def reconcile_dashboard() -> dict[str, Any]:
             except FileNotFoundError:
                 pass
     return dashboard_status()
+
+
+HEARTBEAT_INTERVAL_SECONDS = 1.5
+
+
+@dataclass
+class DashboardRegistration:
+    """Keep this server registered until its process exits or shuts down."""
+
+    pid: int
+    started_at: float
+    port: int
+    _stop_event: threading.Event = field(default_factory=threading.Event, repr=False)
+    _thread: threading.Thread | None = field(default=None, repr=False)
+
+    @classmethod
+    def register(cls, *, port: int) -> "DashboardRegistration":
+        """Claim the checkout before starting the heartbeat thread."""
+        pid = os.getpid()
+        started_at = psutil.Process(pid).create_time()
+        register_dashboard(pid=pid, started_at=started_at, port=port)
+        handle = cls(pid=pid, started_at=started_at, port=int(port))
+        handle._thread = threading.Thread(target=handle._heartbeat_loop, name="clubb-dashboard-heartbeat", daemon=True)
+        handle._thread.start()
+        return handle
+
+    def _heartbeat_loop(self) -> None:
+        while not self._stop_event.wait(HEARTBEAT_INTERVAL_SECONDS):
+            try:
+                heartbeat_dashboard(pid=self.pid, started_at=self.started_at)
+            except (OSError, RuntimeError, ValueError):
+                continue
+
+    def stop(self) -> None:
+        """Release only the current process registration, even at interpreter exit."""
+        if self._stop_event.is_set():
+            return
+        self._stop_event.set()
+        try:
+            unregister_dashboard(pid=self.pid, started_at=self.started_at)
+        except (OSError, RuntimeError, ValueError):
+            pass

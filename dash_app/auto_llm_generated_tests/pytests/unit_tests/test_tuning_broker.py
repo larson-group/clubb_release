@@ -3,10 +3,10 @@
 from pathlib import Path
 
 from dash_app.shared import actions, activity
-from dash_app.tune_tab.callbacks_runs import agent_request_to_tune_controls
+from dash_app.tune_tab.callbacks_runs import request_to_tune_controls
 
 
-def test_agent_tuning_launches_a_canonical_visible_request(tmp_path, monkeypatch):
+def test_broker_tuning_launches_a_canonical_visible_request(tmp_path, monkeypatch):
     """The action validates a small request before any background worker starts."""
     monkeypatch.setattr(activity, "ACTIVITY_PATH", Path(tmp_path) / "activity.json")
     monkeypatch.setattr(activity, "LOCK_PATH", Path(tmp_path) / "activity.lock")
@@ -56,11 +56,11 @@ def test_agent_tuning_launches_a_canonical_visible_request(tmp_path, monkeypatch
     assert result["request"]["strategy"] == {"name": "random", "options": {"max_samples": 2}}
     assert result["request"]["case_configs"][0]["time_average_range"] == [41400, 45000]
     snapshot = activity.read_activity()
-    assert snapshot["ui_request"]["type"] == "tune"
-    assert snapshot["ui_request"]["request"] == result["request"]
+    assert "ui_request" not in snapshot
+    assert snapshot["jobs"]["tune"]["request"] == result["request"]
 
 
-def test_agent_can_launch_a_windowed_loss_run_from_the_broker_leaderboard(tmp_path, monkeypatch):
+def test_broker_can_launch_a_windowed_loss_run_from_the_broker_leaderboard(tmp_path, monkeypatch):
     monkeypatch.setattr(activity, "ACTIVITY_PATH", Path(tmp_path) / "activity.json")
     monkeypatch.setattr(activity, "LOCK_PATH", Path(tmp_path) / "activity.lock")
     activity.reset_activity()
@@ -100,7 +100,7 @@ def test_agent_can_launch_a_windowed_loss_run_from_the_broker_leaderboard(tmp_pa
     assert captured["run_mode"] == "window"
 
 
-def test_agent_windowed_loss_run_keeps_every_selected_case(tmp_path, monkeypatch):
+def test_broker_windowed_loss_run_keeps_every_selected_case(tmp_path, monkeypatch):
     """A multi-case leaderboard replay is not silently reduced to its first case."""
     monkeypatch.setattr(activity, "ACTIVITY_PATH", Path(tmp_path) / "activity.json")
     monkeypatch.setattr(activity, "LOCK_PATH", Path(tmp_path) / "activity.lock")
@@ -135,7 +135,7 @@ def test_agent_windowed_loss_run_keeps_every_selected_case(tmp_path, monkeypatch
     assert captured["run_mode"] == "window"
 
 
-def test_agent_request_is_rendered_as_native_tune_controls(monkeypatch):
+def test_broker_request_is_rendered_as_native_tune_controls(monkeypatch):
     """Exact agent ranges and windows populate the normal editable Tune widgets."""
     # The helper resolves discovery through its own module namespace.
     from dash_app.tune_tab import callbacks_runs
@@ -143,7 +143,7 @@ def test_agent_request_is_rendered_as_native_tune_controls(monkeypatch):
     monkeypatch.setattr(callbacks_runs, "load_tunable_names", lambda _config: ["C4"])
     monkeypatch.setattr(callbacks_runs, "load_tunable_default_ranges", lambda _config: {"C4": {"min": "0.5", "max": "2"}})
     monkeypatch.setattr(callbacks_runs, "available_fields_for_cases", lambda _cases, _data: ["wp3"])
-    controls = agent_request_to_tune_controls(
+    controls = request_to_tune_controls(
         {
             "config": "default",
             "case_configs": [
@@ -178,7 +178,7 @@ def test_stale_agent_parameter_name_is_migrated_using_current_config(monkeypatch
     monkeypatch.setattr(callbacks_runs, "load_tunable_names", lambda _config: ["C_uu_shr"])
     monkeypatch.setattr(callbacks_runs, "load_tunable_default_ranges", lambda _config: {})
     monkeypatch.setattr(callbacks_runs, "available_fields_for_cases", lambda _cases, _data: [])
-    controls = agent_request_to_tune_controls(
+    controls = request_to_tune_controls(
         {
             "config": "default",
             "parameter_ranges": [{"name": "C_uu_shr", "min": 0.1, "max": 0.9}],

@@ -3,7 +3,6 @@
 from dash import dcc, html
 
 from dash_app.persistence import WORKSPACE_TOKEN
-from dash_app.compile_tab.build_selector import build_selector_trigger
 from dash_app.shared.components import styled_dropdown
 
 from .state import MAX_RUN_PROCS
@@ -296,7 +295,7 @@ def build_optional_args_section():
                         style={"width": "200px"},
                     ),
                     html.Span(
-                        id="run-output-dir-warning",
+                        id="run-output-dir-warning", hidden=True,
                         className="run-output-dir-warning run-output-dir-warning--hidden",
                     ),
                 ],
@@ -419,27 +418,6 @@ def build_multicol_section(tunable_names, rows=None):
     ]
 
 
-def build_run_limit_control(label, control_id, value, disabled=False, title=None):
-    """Render one compact numeric run-limit control."""
-    return html.Div(
-        [
-            html.Label(label, htmlFor=control_id, className="run-limit-label"),
-            dcc.Input(
-                id=control_id,
-                type="text",
-                value=str(value),
-                debounce=True,
-                persistence=WORKSPACE_TOKEN,
-                persistence_type="local",
-                disabled=disabled,
-                className="clubb-input run-limit-input",
-            ),
-        ],
-        className="run-limit-control",
-        title=title,
-    )
-
-
 def build_run_action_section():
     """Render the primary run/cancel/clear action buttons."""
     return html.Div(
@@ -453,20 +431,16 @@ def build_run_action_section():
             ),
             html.Div(
                 [
-                    build_selector_trigger("run-selected-build-badge"),
                     html.Button("Run selected", id="run-button", n_clicks=0, className="run-button-run-selected", style=run_action_button_style("#111827")),
                     html.Button("Cancel runs", id="run-cancel", n_clicks=0, disabled=False, style=run_action_button_style("#b91c1c")),
                     html.Button("Clear", id="run-clear", n_clicks=0, style=run_action_button_style("#374151")),
                 ],
                 className="run-primary-actions",
             ),
-            html.Div(
-                [
-                    build_run_limit_control("Workers", "run-max-tasks", MAX_RUN_PROCS),
-                    build_run_limit_control("Batch size", "run-batch-size", 8, disabled=True, title="Used only for multicol runs."),
-                ],
-                className="run-limit-panel",
-            ),
+            html.Div([
+                dcc.Input(id="run-max-tasks", value=str(MAX_RUN_PROCS)),
+                dcc.Input(id="run-batch-size", value="8"),
+            ], hidden=True),
         ],
         className="run-action-bar",
     )
@@ -962,7 +936,7 @@ def build_layout(initial_data):
                 style={"paddingLeft": "16px", "paddingRight": "16px"},
             ),
         ],
-        id="run-tab-layout",
+        id="run-tab-layout", **{"data-sidebar": "true"},
         className="run-tab-layout",
         style={"display": "grid", "gridTemplateColumns": f"minmax(0,1fr) 8px {initial_data['right_pane_width_px']}px", "gap": "16px", "padding": "10px"},
     )

@@ -5,7 +5,6 @@ from __future__ import annotations
 from dash import dcc, html
 
 from dash_app.shared.components import styled_dropdown
-from dash_app.compile_tab.build_selector import build_selector_trigger
 
 from .figures import METRICS, X_AXES, empty_profile_figure
 from .library import profile_option
@@ -440,10 +439,9 @@ def _benchmark_controls(initial_state: dict[str, object]):
                     ),
                     _benchmark_group(
                         "04",
-                        "Choose compiler & run",
-                        "Select the CLUBB build, then launch or stop the timing sweep.",
+                        "Run benchmark",
+                        "Launch or stop the timing sweep with the runner selected in the sidebar.",
                         [
-                            build_selector_trigger("profile-selected-build-badge"),
                             html.Div(
                                 [
                                     html.Button(

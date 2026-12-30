@@ -2,7 +2,7 @@
 
 from dash import dcc, html
 
-from dash_app.persistence import WORKSPACE_TOKEN, enable_workspace_persistence, mcp_endpoint_panel
+from dash_app.persistence import WORKSPACE_TOKEN, enable_workspace_persistence
 
 
 def test_tune_form_values_are_not_browser_persisted():
@@ -52,16 +52,3 @@ def test_stats_search_is_an_ephemeral_filter():
     search, selection = root.children
     assert getattr(search, "persistence", None) is None
     assert selection.storage_type == "local"
-
-
-def test_mcp_endpoint_panel_exposes_manual_url_and_bearer_token():
-    panel = mcp_endpoint_panel(
-        {
-            "instance_id": "a" * 32,
-            "endpoint_url": "http://127.0.0.1:41236/mcp",
-            "endpoint_token": "endpoint-secret",
-        }
-    )
-    fields = {child.id: child.value for child in panel.children if getattr(child, "id", None)}
-    assert fields["dashboard-mcp-endpoint-url"] == "http://127.0.0.1:41236/mcp"
-    assert fields["dashboard-mcp-endpoint-token"] == "endpoint-secret"

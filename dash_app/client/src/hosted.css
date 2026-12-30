@@ -1,0 +1,329 @@
+.run-console-panel .run-console {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 360px;
+}
+#run-output-dir-warning:not(:empty),
+#plots-load-status:not(:empty),
+.run-console-error {
+  color: #f59e0b;
+  display: block;
+}
+#app-root.theme-light #run-output-dir-warning:not(:empty) {
+  color: #9a3412;
+}
+#plots-pyplotgen-help-modal .shared-notecard-panel {
+  max-height: 82vh;
+  overflow: auto;
+}
+@media (max-width: 760px) {
+  #run-tab-layout,
+  #plots-tab-layout,
+  #compile-tab-layout {
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: stretch !important;
+  }
+  #run-tab-layout > div,
+  #plots-tab-layout > div,
+  #compile-tab-layout > div {
+    max-width: 100% !important;
+    min-width: 0 !important;
+    box-sizing: border-box;
+  }
+  #run-pane-divider,
+  #plots-pane-divider {
+    display: none;
+  }
+  #plots-plot-container {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+  .plots-card {
+    grid-column: 1 !important;
+    min-width: 0 !important;
+  }
+  .run-case-editor-panel,
+  .run-stats-editor-panel {
+    max-width: 97vw;
+  }
+  .run-stats-editor-body {
+    grid-template-columns: 1fr;
+    overflow: auto;
+  }
+}
+
+@media (max-width: 760px) {
+  .plots-output-benchmark-row {
+    padding: 0 !important;
+  }
+  .plots-output-chooser {
+    width: 100%;
+    flex-basis: 100%;
+  }
+  .plots-output-chooser-toolbar {
+    font-size: 11px;
+  }
+}
+/* Keep PyPlotGen clear of the case controls with the sidebar open.
+   The first cell needs the chooser, benchmarks, gallery and both dividers. */
+@media (min-width: 1151px) and (max-width: 1180px) {
+  .plots-output-benchmark-divider {
+    margin: 0 10px;
+  }
+}
+@media (min-width: 1401px) {
+  .plots-directory-case-selector {
+    grid-template-columns: minmax(875px, 1.8fr) 1px minmax(180px, 1fr);
+  }
+}
+@media (min-width: 1660px) {
+  .plots-directory-case-selector {
+    grid-template-columns: minmax(1000px, 1.8fr) 1px minmax(240px, 1fr);
+  }
+}
+.plots-benchmark-column {
+  min-width: 132px;
+}
+.plots-output-benchmark-row {
+  min-width: 0;
+  box-sizing: border-box;
+}
+.plots-output-chooser {
+  min-width: min(405px, 100%);
+  max-width: 100%;
+}
+
+@media (max-width: 760px) {
+  .run-progress-track {
+    width: min(30vw, 120px);
+  }
+  .run-command-row,
+  .run-console-summary {
+    flex-wrap: wrap;
+  }
+  .run-command-text {
+    max-width: 100%;
+  }
+  .run-console-panel {
+    min-width: 0;
+  }
+}
+
+#app-root .misc-tab-root {
+  font-family: var(--ui);
+}
+#app-root .mlt-page {
+  min-width: 0;
+}
+#app-root .mlt-workspace {
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr) 1px clamp(320px, 24vw, 382px);
+}
+.mlt-main-pane {
+  container-type: inline-size;
+}
+.mlt-hero h1 {
+  font-size: clamp(1.6rem, 4cqi, 2.4rem);
+}
+.mlt-hero p {
+  font-size: 0.925rem;
+}
+.mlt-right-pane {
+  height: calc(100dvh - 24px);
+  min-height: 0;
+  padding: 16px;
+}
+.mlt-control,
+.mlt-time-slider {
+  border-radius: 6px;
+  padding: 5px 7px;
+}
+.mlt-control input[type='number'] {
+  max-width: 100%;
+}
+.mlt-time-slider {
+  padding-bottom: 18px;
+}
+#app-root .mlt-right-pane .rc-slider-mark-text {
+  white-space: pre;
+  font-size: 11px;
+  line-height: 1.25;
+  text-align: center;
+}
+.mlt-metric-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 9px;
+}
+.mlt-metric-card {
+  padding: 12px;
+  overflow-wrap: anywhere;
+}
+.mlt-metric-value {
+  font-size: 1.12rem;
+  text-wrap: balance;
+}
+.mlt-metric-label {
+  font-size: 0.69rem;
+}
+.mlt-spaghetti-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.mlt-parcel-state-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.mlt-main-pane .mlt-graph {
+  min-width: 0;
+  overflow-x: auto;
+}
+.mlt-graph > .js-plotly-plot {
+  min-width: 420px;
+}
+.mlt-main-pane > .mlt-graph > .js-plotly-plot {
+  min-width: 780px;
+}
+@container (max-width: 855px) {
+  .mlt-spaghetti-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@container (max-width: 1289px) {
+  .mlt-parcel-state-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@container (max-width: 745px) {
+  .mlt-metric-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container (max-width: 340px) {
+  .mlt-metric-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.mlt-notice {
+  grid-column: 1 / -1;
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-border);
+  border-left: 3px solid var(--ui-accent);
+  color: var(--ui-text);
+  border-radius: 8px;
+  padding: 14px 16px;
+  font-size: 0.9rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.mlt-notice button {
+  color: var(--ui-text);
+  font: inherit;
+  font-weight: 600;
+  background: var(--ui-accent-soft);
+  border: 1px solid var(--ui-accent-border);
+  border-radius: 6px;
+  padding: 6px 10px;
+  margin: 12px 8px 0 0;
+  cursor: pointer;
+}
+.mlt-notice button:hover {
+  border-color: var(--ui-accent);
+}
+.mlt-main-pane > .mlt-metric-grid:has(.mlt-notice, .mlt-error) ~ * {
+  display: none;
+}
+.mlt-main-pane .mlt-error {
+  grid-column: 1/-1;
+}
+/* Account for the extra dashboard rail before squeezing the plots. */
+@media (max-width: 1740px) {
+  #app-root .misc-directory-header {
+    position: static;
+    width: auto;
+    padding: 10px 18px 0;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    flex-wrap: wrap;
+  }
+  #app-root .misc-directory-header h2 {
+    font-size: 1.15rem;
+    margin: 0;
+  }
+  #app-root .misc-tabs-shell {
+    flex-direction: column;
+    min-height: 0;
+  }
+  #app-root .misc-directory {
+    flex: 0 0 auto !important;
+    width: 100% !important;
+    min-width: 0 !important;
+    padding: 9px 16px;
+    flex-direction: row !important;
+    overflow-x: auto;
+    border-right: 0 !important;
+    border-bottom: 1px solid var(--notes-border) !important;
+  }
+  #app-root .misc-directory :is(.misc-directory-card, .misc-directory-card-selected) {
+    width: auto !important;
+    min-width: max-content !important;
+    min-height: 0;
+    padding: 8px 12px !important;
+    font-size: 0.85rem;
+    font-weight: 600;
+  }
+}
+@media (max-width: 1120px) {
+  #app-root .mlt-workspace {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .mlt-pane-divider {
+    display: none;
+  }
+  .mlt-right-pane {
+    grid-row: 1;
+    position: static;
+    height: auto;
+    overflow: visible;
+  }
+  .mlt-main-pane {
+    grid-row: 2;
+  }
+  #app-root .mlt-page {
+    padding: 12px;
+  }
+}
+@media (max-width: 690px) {
+  #app-root .misc-directory-header {
+    display: none;
+  }
+  #app-root .misc-directory {
+    display: grid !important;
+    grid-template-columns: 1fr 1.14fr 0.78fr;
+    padding: 8px;
+    gap: 5px;
+  }
+  #app-root .misc-directory :is(.misc-directory-card, .misc-directory-card-selected) {
+    min-width: 0 !important;
+    padding: 8px 6px !important;
+    font-size: 0.75rem;
+    line-height: 1.25;
+    text-align: center !important;
+    text-wrap: balance;
+  }
+}
+
+/* The label disappears with its handle when the user leaves Plots. */
+#plots-tab-layout .plots-slider-block [role='slider'][aria-valuetext]::after {
+  content: attr(aria-valuetext);
+  position: absolute;
+  left: 50%;
+  top: 18px;
+  transform: translateX(-50%);
+  padding: 3px 6px;
+  border-radius: 4px;
+  background: #334155;
+  color: #fff;
+  font-size: 12px;
+  line-height: 16px;
+  white-space: nowrap;
+  pointer-events: none;
+}

@@ -17,11 +17,10 @@ from dash_app.persistence import enable_workspace_persistence
 
 
 class LazyTabs:
-    def __init__(self, navigation_id, *, parent=None, groups=(), handoff_id=None):
+    def __init__(self, navigation_id, *, parent=None, groups=()):
         self.navigation_id = navigation_id
         self.parent = parent
         self.groups = groups
-        self.handoff_id = handoff_id
         self.pages = {}
 
     def tab(self, *, value, label, build, **props):
@@ -53,18 +52,14 @@ class LazyTabs:
             if self.parent:
                 inputs.append(Input(self.parent[0], "value"))
                 arguments.append("parent")
-            if self.handoff_id:
-                inputs.append(Input(self.handoff_id, "data"))
-                arguments.append("handoff")
             arguments.extend(["loaded", "requested"])
             active_parent = f"parent === {json.dumps(self.parent[1])}" if self.parent else "true"
-            handoff = " || pages.includes((handoff || {}).tab)" if self.handoff_id else ""
             # Gate in the browser: unvisited pages make no HTTP requests, and
             # rapid navigation cannot discard another page's in-flight load.
             app.clientside_callback(
                 f"""function({', '.join(arguments)}) {{
                     const pages = {json.dumps(list(group))};
-                    const active = (pages.includes(value) && {active_parent}){handoff};
+                    const active = (pages.includes(value) && {active_parent});
                     return active && !loaded && !requested ? true : window.dash_clientside.no_update;
                 }}""",
                 Output(request_id, "data"), *inputs,

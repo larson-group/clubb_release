@@ -56,7 +56,7 @@
         else if (task === "catalog") set("plots-catalog-status", "children", text);
         else if (task === "pyplotgen_help") set("plots-pyplotgen-help-status", "children", text);
         else if (task.startsWith("runner_")) {
-            taskMessages.set(task, text ? (error ? text : "Checking runners…") : "");
+            taskMessages.set(task, error ? text : "");
             set("runner-loading", "children", [...taskMessages].filter(([key]) => key.startsWith("runner_")).map(([, value]) => value).filter(Boolean).join(" "));
         }
         else if (task.startsWith("tune_")) {
@@ -238,8 +238,6 @@
             // Mounting/rebuilding case buttons emits zero-click events.
             if (context.triggered_id && typeof context.triggered_id === "object" &&
                 !(Number((context.triggered || [])[0]?.value) > 0)) return unchanged();
-            if (context.triggered_id === "dashboard-request" &&
-                (!args[2] || args[2].tab !== "plots" || !["set_view", "add_budget"].includes(args[2].operation))) return unchanged();
             invalidateSelection();
         }
         if ((graph || benchmark) && awaitingCase) {

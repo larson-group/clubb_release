@@ -1,4 +1,4 @@
-from dash_app.agent_integration.handoff import dashboard_tab_labels
+from dash_app.shared.job_activity import dashboard_tab_labels
 
 
 def test_tab_labels_describe_work_in_each_broker_launching_tab():

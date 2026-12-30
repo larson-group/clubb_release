@@ -33,12 +33,12 @@ def test_tutorial_layout_has_vertical_welcome_equations_and_adg1_pages():
     assert any(getattr(component, "id", None) == "notes-adg1-gaussian-figure" for component in _walk(layout))
 
 
-def test_tutorial_tab_registers_navigation_and_adg1_callbacks():
+def test_tutorial_uses_client_navigation_and_server_adg1_callbacks():
     app = Dash(__name__, suppress_callback_exceptions=True)
     tutorial = build_tab(app)
     app.layout = tutorial
     app._setup_server()
     assert tutorial.label == "Tutorial"
     outputs = " ".join(app.callback_map)
-    assert "tutorial-pages" in outputs
+    assert "tutorial-pages" not in outputs
     assert "notes-adg1-gaussian-figure" in outputs

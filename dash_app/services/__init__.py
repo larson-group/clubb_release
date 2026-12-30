@@ -1,4 +1,4 @@
-"""CLUBB services used by Dash callbacks, MCP tools and numerical workers.
+"""CLUBB services used by Dash callbacks and numerical workers.
 
 Public request and job types load on demand so importing a numerical service
 in a model worker does not load dashboard dependencies.
@@ -8,16 +8,12 @@ from importlib import import_module
 
 __all__ = [
     "ArtifactStore",
-    "CompileRequest",
     "JobStore",
-    "LeaderboardRerunRequest",
     "ParameterRange",
-    "ProfileArtifactRequest",
     "ScmRunBatchRequest",
     "ScmRunOptions",
     "ScmRunRequest",
     "SubmissionConflict",
-    "TimeWindow",
     "TuneCaseRequest",
     "TuneRequest",
 ]

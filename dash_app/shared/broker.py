@@ -5,7 +5,6 @@ Dash is intentionally not a process supervisor.  This broker owns the local
 gateway, activity stream, action watchers, and tuner keepalive loop.  The Dash
 process can therefore reload or crash during development; when it returns, its
 tabs read the same durable snapshot and re-adopt the jobs.
-Agent adapters are clients of this service, not its owner.
 """
 
 from __future__ import annotations
@@ -29,12 +28,8 @@ from werkzeug.serving import make_server
 
 from .activity import REPO_ROOT, broker_jobs, count_active_jobs, publish_event, set_broker_metadata, update_broker_job
 from . import dashboard_registry
-from dash_app.agent_integration.broker_endpoint import (
-    process_started_at as broker_process_started_at,
-    start_broker_endpoint,
-    stop_broker_endpoint,
-)
-from .gateway import API_PREFIX, BROKER_LOCK_PATH, BROKER_LOG_PATH, CONNECTION_PATH, install_gateway_routes, read_connection, update_connection_endpoint, update_connection_logs, write_connection
+import psutil
+from .gateway import broker_headers, API_PREFIX, BROKER_LOCK_PATH, BROKER_LOG_PATH, CONNECTION_PATH, install_gateway_routes, read_connection, update_connection_logs, write_connection
 from .broker_protocol import BROKER_PROTOCOL_VERSION
 from .provenance import runtime_source_fingerprint
 from .manager_lease import LEASE_TIMEOUT_SECONDS, MANAGER_REQUIRED_ENV, manager_lease_is_live
@@ -51,7 +46,7 @@ def connection_is_live(connection: dict[str, Any], *, timeout: float = 0.5) -> b
     try:
         request = Request(
             str(connection["url"]).rstrip("/") + "/status",
-            headers={"X-CLUBB-Agent-Token": str(connection["token"])},
+            headers=broker_headers(connection),
             method="GET",
         )
         with urlopen(request, timeout=timeout) as response:  # nosec B310: mode-0600 loopback record
@@ -90,14 +85,9 @@ def _warn_stale_runtime(connection: dict[str, Any], expected_fingerprint: str) -
     print(
         "CLUBB Dash runtime broker code is stale; preserving it because it owns active work "
         f"(actual={actual[:12]}, expected={expected_fingerprint[:12]}). "
-        "Restart Dash after the work finishes to replace the broker and MCP endpoint.",
+        "Restart Dash after the work finishes to replace the broker.",
         file=sys.stderr,
     )
-
-
-def _stable_endpoint_is_published(connection: dict[str, Any] | None) -> bool:
-    endpoint = dict((connection or {}).get("mcp_endpoint") or {})
-    return bool(endpoint.get("endpoint_url") and endpoint.get("endpoint_token") and endpoint.get("instance_id"))
 
 
 def _broker_has_active_work(connection: dict[str, Any]) -> bool:
@@ -105,7 +95,7 @@ def _broker_has_active_work(connection: dict[str, Any]) -> bool:
     try:
         request = Request(
             str(connection["url"]).rstrip("/") + "/status",
-            headers={"X-CLUBB-Agent-Token": str(connection["token"])},
+            headers=broker_headers(connection),
             method="GET",
         )
         with urlopen(request, timeout=0.75) as response:  # nosec B310: local private connection record
@@ -148,7 +138,7 @@ def _start_broker_process() -> None:
     BROKER_LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
     with BROKER_LOG_PATH.open("a", encoding="utf-8") as log_file:
         os.chmod(BROKER_LOG_PATH, 0o600)
-        process = subprocess.Popen(  # noqa: S603 - fixed module command, never agent-provided text
+        process = subprocess.Popen(  # noqa: S603 - fixed module command
             command,
             cwd=str(REPO_ROOT),
             stdin=subprocess.DEVNULL,
@@ -187,14 +177,6 @@ def ensure_broker(
     existing = _existing_live_connection()
     stale = existing is not None and _connection_is_stale(existing, expected_fingerprint)
     if existing is not None and _connection_is_compatible(existing) and not stale:
-        if _stable_endpoint_is_published(existing):
-            return CONNECTION_PATH
-        deadline = time.monotonic() + max(0.5, float(timeout))
-        while time.monotonic() < deadline:
-            ready = _existing_live_connection()
-            if ready is not None and _connection_is_compatible(ready) and not _connection_is_stale(ready, expected_fingerprint) and _stable_endpoint_is_published(ready):
-                return CONNECTION_PATH
-            time.sleep(0.1)
         return CONNECTION_PATH
 
     BROKER_LOCK_PATH.parent.mkdir(parents=True, exist_ok=True)
@@ -205,14 +187,6 @@ def ensure_broker(
             existing = _existing_live_connection()
             stale = existing is not None and _connection_is_stale(existing, expected_fingerprint)
             if existing is not None and _connection_is_compatible(existing) and not stale:
-                if _stable_endpoint_is_published(existing):
-                    return CONNECTION_PATH
-                deadline = time.monotonic() + max(0.5, float(timeout))
-                while time.monotonic() < deadline:
-                    ready = _existing_live_connection()
-                    if ready is not None and _connection_is_compatible(ready) and not _connection_is_stale(ready, expected_fingerprint) and _stable_endpoint_is_published(ready):
-                        return CONNECTION_PATH
-                    time.sleep(0.1)
                 return CONNECTION_PATH
 
             stale = existing is not None and (
@@ -251,7 +225,7 @@ def ensure_broker(
             deadline = time.monotonic() + max(0.5, float(timeout))
             while time.monotonic() < deadline:
                 ready = _existing_live_connection()
-                if ready is not None and _stable_endpoint_is_published(ready):
+                if ready is not None and _connection_is_compatible(ready):
                     return CONNECTION_PATH
                 time.sleep(0.1)
         finally:
@@ -424,11 +398,7 @@ def serve() -> None:
         # Ctrl-C belongs to the foreground manager, which performs the ordered
         # Dash -> workers -> broker shutdown. The broker waits for that request.
         previous_sigint = signal.signal(signal.SIGINT, signal.SIG_IGN)
-    # The stable MCP endpoint validates this timestamp against the broker's
-    # actual OS process creation time.  ``time.time()`` here would measure how
-    # long imports/socket setup took and can fail that identity check on slower
-    # macOS starts.
-    broker_started_at = broker_process_started_at(os.getpid())
+    broker_started_at = psutil.Process().create_time()
     connection = write_connection(
         server.server_port,
         pid=os.getpid(),
@@ -455,22 +425,12 @@ def serve() -> None:
         )
         lease_thread.start()
     try:
-        endpoint = start_broker_endpoint(
-            connection,
-            owner_pid=os.getpid(),
-            owner_started_at=broker_started_at,
-        )
-        update_connection_endpoint(endpoint)
-        log_paths = {"broker": str(BROKER_LOG_PATH)}
-        if endpoint.get("endpoint_log_path"):
-            log_paths["endpoint"] = str(endpoint["endpoint_log_path"])
-        update_connection_logs(log_paths)
+        update_connection_logs({"broker": str(BROKER_LOG_PATH)})
         server_thread.join()
     finally:
         stop_event.set()
         from dash_app.plot_tab.tasks import close_workers
         close_workers()
-        stop_broker_endpoint()
         server.shutdown()
         signal.signal(signal.SIGTERM, previous_sigterm)
         if previous_sigint is not None:

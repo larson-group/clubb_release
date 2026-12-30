@@ -1077,7 +1077,7 @@ def pid_is_live(pid):
 
 def job_process_is_live(job):
     """Return whether a stored job still has a running process."""
-    # A durable agent broker owns this process rather than this Dash worker.
+    # The local broker owns this process across Dash reloads.
     # Its browser view is refreshed from the broker snapshot, so a fresh Dash
     # process must not mistake the absent local Popen handle for a failed job.
     if (job or {}).get("broker_managed"):

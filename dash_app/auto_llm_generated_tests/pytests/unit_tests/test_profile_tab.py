@@ -2,7 +2,7 @@ import csv
 from pathlib import Path
 
 import pytest
-from dash import Dash, html
+from dash import Dash
 from dash.development.base_component import Component
 
 from dash_app.profile_tab.callbacks import (
@@ -559,11 +559,7 @@ def test_profile_derived_metrics_and_selection():
     assert baseline == detail == "new"
 
 
-def test_profile_metric_labels_and_defaults_are_the_streamlined_throughput_set(monkeypatch):
-    monkeypatch.setattr(
-        "dash_app.profile_tab.layout.build_selector_trigger",
-        lambda component_id: html.Button(id=component_id),
-    )
+def test_profile_metric_labels_and_defaults_are_the_streamlined_throughput_set():
     layout = build_layout(
         {
             "cases": ["arm"],
@@ -692,7 +688,6 @@ def test_profile_layout_contains_settings_panel_graph_and_lifecycle_controls():
         "profile-override",
         "profile-executable",
         "profile-extra-args",
-        "profile-selected-build-badge",
         "profile-name-control",
         "profile-name-status",
         "profile-selection-library",
@@ -729,8 +724,7 @@ def test_profile_layout_separates_benchmark_output_and_view_controls_with_help()
     assert "profile-benchmark-workload" in serialized
     assert "profile-benchmark-sampling" in serialized
     assert "profile-benchmark-launch" in serialized
-    assert "Choose compiler &amp; run" in serialized or "Choose compiler & run" in serialized
-    assert serialized.index("profile-selected-build-badge") < serialized.index("profile-start")
+    assert "profile-selected-build-badge" not in serialized
     assert serialized.index("profile-start") < serialized.index("profile-cancel")
     assert serialized.index("profile-cancel") < serialized.index("profile-status")
     assert serialized.count("profile-sidebar-section") == 2

@@ -27,10 +27,12 @@
     function deleteButton(path, confirmation, paths) {
         const allowed = path.startsWith(paths.output + "/");
         const confirming = allowed && confirmation && confirmation.path === path;
+        const action = paths.hosted ? "remove this output from your workspace" : "permanently delete this output";
+        const title = paths.hosted ? "Remove this output from your workspace" : "Permanently delete this output directory";
         return el("Button", {
             id: {type: "plots-delete-output-dir", path}, n_clicks: 0, n_clicks_timestamp: -1,
             disabled: !allowed,
-            title: allowed ? (confirming ? "Click again within 3 seconds to permanently delete this output" : "Permanently delete this output directory") : "Only subdirectories inside output/ can be deleted here",
+            title: allowed ? (confirming ? "Click again within 3 seconds to " + action : title) : "Only subdirectories inside output/ can be deleted here",
             className: "plots-output-dir-delete" + (confirming ? " plots-output-dir-delete--confirm" : "")
         }, confirming ? "Confirm" : "×");
     }

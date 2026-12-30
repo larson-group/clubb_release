@@ -17,13 +17,11 @@ from dash_app.shared.runtime import atomic_write_json, exclusive_file_lock, priv
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 ARTIFACT_ROOT = REPO_ROOT / "output" / "agent_artifacts"
-# MCP bundles are staging material: they make a running job inspectable and
-# let an agent collect compact results, but they are not a durable evidence
-# store.  Twenty completed bundles is ample for a live investigation while
-# keeping this ignored directory safe to clear between investigations.
+# Retain the existing manifest location so recovered jobs can still finish.
+# NetCDF outputs are separate and never pruned by manifest retention.
 DEFAULT_ARTIFACT_RETENTION_COUNT = 20
 SERVICE_PROVENANCE = {
-    "name": "CLUBB Dash local MCP service",
+    "name": "CLUBB dashboard runtime",
     "version": 3,
     "transport_scope": "local-only",
 }
@@ -124,9 +122,9 @@ class JobStore:
 
     @contextmanager
     def _locked(self):
-        """Serialize retries from independent MCP stdio processes.
+        """Serialize retries from independent dashboard processes.
 
-        The dashboard and each MCP client are separate processes.  Atomic
+        The dashboard and the broker are separate processes.  Atomic
         replacement alone prevents partial JSON, but not two simultaneous
         readers both deciding that a request id is new.
         """
@@ -233,7 +231,7 @@ class JobStore:
 
 
 class ArtifactStore:
-    """Own disposable MCP staging bundles without making NetCDF copies.
+    """Own disposable job manifests without making NetCDF copies.
 
     ``output/agent_artifacts`` is intentionally not a report or experiment
     archive.  A bundle may contain an isolated SCM output while its broker job
@@ -338,7 +336,7 @@ class ArtifactStore:
 
         Only direct service-owned children with manifests are considered.  A
         live bundle has an explicit marker, so a later submission cannot prune
-        output still being read or written by an active agent job.  Unmarked
+        output still being read or written by an active job.  Unmarked
         legacy directories are deliberately ignored rather than guessed at.
         """
         with exclusive_file_lock(self.root / ".prune.lock"):

@@ -145,7 +145,7 @@ def build_controls():
                 ],
                 className="compile-field compile-extra-args-field",
             ),
-            html.Div(id="compile-warnings", className="compile-warnings"),
+            html.Div(id="compile-warnings", hidden=True),
             html.Div(
                 [
                     html.Button("Compile", id="compile-start", n_clicks=0, className="compile-button-start", style=action_button_style("#16a34a")),

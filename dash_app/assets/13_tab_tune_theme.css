@@ -407,10 +407,6 @@ body.tune-ui-dragging * {
   overflow: hidden;
 }
 
-.tune-runtime-error {
-  margin-top: 12px;
-}
-
 .tune-runtime-message {
   margin-top: 10px;
   padding-top: 10px;

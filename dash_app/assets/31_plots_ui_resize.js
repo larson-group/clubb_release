@@ -33,6 +33,20 @@
     }
   }
 
+  function maxRightWidth(layout) {
+    if (layout.dataset.sidebar) {
+      return Math.max(260, Math.round(layout.getBoundingClientRect().width - 470));
+    }
+    return Math.max(420, Math.round(window.innerWidth * 0.8));
+  }
+
+  function applyRightWidth(layout, width) {
+    var size = Math.round(width) + "px";
+    // The sidebar can expand after a saved pane width has been restored.
+    if (layout.dataset.sidebar) size = "min(" + size + ",max(232px,calc(100% - 425px)))";
+    layout.style.gridTemplateColumns = "minmax(0,1fr) 8px " + size;
+  }
+
   function bindDivider() {
     var divider = getDivider();
     var layout = getLayout();
@@ -41,11 +55,11 @@
 
     var dragging = false;
     var minW = 260;
-    var maxW = Math.max(420, Math.round(window.innerWidth * 0.8));
+    var maxW = maxRightWidth(layout);
 
     function startDrag(ev) {
       if (ev.button !== 0 || dragging) return;
-      maxW = Math.max(420, Math.round(window.innerWidth * 0.8));
+      maxW = maxRightWidth(layout);
       dragging = true;
       // Window listeners belong to this gesture, not every past tab mount.
       window.addEventListener("pointermove", moveDrag);
@@ -63,7 +77,7 @@
       var rightW = rect.right - ev.clientX;
       if (rightW < minW) rightW = minW;
       if (rightW > maxW) rightW = maxW;
-      layout.style.gridTemplateColumns = "minmax(0,1fr) 8px " + Math.round(rightW) + "px";
+      applyRightWidth(layout, rightW);
     }
 
     function endDrag(ev) {
@@ -79,7 +93,7 @@
       var rightW = rect.right - ev.clientX;
       if (rightW < minW) rightW = minW;
       if (rightW > maxW) rightW = maxW;
-      layout.style.gridTemplateColumns = "minmax(0,1fr) 8px " + Math.round(rightW) + "px";
+      applyRightWidth(layout, rightW);
       saveWidth(rightW);
       notifyResize();
     }
@@ -94,11 +108,11 @@
     var saved = loadWidth();
     if (saved === null) return;
     var minW = 260;
-    var maxW = Math.max(420, Math.round(window.innerWidth * 0.8));
+    var maxW = maxRightWidth(layout);
     var rightW = saved;
     if (rightW < minW) rightW = minW;
     if (rightW > maxW) rightW = maxW;
-    layout.style.gridTemplateColumns = "minmax(0,1fr) 8px " + Math.round(rightW) + "px";
+    applyRightWidth(layout, rightW);
     window.setTimeout(notifyResize, 0);
   }
 
@@ -110,7 +124,7 @@
   function bindWhenMounted() {
     tick();
     document.addEventListener("click", function (event) {
-      if (!event.target.closest || !event.target.closest("#dashboard-tabs .tab")) return;
+      if (!event.target.closest || !event.target.closest("#dashboard-tabs .tab, #nav [data-tab]")) return;
       window.requestAnimationFrame(tick);
       window.setTimeout(tick, 0);
     }, true);

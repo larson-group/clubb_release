@@ -1,7 +1,7 @@
-"""Dashboard application services and semantic browser operations.
+"""Launch, monitor and recover work for the local dashboard broker.
 
-This is shared runtime/application code. Agent adapters call these services,
-but they do not own them.
+Only the internal dashboard gateway dispatches these requests. Durable job
+state is independent of browser navigation and the lifetime of the web server.
 """
 
 from __future__ import annotations
@@ -20,23 +20,11 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 from .activity import (
     publish_event,
-    publish_budget_request,
-    publish_plot_remove_request,
-    publish_plot_request,
-    publish_tab_request,
-    publish_tune_request,
     broker_jobs,
-    read_activity,
     set_broker_job,
     set_broker_loss_run,
     update_broker_job,
     update_broker_loss_run,
-)
-from .tab_registry import (
-    describe_tabs,
-    invoke as invoke_tab_operation,
-    register_operation,
-    register_tab,
 )
 from dash_app.compile_tab.discovery import discover_compile_state
 from dash_app.compile_tab.runtime import (
@@ -54,10 +42,8 @@ from dash_app.run_tab.runtime import (
     start_case_process,
 )
 from dash_app.run_tab.telemetry import run_telemetry as collect_run_telemetry
-from dash_app.run_tab.telemetry import scm_run_view as _scm_run_view
 from dash_app.run_tab.state import MAX_RUN_PROCS
 from dash_app.run_tab.state import DEFAULT_STATS_NAME
-from dash_app.plot_tab.plot_types.profile_plot import PLOT as profile_plot
 from dash_app.plot_tab.pyplotgen_runtime import (
     release_pyplotgen,
     start_pyplotgen,
@@ -72,14 +58,10 @@ from dash_app.profile_tab.runtime import (
     start_profile_process,
     stop_profile_process,
 )
-from dash_app.plot_tab.plot_types.shared import scan_output_cases
-from dash_app.services import plots as plot_service
-from dash_app.services.plots import validate_plot_request
 from dash_app.shared.tunable_configs import available_tunable_configs
 from dash_app.tune_tab.discovery import (
     available_fields_for_cases,
     load_case_defaults,
-    load_tunable_default_ranges,
     load_tunable_names,
 )
 from dash_app.tune_tab.runtime import (
@@ -129,36 +111,25 @@ from utilities.clubb_settings_validation import (
     is_independently_tunable,
     resolve_clubb_settings,
 )
-from dash_app.shared.stats import load_stats_choices, stats_input_path, validate_stats_selection
-from dash_app.run_tab.state import NO_STATS_NAME
+from dash_app.shared.stats import stats_input_path, validate_stats_selection
 from dash_app.shared.tunable_configs import canonical_tunable_parameter_name, config_entries
 from dash_app.services import (
     ArtifactStore,
-    CompileRequest,
     JobStore,
-    LeaderboardRerunRequest,
-    ParameterRange,
-    ProfileArtifactRequest,
     ScmRunBatchRequest,
     ScmRunRequest,
     SubmissionConflict,
-    TuneRequest,
 )
-from dash_app.services import profiles as profile_service
-from dash_app.shared.provenance import sha256_file, source_provenance
+from dash_app.shared.provenance import sha256_file
 from clubb_jax.run_jax import runtime_configuration, runtime_selection
 from dash_app.shared.runtime import (
-    atomic_write_json,
     exclusive_file_lock,
     private_path,
     process_is_alive as _pid_is_alive,
-    read_file_chunk,
 )
-from . import dashboard_registry
 
 
 _CASE_RE = re.compile(r"^[A-Za-z0-9_]+$")
-_OVERRIDE_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*=[^\s;|&`$<>]+$")
 _NAMELIST_KEY_RE = re.compile(r"^[A-Za-z_]\w*$")
 _TUNE_PARAM_RE = re.compile(r"^[A-Za-z]\w*$")
 _BATCH_ID_RE = re.compile(r"^batch_[A-Za-z0-9_-]+$")
@@ -174,7 +145,6 @@ _TUNE_MAX_ADAM_UPDATES = 5000
 _TUNE_MAX_RESOLVE_SAMPLES = 1000
 _TUNE_MAX_BATCH_SIZE = 64
 _PROFILE_WINDOW_PRESETS = {"loss", "pyplotgen"}
-_PROFILE_EXPORT_DIR = REPO_ROOT / "output" / "agent_exports"
 _JOB_STORE = JobStore()
 _ARTIFACT_STORE = ArtifactStore()
 _BATCH_QUEUE_LOCK = threading.Lock()
@@ -182,27 +152,6 @@ _BATCH_RESULT_LOCK = threading.Lock()
 _BATCH_WATCHERS_LOCK = threading.Lock()
 _BATCH_WATCHERS: set[str] = set()
 _BROKER_SHUTTING_DOWN = threading.Event()
-# ``inspect_dashboard``/``invoke_dashboard`` survive only to make an agent's
-# work visible in an already-open browser.  Scientific actions must use the
-# typed MCP service, where they receive request-idempotency, durable job IDs,
-# and immutable provenance instead of inheriting mutable Dash state.
-_BROWSER_HANDOFF_OPERATIONS = {
-    ("tutorial", "navigate"),
-    ("tutorial", "open_lesson"),
-    ("reports", "navigate"),
-    ("reports", "open_document"),
-    ("misc", "navigate"),
-    ("misc", "open_report"),
-    ("compile", "navigate"),
-    ("run", "navigate"),
-    ("profile", "navigate"),
-    ("tune", "navigate"),
-    ("plots", "navigate"),
-    ("plots", "set_view"),
-    ("plots", "add_budget"),
-    ("plots", "list"),
-    ("plots", "remove"),
-}
 
 
 def _tail(text: str, limit: int = 1800) -> str:
@@ -259,11 +208,11 @@ def _write_run_result_summary(job_id: str, output_directory: str | None, returnc
 
 
 def _public_scm_output_root() -> Path:
-    return REPO_ROOT / "output" / "mcp_runs"
+    return REPO_ROOT / "output" / "dashboard_runs"
 
 
-def _resolve_mcp_output_dir(value: str) -> Path:
-    """Resolve one MCP output path while keeping it below the repo output root."""
+def _resolve_batch_output_dir(value: str) -> Path:
+    """Resolve one batch output path while keeping it below the repo output root."""
     output_root = (REPO_ROOT / "output").resolve()
     requested = Path(str(value or "").strip()).expanduser()
     if not requested:
@@ -442,21 +391,6 @@ def _validate_case(case: str) -> str:
     return value
 
 
-def _override_args(overrides: str) -> list[str]:
-    value = str(overrides or "").strip()
-    if not value:
-        return []
-    tokens = shlex.split(value)
-    if tokens and tokens[0] == "-override":
-        tokens = tokens[1:]
-    if not tokens or any(not _OVERRIDE_RE.fullmatch(token) for token in tokens):
-        raise ValueError("overrides must be whitespace-separated key=value tokens, optionally prefixed with -override")
-    # ``run_scm.py`` accepts one comma-separated override argument.  Keeping
-    # the agent-facing form whitespace-separated makes individual assignments
-    # easy to read, but they must be joined before passing through argparse.
-    return ["-override", ",".join(tokens)]
-
-
 def _watch_compile(job: dict[str, Any], job_id: str | None = None) -> None:
     offset = 0
     while True:
@@ -523,7 +457,6 @@ def _watch_profile(job: dict[str, Any]) -> None:
                 else ("Profile timing stopped" if requested_stop else "Profile timing failed"),
                 str(job.get("output") or ""),
                 status="success" if success else ("info" if requested_stop else "error"),
-                action={"type": "profile", "tab": "profile"},
             )
             return
         time.sleep(0.5)
@@ -603,188 +536,6 @@ def _finite_float(value: Any, label: str) -> float:
     if numeric != numeric or numeric in {float("inf"), float("-inf")}:
         raise ValueError(f"{label} must be finite")
     return numeric
-
-
-def _profile_case_data(case_name: str, *, required: bool, output_dirs: list[str] | None = None) -> dict[str, Any] | None:
-    """Load the exact Plot-tab case metadata from the standard output folder."""
-    return profile_service.load_case_data(REPO_ROOT, case_name, required=required, output_dirs=output_dirs)
-
-
-def _plot_output_selection(
-    case_name: str,
-    run_id: str | None,
-    output_dir: str | None,
-    output_dirs: list[str] | None = None,
-) -> tuple[str, list[str] | None]:
-    """Resolve the immutable run or explicit output selection for Plot actions."""
-    selected_run_id = str(run_id or "").strip()
-    requested_output = str(output_dir or "").strip()
-    selected_output = _resolve_mcp_output_dir(requested_output) if requested_output else None
-
-    selected_outputs = None
-    if output_dirs is not None:
-        if selected_run_id or requested_output:
-            raise ValueError("output_dirs cannot be combined with run_id or output_dir")
-        if not 1 <= len(output_dirs) <= 8:
-            raise ValueError("output_dirs must contain between 1 and 8 directories")
-        selected_outputs = []
-        for value in output_dirs:
-            requested = str(value or "").strip()
-            if not requested:
-                raise ValueError("output_dirs cannot contain an empty directory")
-            resolved = str(_resolve_mcp_output_dir(requested))
-            if resolved not in selected_outputs:
-                selected_outputs.append(resolved)
-
-    if selected_run_id:
-        run = _JOB_STORE.get_run(selected_run_id)
-        if run is None:
-            raise ValueError("unknown run_id")
-        run_case = _validate_case(str((run.get("request") or {}).get("case") or ""))
-        if run_case != case_name:
-            raise ValueError("run_id belongs to a different SCM case")
-        run_output = str(run.get("output_directory") or "")
-        if not run_output:
-            raise ValueError("run has no isolated output directory")
-        # A run record is broker-owned provenance and may point at private
-        # artifact staging outside the public output selector root. Explicit
-        # output_dir values remain constrained by _resolve_mcp_output_dir.
-        resolved_run_output = Path(run_output).expanduser().resolve()
-        if selected_output is not None and selected_output != resolved_run_output:
-            raise ValueError("run_id and output_dir select different output directories")
-        selected_output = resolved_run_output
-
-    if selected_outputs is not None:
-        return selected_run_id, selected_outputs
-    return selected_run_id, [str(selected_output)] if selected_output is not None else None
-
-
-def _profile_selection(
-    case_name: str,
-    *,
-    time_seconds: float | None = None,
-    time_start_seconds: float | None = None,
-    average_minutes: float | None = None,
-    window_preset: str | None = None,
-    require_case_data: bool,
-    output_dirs: list[str] | None = None,
-) -> tuple[dict[str, Any] | None, dict[str, Any]]:
-    """Validate one agent plot selection against the same physical controls as Dash.
-
-    A named preset deliberately carries its exact physical window.  Dash uses a
-    nearby symbolic slider value only for display, while profile extraction and
-    export retain this exact value through ``plots-time-override``.
-    """
-    preset = str(window_preset or "").strip().lower()
-    if preset and preset not in _PROFILE_WINDOW_PRESETS:
-        raise ValueError("window_preset must be 'loss' or 'pyplotgen'")
-    if time_seconds is not None and time_start_seconds is not None:
-        legacy_start = _finite_float(time_seconds, "time_seconds")
-        explicit_start = _finite_float(time_start_seconds, "time_start_seconds")
-        if abs(legacy_start - explicit_start) > 1.0e-9:
-            raise ValueError("time_seconds and time_start_seconds disagree; use time_start_seconds")
-    requested_start = time_start_seconds if time_start_seconds is not None else time_seconds
-    if preset and (requested_start is not None or average_minutes is not None):
-        raise ValueError("window_preset cannot be combined with custom start or average values")
-
-    case_data = _profile_case_data(
-        case_name,
-        required=require_case_data or preset or requested_start is not None or average_minutes is not None,
-        output_dirs=output_dirs,
-    )
-    if case_data is None:
-        return None, {}
-
-    if preset:
-        start = case_data.get(f"{preset}_time_start_seconds")
-        duration = case_data.get(f"{preset}_time_duration_minutes")
-        if start is None or duration is None:
-            raise ValueError(f"{preset} window is not available for {case_name}")
-        return case_data, {
-            "time_start_seconds": _finite_float(start, f"{preset} window start"),
-            "average_minutes": _finite_float(duration, f"{preset} window duration"),
-            "window_preset": preset,
-        }
-
-    if requested_start is None and average_minutes is None:
-        return case_data, {}
-
-    return case_data, profile_service.resolve_time_window(
-        case_data,
-        start_seconds=_finite_float(requested_start, "time_start_seconds") if requested_start is not None else None,
-        average_minutes=_finite_float(average_minutes, "average_minutes") if average_minutes is not None else None,
-    )
-
-
-def _validated_profile_names(variables: list[str], case_data: dict[str, Any] | None) -> list[str]:
-    return profile_service.validate_profile_names(variables, case_data)
-
-
-def _profile_global_context(case_data: dict[str, Any], selection: dict[str, Any]) -> dict[str, Any]:
-    """Return the non-interactive equivalent of ProfilePlotType's Dash context."""
-    return profile_service.figure_context(case_data, selection)
-
-
-def _write_profile_figure_png(plotly_figure: Any, path: Path) -> None:
-    """Rasterize a native Plotly profile figure without requiring a browser.
-
-    Dash's normal client-side camera button is not reachable from an external
-    agent.  This small renderer consumes the same trace data produced by the
-    Profile tab and keeps PNG export usable in a lightweight Dash installation
-    that does not bundle Chrome/Kaleido.
-    """
-    os.environ.setdefault("MPLCONFIGDIR", "/tmp/clubb_dash_matplotlib")
-    from matplotlib.backends.backend_agg import FigureCanvasAgg
-    from matplotlib.figure import Figure
-
-    source_layout = plotly_figure.layout
-    source_title = str(getattr(getattr(source_layout, "title", None), "text", "") or "")
-    title = re.sub(r"<[^>]+>", "", source_title).replace("<br>", "\n")
-    paper_color = str(getattr(source_layout, "paper_bgcolor", None) or "#0f172a")
-    plot_color = str(getattr(source_layout, "plot_bgcolor", None) or paper_color)
-    font_color = str(getattr(getattr(source_layout, "font", None), "color", None) or "#e5e7eb")
-    grid_color = str(getattr(getattr(source_layout, "xaxis", None), "gridcolor", None) or "#334155")
-    figure = Figure(figsize=(9.0, 6.0), dpi=140, facecolor=paper_color)
-    FigureCanvasAgg(figure)
-    axis = figure.add_subplot(1, 1, 1, facecolor=plot_color)
-    line_styles = {"solid": "-", "dash": "--", "dot": ":", "dashdot": "-.", "longdash": "--", "longdashdot": "-."}
-    has_legend = False
-    for trace in plotly_figure.data:
-        try:
-            x_values = [float(value) if value is not None else float("nan") for value in (trace.x or [])]
-            y_values = [float(value) if value is not None else float("nan") for value in (trace.y or [])]
-        except (TypeError, ValueError):
-            continue
-        if not x_values or not y_values:
-            continue
-        line = trace.line or {}
-        color = getattr(line, "color", None) or "#38bdf8"
-        dash = getattr(line, "dash", None) or "solid"
-        label = str(trace.name or "") if bool(trace.showlegend) else "_nolegend_"
-        has_legend = has_legend or label != "_nolegend_"
-        axis.plot(x_values, y_values, color=color, linestyle=line_styles.get(str(dash), "-"), linewidth=float(getattr(line, "width", None) or 1.8), alpha=getattr(trace, "opacity", None), label=label)
-    xaxis = getattr(source_layout, "xaxis", None)
-    yaxis = getattr(source_layout, "yaxis", None)
-    axis.set_title(title, color=font_color, pad=14)
-    axis.set_xlabel(str(getattr(getattr(xaxis, "title", None), "text", "") or ""), color=font_color)
-    axis.set_ylabel(str(getattr(getattr(yaxis, "title", None), "text", "") or ""), color=font_color)
-    for spine in axis.spines.values():
-        spine.set_color(grid_color)
-    axis.tick_params(colors=font_color)
-    axis.grid(True, color=grid_color, alpha=0.75)
-    x_range = getattr(xaxis, "range", None)
-    y_range = getattr(yaxis, "range", None)
-    if x_range and len(x_range) == 2:
-        axis.set_xlim(float(x_range[0]), float(x_range[1]))
-    if y_range and len(y_range) == 2:
-        axis.set_ylim(float(y_range[0]), float(y_range[1]))
-    if has_legend:
-        legend = axis.legend(facecolor=plot_color, edgecolor=grid_color)
-        for text in legend.get_texts():
-            text.set_color(font_color)
-    figure.tight_layout()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    figure.savefig(path, dpi=140, facecolor=paper_color)
 
 
 def _positive_int(value: Any, label: str, *, maximum: int | None = None) -> int:
@@ -876,7 +627,7 @@ def _normalize_tune_ranges(raw_ranges: list[dict[str, Any]], config: str) -> lis
     if not isinstance(raw_ranges, list) or not raw_ranges:
         raise ValueError("provide at least one parameter range")
     if len(raw_ranges) > _TUNE_MAX_PARAMETERS:
-        raise ValueError(f"at most {_TUNE_MAX_PARAMETERS} parameter ranges may be requested through the agent tool")
+        raise ValueError(f"at most {_TUNE_MAX_PARAMETERS} parameter ranges may be requested at once")
     names = load_tunable_names(config)
     allowed = set(names)
     ranges: list[dict[str, Any]] = []
@@ -928,53 +679,6 @@ def _normalize_tune_ranges(raw_ranges: list[dict[str, Any]], config: str) -> lis
     return ranges
 
 
-def _canonical_tune_request(request: TuneRequest) -> TuneRequest:
-    """Resolve a typed Tune request against its selected live configuration.
-
-    Do this before request-id persistence, so the immutable job record,
-    manifest, worker request, and later Dash rendering all use exactly the
-    current namelist name rather than a legacy spelling supplied by a client.
-    """
-    from tuner.job_runtime import tuner_runtime_settings
-
-    runtime_request = request.model_dump()
-    runtime_request["strategy"] = {"name": request.strategy, "options": request.strategy_options}
-    tuner_runtime_settings(runtime_request)
-    config = _valid_tune_config(request.config)
-    ranges = _normalize_tune_ranges(
-        [item.model_dump() for item in request.parameter_ranges],
-        config,
-    )
-    resolution = evaluate_tune_settings(config, _typed_override_text(request.overrides))
-    errors = [str(issue.get("message") or "") for issue in resolution.get("issues", []) if issue.get("severity") == "error"]
-    if errors:
-        raise ValueError("; ".join(errors))
-    inactive = sorted(
-        target
-        for item in ranges
-        for target in item["targets"]
-        if not is_independently_tunable(resolution.get("parameter_states", {}).get(target))
-    )
-    if inactive:
-        details = "; ".join(
-            f"{name}: {resolution['parameter_states'][name]['reason']}" for name in inactive
-        )
-        raise ValueError("Tune request selects inactive parameter(s): " + details)
-    ranges = apply_required_parameter_links(ranges, resolution)
-    aggregation_mode = str(request.aggregation_mode or DEFAULT_AGGREGATION_MODE).strip()
-    if aggregation_mode not in AGGREGATION_MODE_NAMES:
-        raise ValueError("unknown aggregation mode")
-    aggregation_weights = normalize_aggregation_weights(request.aggregation_weights)
-    return request.model_copy(
-        update={
-            "config": config,
-            "parameter_ranges": [ParameterRange.model_validate(item) for item in ranges],
-            "aggregation_mode": aggregation_mode,
-            "aggregation_weights": aggregation_weights,
-        }
-    )
-
-
 def _normalize_tune_strategy(
     strategy: str,
     ranges: list[dict[str, float | str]],
@@ -982,12 +686,12 @@ def _normalize_tune_strategy(
     strategy_options: dict[str, Any] | None = None,
     max_samples_limit: int | None = _TUNE_MAX_RANDOM_SAMPLES,
 ) -> dict[str, Any]:
-    """Validate catalog options and enforce the public agent workload limits."""
+    """Validate catalog options and enforce the Tune workload limits."""
     from tuner.algorithm_registry import normalize_options
 
     name = str(strategy or "random").strip().lower()
     options = normalize_options(name, strategy_options if strategy_options is not None else {})
-    # Preserve the public agent API's existing workload limits. Native UI budgets
+    # Preserve the session's workload limits. Native UI budgets
     # use the same registry but deliberately omit the random-sample cap.
     if name == "random" and (max_samples_limit is not None or options.get("max_samples") is not None):
         _positive_int(options.get("max_samples"), "max_samples", maximum=max_samples_limit)
@@ -1021,7 +725,7 @@ def _typed_override_text(values: dict[str, Any]) -> str:
         pairs.append(f"{name}={rendered}")
     # ``create_case_namelist.parse_override_pairs`` deliberately uses commas
     # as assignment separators because values may contain spaces.  Keep the
-    # typed MCP form on that exact wire format: a space-separated rendering
+    # typed request on that exact wire format: a space-separated rendering
     # would silently turn every later ``name=value`` into the first value.
     return ",".join(pairs)
 
@@ -1153,12 +857,9 @@ def _normalize_dashboard_overrides(overrides: dict[str, Any] | None) -> dict[str
 
 
 def _canonical_scm_request(request: ScmRunRequest) -> tuple[ScmRunRequest, dict[str, Any]]:
-    """Resolve typed SCM settings before sealing the immutable MCP request.
+    """Resolve known flags and tunables before storing the immutable request.
 
-    The native Run tab and the typed MCP surface must launch with the same
-    forced PDF/parameter consequences.  Keep unknown override names intact:
-    the normal namelist builder remains the authority for non-settings values,
-    while known flags and tunables are resolved here.
+    Leave other override names to the namelist builder.
     """
     from dash_app.run_tab.settings import is_bool_value, is_true
 
@@ -1262,13 +963,6 @@ def _normalize_dashboard_cli_options(cli_options: dict[str, Any] | None) -> dict
     return normalized
 
 
-def _persist_submission(kind: str, request_id: str, payload: dict[str, Any]):
-    try:
-        return _JOB_STORE.submit(kind, request_id, payload)
-    except SubmissionConflict as exc:
-        raise ValueError(f"REQUEST_ID_CONFLICT: {exc}") from exc
-
-
 def _run_common_manifest_inputs(stats_file: str, config: str) -> dict[str, Any]:
     """Checksum batch-wide SCM inputs once."""
     paths = {
@@ -1365,53 +1059,6 @@ def _scm_build_identity(cli_options: dict[str, Any] | None = None) -> dict[str, 
         },
         "precision": "double",
     }
-
-
-def submit_compile(request: CompileRequest) -> dict[str, Any]:
-    """Idempotently submit a normal broker-owned compile job."""
-
-    record, created = _persist_submission("compile", request.request_id, request.model_dump(mode="json"))
-    if not created:
-        return {"status": "existing", **record}
-    try:
-        if (broker_jobs().get("compile") or {}).get("state") in {"running", "stopping"}:
-            raise ValueError("a CLUBB compile is already active")
-        # Seal the requested source/options before a child can observe a later
-        # edit.  Completion data is written as a separate compact summary.
-        manifest = _ARTIFACT_STORE.create_manifest(
-            record["job_id"],
-            {
-                "job": record,
-                "requested_compile": request.model_dump(mode="json"),
-                "execution": {
-                    "state": "planned",
-                    "runner": "compile.py",
-                    "build_identity": {
-                        "FC": os.environ.get("FC", ""),
-                        "CC": os.environ.get("CC", ""),
-                        "LMOD_FAMILY_COMPILER": os.environ.get("LMOD_FAMILY_COMPILER", ""),
-                        "LOADEDMODULES": os.environ.get("LOADEDMODULES", ""),
-                        "precision": "double",
-                    },
-                },
-            },
-            active=True,
-        )
-        _JOB_STORE.update(record["job_id"], state="starting", manifest_path=str(manifest))
-        result = compile_clubb(
-            debug=request.debug,
-            python_bindings=request.python_bindings,
-            fresh=request.fresh,
-            gptl=request.gptl,
-            job_id=record["job_id"],
-        )
-        _ARTIFACT_STORE.write_summary(record["job_id"], "submission_result.json", {"state": "started", "runtime": result})
-        updated = _JOB_STORE.update(record["job_id"], state="running", runtime=result) or record
-        return {"status": "started", **updated}
-    except Exception as exc:
-        _ARTIFACT_STORE.release(record["job_id"])
-        _JOB_STORE.update(record["job_id"], state="error", error={"code": "COMPILE_SUBMISSION_FAILED", "message": str(exc)})
-        raise
 
 
 def _start_scm_submission(
@@ -1716,9 +1363,7 @@ def submit_scm_batch(
         if native_overrides is not None:
             normalized_native_overrides = _normalize_dashboard_overrides(native_overrides)
         normalized_native_cli_options = _normalize_dashboard_cli_options(native_cli_options or {})
-        # Native Dash owns the Run-tab output field, so preserve its selected
-        # location after applying the repository's normal path rules. Public
-        # MCP requests do not enter this branch and remain broker-controlled.
+        # Honor the checkout output field using the standard CLI path rules.
         requested_output = normalized_native_cli_options.get("out_dir") or "output"
         native_output_directory = resolve_output_dir(requested_output).resolve()
         normalized_native_cli_options["out_dir"] = str(native_output_directory)
@@ -1743,7 +1388,7 @@ def submit_scm_batch(
         batch_id = str(parent["batch_id"])
         output_directory = (
             native_output_directory
-            or (_resolve_mcp_output_dir(request.out_dir) if request.out_dir else None)
+            or (_resolve_batch_output_dir(request.out_dir) if request.out_dir else None)
             or _public_scm_batch_output_dir(batch_id)
         )
         output_directory = Path(output_directory).resolve()
@@ -1853,138 +1498,6 @@ def submit_scm_batch(
         _ensure_scm_batch_watcher(updated["job_id"])
         return {"status": "queued", **updated}
     return {"status": "no_op", **updated}
-
-
-def submit_scm_run(
-    request: ScmRunRequest,
-    *,
-    native_cli_options: dict[str, Any] | None = None,
-    origin: str = "unknown",
-    visibility: str = "user",
-) -> dict[str, Any]:
-    """Backward-compatible one-case wrapper over the shared batch service."""
-    legacy = _JOB_STORE.get_submission("scm", request.request_id)
-    if legacy is not None and not legacy.get("batch_job_id"):
-        return {"status": "existing", **legacy}
-    batch_request = ScmRunBatchRequest(
-        request_id=request.request_id,
-        cases=[request.case],
-        implementation=request.implementation,
-        jax_profile=request.jax_profile,
-        jax_gpu=request.jax_gpu,
-        jax_xla_prealloc=request.jax_xla_prealloc,
-        stats_file=request.stats_file,
-        config=request.config,
-        overrides=request.overrides,
-        run_options=request.run_options,
-        out_dir=request.out_dir,
-    )
-    batch = submit_scm_batch(
-        batch_request,
-        native_cli_options=native_cli_options,
-        origin=origin,
-        visibility=visibility,
-    )
-    submission_status = str(batch.get("status") or "")
-    # The public one-case API historically returns the launched child.  Keep
-    # that contract while native multi-case Run submissions stay asynchronous.
-    if submission_status != "existing" and str(batch.get("state") or "") == "queued":
-        batch = _start_queued_scm_batch_children(str(batch.get("job_id") or "")) or batch
-    child = next((item for item in batch.get("children") or [] if item.get("case") == request.case), None)
-    if child is None:
-        return batch
-    return {
-        "status": (
-            "existing"
-            if submission_status == "existing"
-            else "started"
-            if child.get("state") in {"starting", "running"}
-            else submission_status or batch.get("state")
-        ),
-        **child,
-        "batch_id": batch.get("batch_id"),
-        "batch_job_id": batch.get("job_id"),
-    }
-
-
-def submit_tune(request: TuneRequest) -> dict[str, Any]:
-    """Idempotently submit a bounded Tune job through existing validation."""
-
-    request = _canonical_tune_request(request)
-    record, created = _persist_submission("tune", request.request_id, request.model_dump(mode="json"))
-    if not created:
-        return {"status": "existing", **record}
-    try:
-        recover_active_tuning_from_disk()
-        if (broker_jobs().get("tune") or {}).get("state") in {"running", "stopping"}:
-            raise ValueError("a Tune job is already active")
-        manifest = _ARTIFACT_STORE.create_manifest(
-            record["job_id"],
-            {
-                "job": record,
-                "requested_tune": request.model_dump(mode="json"),
-                "execution": {"state": "planned", "runner": "tuner", "build_identity": _scm_build_identity()},
-            },
-            active=True,
-        )
-        _JOB_STORE.update(record["job_id"], state="starting", manifest_path=str(manifest))
-        result = launch_tuning(
-            [item if isinstance(item, str) else item.model_dump(exclude_none=True) for item in request.cases],
-            [item.model_dump() for item in request.parameter_ranges],
-            request.fields,
-            config=request.config,
-            strategy=request.strategy,
-            strategy_options=request.strategy_options,
-            batch_size=request.batch_size,
-            max_workers=request.max_workers,
-            loss_weights=request.loss_weights or DEFAULT_LOSS_WEIGHTS,
-            aggregation_mode=request.aggregation_mode or DEFAULT_AGGREGATION_MODE,
-            aggregation_weights=request.aggregation_weights,
-            overrides=_typed_override_text(request.overrides),
-            backend=request.backend,
-            grad=request.grad,
-            gradient_mode=request.gradient_mode,
-            jax_options=request.jax_options,
-            jax_gpu=request.jax_gpu,
-            jax_xla_prealloc=request.jax_xla_prealloc,
-            job_id=record["job_id"],
-        )
-        _ARTIFACT_STORE.write_summary(record["job_id"], "submission_result.json", {"state": "started", "runtime": result})
-        updated = _JOB_STORE.update(record["job_id"], state="running", runtime=result) or record
-        return {"status": "started", **updated}
-    except Exception as exc:
-        _ARTIFACT_STORE.release(record["job_id"])
-        _JOB_STORE.update(record["job_id"], state="error", error={"code": "TUNE_SUBMISSION_FAILED", "message": str(exc)})
-        raise
-
-
-def submit_leaderboard_rerun(request: LeaderboardRerunRequest) -> dict[str, Any]:
-    """Idempotently rerun current Tune leaderboard rows with durable identity."""
-    record, created = _persist_submission("leaderboard", request.request_id, request.model_dump(mode="json"))
-    if not created:
-        return {"status": "existing", **record}
-    try:
-        manifest = _ARTIFACT_STORE.create_manifest(
-            record["job_id"],
-            {
-                "job": record,
-                "requested_leaderboard_rerun": request.model_dump(mode="json"),
-                "execution": {"state": "planned", "runner": "tuner loss runner", "build_identity": _scm_build_identity()},
-            },
-            active=True,
-        )
-        _JOB_STORE.update(record["job_id"], state="starting", manifest_path=str(manifest))
-        result = run_tuning_loss(
-            request.mode, request.max_results, job_id=record["job_id"],
-            workspace_id=request.workspace_id, revision_id=request.revision_id,
-        )
-        _ARTIFACT_STORE.write_summary(record["job_id"], "submission_result.json", {"state": "started", "runtime": result})
-        updated = _JOB_STORE.update(record["job_id"], state="running", runtime=result) or record
-        return {"status": "started", **updated}
-    except Exception as exc:
-        _ARTIFACT_STORE.release(record["job_id"])
-        _JOB_STORE.update(record["job_id"], state="error", error={"code": "LEADERBOARD_SUBMISSION_FAILED", "message": str(exc)[:500]})
-        raise
 
 
 def recover_active_runs_from_state() -> list[dict[str, Any]]:
@@ -2120,131 +1633,6 @@ def recover_active_compile_from_state() -> dict[str, Any] | None:
     return {"pid": job.get("pid"), "job_id": job_id or None}
 
 
-def get_job(job_id: str) -> dict[str, Any]:
-    record = _JOB_STORE.get(str(job_id))
-    if record is None:
-        raise ValueError("unknown job_id")
-    return record
-
-
-def get_run_manifest(run_id: str) -> dict[str, Any]:
-    record = _JOB_STORE.get_run(str(run_id))
-    if record is None:
-        raise ValueError("unknown run_id")
-    manifest_path = Path(str(record.get("manifest_path") or ""))
-    try:
-        return json.loads(manifest_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError, TypeError) as exc:
-        raise ValueError("run manifest is unavailable") from exc
-
-
-def get_artifact(artifact_id: str) -> dict[str, Any]:
-    manifest = _ARTIFACT_STORE.get_manifest(str(artifact_id))
-    if manifest is None:
-        raise ValueError("unknown artifact_id")
-    directory = _ARTIFACT_STORE.root / str(artifact_id)
-    files = []
-    try:
-        for path in sorted(directory.iterdir()):
-            if path.is_file() and path.name != "manifest.json":
-                files.append({"name": path.name, "uri": f"clubb-artifact://{artifact_id}/{path.name}", "bytes": path.stat().st_size})
-    except OSError:
-        pass
-    return {"artifact_id": artifact_id, "uri": f"clubb-artifact://{artifact_id}/manifest.json", "manifest": manifest, "files": files}
-
-
-def read_artifact_file(artifact_id: str, filename: str) -> bytes:
-    """Read a deliberately small, whitelisted artifact resource payload."""
-    safe_id = str(artifact_id or "")
-    safe_name = str(filename or "")
-    if not re.fullmatch(r"[A-Za-z0-9_-]+", safe_id) or not re.fullmatch(r"[A-Za-z0-9_.-]+", safe_name):
-        raise ValueError("artifact resource path is invalid")
-    if Path(safe_name).name != safe_name or Path(safe_name).suffix.lower() not in {".png", ".json", ".log", ".txt"}:
-        raise ValueError("artifact resource type is not available")
-    path = _ARTIFACT_STORE.root / safe_id / safe_name
-    if not path.is_file():
-        raise ValueError("artifact resource is unavailable")
-    if path.stat().st_size > 10 * 1024 * 1024:
-        raise ValueError("artifact resource exceeds the 10 MiB transfer limit")
-    return path.read_bytes()
-
-
-def list_cases() -> dict[str, Any]:
-    """List only checked-in SCM cases available to the public service."""
-    cases = available_case_names()
-    return {"cases": cases, "stats_files": [*load_stats_choices(), NO_STATS_NAME]}
-
-
-def list_tunable_parameters(config: str = "default") -> dict[str, Any]:
-    """Return the selected configuration's current tunable-parameter manifest.
-
-    The manifest is parsed from the checked-in namelist on every call, so an
-    agent never needs an embedded parameter list and a Dash source reload does
-    not leave the service authoritative over stale UI state.
-    """
-    selected_config = _valid_tune_config(config)
-    names = load_tunable_names(selected_config)
-    ranges = load_tunable_default_ranges(selected_config)
-    return {
-        "config": selected_config,
-        "parameters": [
-            {
-                "name": name,
-                "default": (ranges.get(name) or {}).get("default"),
-                "suggested_min": (ranges.get(name) or {}).get("min"),
-                "suggested_max": (ranges.get(name) or {}).get("max"),
-            }
-            for name in names
-        ],
-    }
-
-
-def resolve_clubb_settings_request(
-    config: str = "default",
-    flags: dict[str, Any] | None = None,
-    parameters: dict[str, Any] | None = None,
-    auto_correct: bool = False,
-) -> dict[str, Any]:
-    """Resolve a proposed settings subset for agent/UI preflight inspection."""
-    selected_config = _valid_tune_config(config)
-    from dash_app.run_tab.settings import is_bool_value, is_true
-
-    base_flags = {
-        entry["name"]: (
-            is_true(entry["value"])
-            if is_bool_value(entry["value"])
-            else entry["value"]
-        )
-        for entry in config_entries(selected_config, "flags")
-    }
-    base_flags.update(dict(flags or {}))
-    return {
-        "config": selected_config,
-        "resolution": resolve_clubb_settings(
-            base_flags,
-            dict(parameters or {}),
-            auto_correct=bool(auto_correct),
-        ).as_dict(),
-    }
-
-
-def get_server_info() -> dict[str, Any]:
-    """Describe the local-only service without exposing connection secrets."""
-    return {
-        "service": "CLUBB Dash local broker",
-        "protocol_version": 3,
-        "scope": "loopback-only",
-        "remote_transport_supported": False,
-        "artifacts_root": "output/agent_artifacts/",
-        "artifacts_lifecycle": "ephemeral staging; active bundles are protected, completed bundles have bounded retention",
-        "compatibility_tools": ["inspect_dashboard", "invoke_dashboard"],
-        "compatibility_tools_deprecated": True,
-        "tunable_parameter_discovery": "list_tunable_parameters(config)",
-        "settings_resolution": "resolve_clubb_settings(config, flags, parameters)",
-        "source": source_provenance(REPO_ROOT),
-    }
-
-
 def _signal_scm_record(record: dict[str, Any]) -> dict[str, Any]:
     """Signal the exact process recorded by one SCM child."""
     runtime = dict(record.get("runtime") or {})
@@ -2322,34 +1710,6 @@ def _cancel_scm_job(job_id: str) -> dict[str, Any]:
     if batch_job_id:
         _refresh_scm_batch(batch_job_id, str(job_id))
     return {"status": "cancelled", **updated}
-
-
-def cancel_job(job_id: str) -> dict[str, Any]:
-    """Request cancellation through the same safe lifecycle used by Dash."""
-    record = get_job(job_id)
-    state = str(record.get("state") or "")
-    if state not in _SCM_RESERVED_STATES:
-        return {"status": "already_terminal", **record}
-    kind = str(record.get("kind") or "")
-    if kind == "compile":
-        result = stop_compile()
-    elif kind == "scm":
-        return _cancel_scm_job(job_id)
-    elif kind == "scm_batch":
-        return cancel_scm_batch(job_id)
-    elif kind == "tune":
-        result = stop_tuning()
-    elif kind == "leaderboard":
-        run_id = str(((record.get("runtime") or {}).get("run") or {}).get("run_id") or "")
-        loss_run = dict((broker_jobs().get("loss_runs") or {}).get(run_id) or {})
-        if not loss_run:
-            raise ValueError("leaderboard run is no longer available to stop")
-        update_broker_loss_run(run_id, **stop_loss_run(loss_run))
-        result = {"status": "stop_requested", "run_id": run_id}
-    else:
-        raise ValueError("this job kind cannot be cancelled")
-    updated = _JOB_STORE.update(job_id, state="stopping") or record
-    return {"status": "stop_requested", "operation": result, **updated}
 
 
 def cancel_scm_batch(batch_job_id: str) -> dict[str, Any]:
@@ -2549,92 +1909,8 @@ def cancel_all_scm_runs() -> dict[str, Any]:
     }
 
 
-def read_job_log(job_id: str, cursor: int = 0, max_bytes: int = 8192) -> dict[str, Any]:
-    record = get_job(job_id)
-    runtime = dict(record.get("runtime") or {})
-    run = dict(runtime.get("run") or {})
-    path = Path(str(runtime.get("log") or runtime.get("log_path") or run.get("log") or run.get("log_path") or ""))
-    offset = max(0, int(cursor))
-    limit = min(max(1, int(max_bytes)), 16384)
-    raw, next_cursor, _eof = read_file_chunk(path, offset, limit)
-    return {
-        "job_id": job_id,
-        "cursor": offset,
-        "next_cursor": next_cursor,
-        "text": raw.decode("utf-8", errors="replace"),
-    }
-
-
-def create_profile_artifact(request: ProfileArtifactRequest) -> dict[str, Any]:
-    """Export native Plot-tab data as immutable PNG artifacts for one run.
-
-    The selection code is shared with Dash's profile figure path.  Unlike the
-    legacy ``save_profile_png`` action it resolves output from a durable run
-    record rather than whatever later run happens to occupy ``output/<case>``.
-    """
-    run = _JOB_STORE.get_run(request.run_id)
-    if run is None:
-        raise ValueError("unknown run_id")
-    output_directory = str(run.get("output_directory") or "")
-    if not output_directory:
-        raise ValueError("run has no isolated output directory")
-    case_name = _validate_case(str((run.get("request") or {}).get("case") or ""))
-    payload = request.model_dump(mode="json")
-    record, created = _persist_submission("profile", request.request_id, payload)
-    if not created:
-        return {"status": "existing", **record}
-    try:
-        duration_minutes = request.time_window.duration_seconds / 60.0
-        case_data, selection = _profile_selection(
-            case_name,
-            time_start_seconds=request.time_window.start_seconds,
-            average_minutes=duration_minutes,
-            require_case_data=True,
-            output_dirs=[output_directory],
-        )
-        assert case_data is not None
-        names = _validated_profile_names(request.variables, case_data)
-        context = _profile_global_context(case_data, selection)
-        artifact_dir = _ARTIFACT_STORE.bundle_dir(record["job_id"])
-        files: list[dict[str, str]] = []
-        for index, name in enumerate(names, start=1):
-            figure = profile_plot.build_figure({"var": name, "size": "normal"}, context)
-            safe_name = re.sub(r"[^A-Za-z0-9_.-]+", "_", name).strip("._") or "profile"
-            image = artifact_dir / f"{index:02d}_{safe_name}.png"
-            _write_profile_figure_png(figure, image)
-            files.append({"name": image.name, "uri": f"clubb-artifact://{record['job_id']}/{image.name}", "sha256": sha256_file(image)})
-        actual = {
-            "start_seconds": float(selection.get("time_start_seconds", request.time_window.start_seconds)),
-            "duration_seconds": float(selection.get("average_minutes", duration_minutes)) * 60.0,
-        }
-        manifest = _ARTIFACT_STORE.create_manifest(
-            record["job_id"],
-            {
-                "job": record,
-                "source_run_id": request.run_id,
-                "case": case_name,
-                "requested_time_window": request.time_window.model_dump(),
-                "actual_time_window": actual,
-                "vertical_coordinate": {"name": "zt", "units": "m", "selection": request.vertical_coordinate},
-                "variables": names,
-                "files": files,
-            },
-        )
-        updated = _JOB_STORE.update(record["job_id"], state="finished", artifact_id=record["job_id"], manifest_path=str(manifest)) or record
-        publish_event(
-            "plot",
-            "Created immutable profile artifact",
-            f"artifact {record['job_id']} · source run {request.run_id} · {manifest}",
-            status="success",
-        )
-        return {"status": "finished", **updated, "uri": f"clubb-artifact://{record['job_id']}/manifest.json", "files": files}
-    except Exception as exc:
-        _JOB_STORE.update(record["job_id"], state="error", error={"code": "PROFILE_ARTIFACT_FAILED", "message": str(exc)[:500]})
-        raise
-
-
 def launch_compile_request(options: dict[str, Any], *, env_id: str = "current", job_id: str | None = None) -> dict[str, Any]:
-    """Start one compile through the broker-owned lifecycle used by Dash and MCP."""
+    """Start one compile through the broker-owned lifecycle used by Dash."""
     normalized = dict(options or {})
     if (broker_jobs().get("compile") or {}).get("state") in {"running", "stopping"}:
         raise ValueError("a CLUBB compile is already active")
@@ -2657,7 +1933,6 @@ def launch_compile_request(options: dict[str, Any], *, env_id: str = "current", 
         "Compile command started",
         str(job.get("command") or ""),
         status="running",
-        action={"type": "compile", "tab": "compile", "operation": "start", "job": dict(job)},
     )
     _background(_watch_compile, job, job_id)
     return {"status": "started", "pid": job.get("pid"), "command": job.get("command"), "job": dict(job)}
@@ -2681,7 +1956,6 @@ def launch_profile_request(settings: dict[str, Any]) -> dict[str, Any]:
         "Profile timing started",
         str(job.get("command_display") or ""),
         status="running",
-        action={"type": "profile", "tab": "profile"},
     )
     _background(_watch_profile, dict(job))
     return {"status": "started", "job": record}
@@ -2791,65 +2065,9 @@ def launch_rebuild_request(
         "Rebuild command started",
         str(job.get("command") or ""),
         status="running",
-        action={
-            "type": "compile",
-            "tab": "compile",
-            "operation": "start",
-            "job": dict(job),
-            "preserve_tab": True,
-        },
     )
     _background(_watch_compile, job, job_id)
     return {"status": "started", "pid": job.get("pid"), "command": job.get("command"), "job": dict(job)}
-
-
-def compile_clubb(
-    *,
-    debug: bool = True,
-    python_bindings: bool = False,
-    fresh: bool = False,
-    gptl: bool = False,
-    job_id: str | None = None,
-) -> dict[str, Any]:
-    """Start one normal CLUBB compile and stream real progress into Dash."""
-    options = {"debug": bool(debug), "run_tests": False, "python": bool(python_bindings), "fresh": bool(fresh), "openmp": False, "gptl": bool(gptl), "precision": "double", "gpu": "none", "toolchain": "auto", "extra_args": "", "module_stack": []}
-    return launch_compile_request(options, job_id=job_id)
-
-
-def run_scm(
-    case: str,
-    overrides: str = "",
-    config: str = "default",
-    stats_file: str = DEFAULT_STATS_NAME,
-    *,
-    cli_options: dict[str, Any] | None = None,
-    output_dir: str | None = None,
-) -> dict[str, Any]:
-    """Route the compatibility SCM surface through the typed submission path."""
-    case_name = _validate_case(case)
-    stats_name = _validated_stats_file(stats_file)
-    config_name = _valid_tune_config(config)
-    normalized_options = _normalize_dashboard_cli_options(cli_options)
-    override_args = _override_args(overrides)
-    assignments = override_args[1].split(",") if override_args else []
-    typed_overrides = {
-        name: value for name, value in (item.split("=", 1) for item in assignments)
-    }
-    typed_options = {
-        name: normalized_options[name]
-        for name in ("max_iters", "dt_main", "dt_rad", "tout")
-        if name in normalized_options
-    }
-    request = ScmRunRequest(
-        request_id=f"compat-scm-{time.time_ns()}",
-        case=case_name,
-        stats_file=stats_name,
-        config=config_name,
-        overrides=typed_overrides,
-        run_options=typed_options,
-        out_dir=str(output_dir or normalized_options.get("out_dir") or "") or None,
-    )
-    return submit_scm_run(request, native_cli_options=normalized_options)
 
 
 def _launch_scm_process(
@@ -3054,14 +2272,9 @@ def launch_tuning(
 ) -> dict[str, Any]:
     """Start a bounded, fully visible tuning job from a structured request.
 
-    The agent API deliberately accepts the same physics choices the Tune tab
-    displays, but not arbitrary executable text.  Dash receives the canonical
-    request and worker metadata immediately, so the user can inspect the exact
-    cases, windows, fields, ranges, flags, and stop control in the normal UI.
+    Record the exact worker request so it can be inspected and resumed.
     """
-    # The same guard applies to typed MCP, legacy bridge actions, and native
-    # Dash handoff.  Recovering first matters after a Dash/broker reload: the
-    # file-backed worker may still be running even when no in-memory Popen is.
+    # File-backed workers can survive a broker reload.
     recover_active_tuning_from_disk()
     active_tune = broker_jobs().get("tune") or {}
     if str(active_tune.get("state") or "") in {"running", "stopping"}:
@@ -3171,12 +2384,7 @@ def launch_tuning(
             "job_id": job_id,
         },
     )
-    event = publish_tune_request(
-        request,
-        job,
-        message="Showing agent tuning job in Tune",
-        detail=str(job.get("log_path") or ""),
-    )
+    event = publish_event("tune", "Started tuning job", str(job.get("log_path") or ""), status="running")
     _background(_watch_tuning, job, request, job_id)
     return {
         "status": "started",
@@ -3231,7 +2439,7 @@ def list_tuning_workspace_activity() -> dict[str, Any]:
 
 
 def load_tuning_workspace(workspace_id: str, revision_id: str) -> dict[str, Any]:
-    """Read one saved Tune execution for a readonly UI/MCP handoff."""
+    """Read one saved Tune execution for read-only display."""
     return load_tune_workspace_execution(workspace_id, revision_id)
 
 
@@ -3244,25 +2452,6 @@ def create_tuning_revision(workspace_id: str, revision_id: str, *, restart: bool
         "job": job.to_dict(),
         "kind": "restart" if restart else "revision",
     }
-
-
-def start_tuning_draft_revision(workspace_id: str, revision_id: str) -> dict[str, Any]:
-    """Start an unchanged saved draft through the ordinary validated Tune path."""
-    loaded = load_tune_workspace_execution(workspace_id, revision_id)
-    if str((loaded.get("execution") or {}).get("state") or "draft") not in {"draft", "idle"}:
-        raise ValueError("only an unstarted draft revision can be started")
-    request = dict(loaded.get("request") or {})
-    if not request:
-        raise ValueError("saved draft has no readable request")
-    request.update({"workspace_id": workspace_id, "revision_id": revision_id})
-    return launch_tuning_request(request)
-
-
-def restart_tuning_revision(workspace_id: str, revision_id: str) -> dict[str, Any]:
-    """Create and immediately start a fresh exact restart attempt."""
-    created = create_tuning_revision(workspace_id, revision_id, restart=True)
-    started = start_tuning_draft_revision(workspace_id, str(created["revision_id"]))
-    return {**created, "status": started.get("status"), "job": started.get("job"), "request": started.get("request")}
 
 
 def reset_tuning_revision(workspace_id: str, revision_id: str) -> dict[str, Any]:
@@ -3299,7 +2488,7 @@ def rename_tuning_workspace(workspace_id: str, display_name: str) -> dict[str, A
 
 
 def delete_tuning_workspace(workspace_id: str) -> dict[str, Any]:
-    """Delete an inactive Tune workspace after an explicit UI/MCP request."""
+    """Delete an inactive Tune workspace after an explicit dashboard request."""
     delete_tune_workspace(workspace_id)
     return {"deleted": workspace_id}
 
@@ -3313,14 +2502,7 @@ def stop_tuning() -> dict[str, Any]:
         request = json.loads(Path(str(job.get("request_path") or "")).read_text(encoding="utf-8"))
     except (OSError, ValueError, TypeError):
         request = {}
-    event = publish_tune_request(
-        request,
-        job,
-        message="Stop requested for tuning job",
-        detail=str(job.get("log_path") or ""),
-        status="info",
-        operation="stop",
-    )
+    event = publish_event("tune", "Stop requested", str(job.get("log_path") or ""))
     update_broker_job("tune", state="stopping", request=request)
     return {"status": "stop_requested", "activity_id": event["id"], "pid": job.get("pid"), "job_dir": job.get("job_dir")}
 
@@ -3359,33 +2541,6 @@ def stop_profile() -> dict[str, Any]:
         status="info",
     )
     return {"status": "stop_requested", "pid": job.get("pid")}
-
-
-def stop_run(case: str, output_dir: str | None = None) -> dict[str, Any]:
-    """Stop one unambiguous broker-owned SCM case process."""
-    case_name = _validate_case(case)
-    target = (
-        _canonical_output_directory(resolve_output_dir(output_dir))
-        if output_dir is not None
-        else None
-    )
-    candidates = [
-        record
-        for record in _matching_scm_records(
-            case_name,
-            target,
-            states={"running", "stopping"},
-        )
-        if ((record.get("runtime") or {}).get("proc_data") or {}).get("pid")
-    ]
-    if not candidates:
-        raise ValueError(f"no broker-owned {case_name} run is running")
-    if len(candidates) > 1:
-        raise ValueError(
-            f"multiple {case_name} runs are active; stop one by job_id or output_dir"
-        )
-    result = _cancel_scm_job(str(candidates[0].get("job_id") or ""))
-    return dict(result.get("operation") or result)
 
 
 def stop_all_broker_work(*, reason: str = "dashboard manager is stopping") -> dict[str, Any]:
@@ -3571,7 +2726,7 @@ def run_tuning_loss(
         case_names,
         fields if selected_mode == "window" else [],
         param_sets,
-        rank=f"agent_{selected_mode}",
+        rank=f"dashboard_{selected_mode}",
         case_configs=case_configs if selected_mode == "window" else None,
         run_mode=selected_mode,
         config=str(request.get("config") or "default"),
@@ -3587,7 +2742,6 @@ def run_tuning_loss(
         f"Started {selected_mode} result run",
         f"{len(param_sets)} leaderboard row(s) | pid: {run_data.get('pid')} | log: {run_data.get('log_path')}",
         status="running",
-        action={"type": "tab", "tab": "tune"},
     )
     _background(_watch_tuning_loss_run, run_data, job_id)
     return {
@@ -3600,785 +2754,13 @@ def run_tuning_loss(
     }
 
 
-def plot_profiles(
-    case: str,
-    variables: list[str],
-    time_seconds: float | None = None,
-    *,
-    run_id: str | None = None,
-    output_dir: str | None = None,
-    output_dirs: list[str] | None = None,
-    time_start_seconds: float | None = None,
-    average_minutes: float | None = None,
-    window_preset: str | None = None,
-    benchmark_sources: list[str] | None = None,
-) -> dict[str, Any]:
-    """Open profile variables with optional validated benchmark overlays."""
-    case_name = _validate_case(case)
-    selected_run_id, selected_output_dirs = _plot_output_selection(
-        case_name,
-        run_id,
-        output_dir,
-        output_dirs,
-    )
-    case_data, selection = _profile_selection(
-        case_name,
-        time_seconds=time_seconds,
-        time_start_seconds=time_start_seconds,
-        average_minutes=average_minutes,
-        window_preset=window_preset,
-        require_case_data=False,
-        output_dirs=selected_output_dirs,
-    )
-    request = {
-        "operation": "set_view",
-        "case": case_name,
-        "variables": variables,
-        "_normalized_common": selection,
-    }
-    if benchmark_sources is not None:
-        request["benchmark_sources"] = benchmark_sources
-    validated = validate_plot_request(case_data or {}, request)
-    names = validated["variables"]
-    selection = {
-        key: value
-        for key, value in validated.items()
-        if key in {"time_start_seconds", "average_minutes", "window_preset", "benchmark_sources"}
-    }
-    event = publish_plot_request(
-        case_name,
-        names,
-        output_dir=selected_output_dirs[0] if selected_output_dirs else "output",
-        output_dirs=(
-            selected_output_dirs
-            if selected_output_dirs is not None and len(selected_output_dirs) > 1
-            else None
-        ),
-        **selection,
-    )
-    return {
-        "status": "requested",
-        "activity_id": event["id"],
-        "case": case_name,
-        "variables": names,
-        "run_id": selected_run_id or None,
-        "output_directory": selected_output_dirs[0] if selected_output_dirs else "output",
-        "output_directories": selected_output_dirs or ["output"],
-        **selection,
-    }
-
-
-def add_budget_plot(
-    case: str,
-    budget_group: str = "wp2",
-    *,
-    run_id: str | None = None,
-    output_dir: str | None = None,
-    time_start_seconds: float | None = None,
-    average_minutes: float | None = None,
-    window_preset: str | None = None,
-) -> dict[str, Any]:
-    """Add a validated budget plot request to the active Plot tab."""
-    case_name = _validate_case(case)
-    selected_run_id, output_dirs = _plot_output_selection(case_name, run_id, output_dir)
-
-    case_data = _profile_case_data(case_name, required=True, output_dirs=output_dirs)
-    validated = validate_plot_request(
-        case_data or {},
-        {
-            "operation": "add_budget",
-            "case": case_name,
-            "budget_group": budget_group,
-            "time_start_seconds": time_start_seconds,
-            "average_minutes": average_minutes,
-            "window_preset": window_preset,
-        },
-    )
-    event = publish_budget_request(
-        case_name,
-        validated["budget_group"],
-        output_dir=output_dirs[0] if output_dirs else "output",
-        time_start_seconds=validated.get("time_start_seconds"),
-        average_minutes=validated.get("average_minutes"),
-        window_preset=validated.get("window_preset"),
-    )
-    return {
-        "status": "requested",
-        "activity_id": event["id"],
-        "case": case_name,
-        "plot_type": "budget",
-        "budget_group": validated["budget_group"],
-        "run_id": selected_run_id or None,
-        "output_directory": output_dirs[0] if output_dirs else "output",
-        **{
-            key: value
-            for key, value in validated.items()
-            if key in {"time_start_seconds", "average_minutes", "window_preset"}
-        },
-    }
-
-
-def list_plot_instances() -> dict[str, Any]:
-    """List the currently mounted Plot cards from the live dashboard snapshot."""
-    snapshot = read_activity().get("plot_instances") or {}
-    if not isinstance(snapshot, dict) or snapshot.get("plots") is None:
-        raise ValueError("the active dashboard has not published its Plot state yet")
-    return {
-        "status": "available",
-        "case": str(snapshot.get("case") or ""),
-        "output_dirs": [str(path) for path in snapshot.get("output_dirs") or []],
-        "plots": [dict(item) for item in snapshot.get("plots") or [] if isinstance(item, dict)],
-        "next_id": int(snapshot.get("next_id") or 0),
-    }
-
-
-def remove_plot_instance(plot_id: int) -> dict[str, Any]:
-    """Publish a validated request to remove one live Plot card by stable ID."""
-    snapshot = list_plot_instances()
-    normalized_id = plot_service.normalize_plot_id(plot_id)
-    owned_ids = {
-        plot_service.normalize_plot_id(item.get("id"))
-        for item in snapshot["plots"]
-        if isinstance(item, dict) and item.get("id") is not None
-    }
-    if normalized_id not in owned_ids:
-        raise ValueError(f"plot_id {normalized_id} is not an active Plot card owned by this dashboard")
-    event = publish_plot_remove_request(normalized_id, case=snapshot.get("case", ""))
-    return {
-        "status": "requested",
-        "activity_id": event["id"],
-        "tab": "plots",
-        "operation": "remove",
-        "plot_id": normalized_id,
-        "case": snapshot.get("case") or None,
-    }
-
-
-def save_profile_png(
-    case: str,
-    variables: list[str],
-    *,
-    time_start_seconds: float | None = None,
-    average_minutes: float | None = None,
-    window_preset: str | None = None,
-) -> dict[str, Any]:
-    """Render selected native profile views to durable PNG files under output/."""
-    case_name = _validate_case(case)
-    case_data, selection = _profile_selection(
-        case_name,
-        time_start_seconds=time_start_seconds,
-        average_minutes=average_minutes,
-        window_preset=window_preset,
-        require_case_data=True,
-    )
-    names = _validated_profile_names(variables, case_data)
-    context = _profile_global_context(case_data, selection)
-    stamp = time.strftime("%Y%m%d_%H%M%S")
-    saved_paths: list[str] = []
-    for index, var_name in enumerate(names, start=1):
-        figure = profile_plot.build_figure({"var": var_name, "size": "normal"}, context)
-        safe_var = re.sub(r"[^A-Za-z0-9_.-]+", "_", var_name).strip("._") or "profile"
-        destination = _PROFILE_EXPORT_DIR / f"{case_name}_{safe_var}_{stamp}_{index}.png"
-        _write_profile_figure_png(figure, destination)
-        saved_paths.append(str(destination))
-    event = publish_event(
-        "plot",
-        f"Saved {len(saved_paths)} profile PNG{'s' if len(saved_paths) != 1 else ''}",
-        "\n".join(saved_paths),
-        status="success",
-        action={"type": "profile", "tab": "plots", "operation": "set_view", "case": case_name, "variables": names, **selection},
-    )
-    return {
-        "status": "saved",
-        "activity_id": event["id"],
-        "case": case_name,
-        "variables": names,
-        "paths": saved_paths,
-        **selection,
-    }
-
-
-def open_dashboard(tab: str) -> dict[str, Any]:
-    """Open a safe top-level dashboard tab without issuing a model command."""
-    aliases = {
-        "notes": "misc",
-    }
-    value = aliases.get(str(tab or "").strip(), str(tab or "").strip())
-    allowed = {"tutorial", "compile", "run", "profile", "tune", "plots", "reports", "misc"}
-    if value not in allowed:
-        raise ValueError(f"tab must be one of: {', '.join(sorted(allowed))}")
-    event = publish_tab_request(value, f"Opening {value.replace('_', ' ').title()}")
-    return {"status": "requested", "activity_id": event["id"], "tab": value}
-
-
-def open_note(slug: str) -> dict[str, Any]:
-    """Open one registered investigation report in Misc by stable slug."""
-    from dash_app.misc_tab.registry import discover_subtabs
-    value = str(slug or "").strip()
-    valid = {subtab.slug for subtab in discover_subtabs()}
-    if value not in valid:
-        raise ValueError(f"unknown notes report: {value}")
-    event = publish_tab_request(
-        "misc",
-        f"Opening Misc report: {value}",
-        report_slug=value,
-        type="misc",
-        operation="open_report",
-    )
-    return {"status": "requested", "activity_id": event["id"], "slug": value}
-
-
-def open_document(path: str) -> dict[str, Any]:
-    """Open a PDF, Markdown or plain-text file identified relative to doc/."""
-    from dash_app.reports_tab.catalog import resolve_document
-
-    value = str(path or "").strip()
-    if resolve_document(value) is None:
-        raise ValueError(f"unknown or unavailable document: {value}")
-    event = publish_tab_request(
-        "reports", f"Opening document: {value}", type="reports",
-        operation="open_document", path=value,
-    )
-    return {"status": "requested", "activity_id": event["id"], "path": value}
-
-
-def open_tutorial_lesson(lesson: str) -> dict[str, Any]:
-    """Open one known Tutorial page in the active Dash browser."""
-    value = str(lesson or "").strip()
-    allowed = {"tutorial-welcome", "tutorial-equations", "tutorial-adg1-explorer"}
-    if value not in allowed:
-        raise ValueError("unknown tutorial lesson")
-    event = publish_tab_request(
-        "tutorial",
-        f"Opening tutorial lesson: {value.removeprefix('tutorial-').replace('-', ' ')}",
-        type="tutorial",
-        operation="open_lesson",
-        lesson=value,
-    )
-    return {"status": "requested", "activity_id": event["id"], "lesson": value}
-
-
-def inspect_compile() -> dict[str, Any]:
-    """Return the broker's current compile record without requiring a live browser."""
-    record = broker_jobs().get("compile")
-    return {"status": "idle" if not record else str(record.get("state") or "unknown"), "job": record}
-
-
-def inspect_runs(case: str | None = None) -> dict[str, Any]:
-    """Return broker-owned SCM records, optionally narrowed to one case."""
-    runs = {
-        str(record.get("run_id") or record.get("job_id") or ""): _scm_run_view(record)
-        for record in _JOB_STORE.list_kind("scm")
-        if str(record.get("visibility") or "user") == "user"
-    }
-    if case is None or not str(case).strip():
-        return {"runs": runs}
-    case_name = _validate_case(str(case))
-    matching = [record for record in runs.values() if record.get("case") == case_name]
-    latest = max(matching, key=lambda record: record.get("updated_at") or 0, default=None)
-    return {"case": case_name, "run": latest}
-
-
-def inspect_dashboard(tab: str | None = None) -> dict[str, Any]:
-    """Describe agent-ready tabs together with lightweight live choices/status."""
-    manifest = describe_tabs(tab)
-    manifest["dashboard"] = dashboard_registry.dashboard_status()
-    for entry in manifest["tabs"]:
-        tab_name = entry["tab"]
-        entry["operations"] = [
-            operation
-            for operation in entry["operations"]
-            if (tab_name, str(operation.get("name") or "")) in _BROWSER_HANDOFF_OPERATIONS
-        ]
-        if tab_name == "tutorial":
-            entry["context"] = {
-                "lessons": ["tutorial-welcome", "tutorial-equations", "tutorial-adg1-explorer"]
-            }
-        elif tab_name == "misc":
-            from dash_app.misc_tab.registry import discover_subtabs
-
-            entry["context"] = {
-                "subtabs": [
-                    {"slug": subtab.slug, "title": subtab.title}
-                    for subtab in discover_subtabs()
-                ],
-            }
-        elif tab_name == "reports":
-            from dash_app.reports_tab.catalog import discover_documents
-
-            entry["context"] = {
-                "root": "doc", "formats": ["pdf", "md", "txt"],
-                "documents": [{"path": document.path} for document in discover_documents()],
-            }
-        elif tab_name == "compile":
-            entry["context"] = inspect_compile()
-        elif tab_name == "run":
-            entry["context"] = {
-                "available_cases": available_case_names(),
-                **inspect_runs(),
-            }
-        elif tab_name == "tune":
-            entry["context"] = {
-                "configs": [
-                    str(item.get("value") or "")
-                    for item in available_tunable_configs()
-                    if str(item.get("value") or "")
-                ],
-                "active": inspect_tuning(),
-            }
-        elif tab_name == "plots":
-            entry["context"] = {
-                "output_cases": sorted(scan_output_cases([str(REPO_ROOT / "output")])),
-                "time_presets": ["loss", "pyplotgen"],
-            }
-    return manifest
-
-
-def invoke_dashboard(tab: str, operation: str, arguments: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Request a visible browser handoff through the deprecated generic API."""
-    key = (str(tab or "").strip(), str(operation or "").strip())
-    if key not in _BROWSER_HANDOFF_OPERATIONS:
-        raise ValueError(
-            "invoke_dashboard is compatibility-only for visible browser handoff; "
-            "use a typed MCP domain operation for scientific work or job state"
-        )
-    dashboard = dashboard_registry.dashboard_status()
-    if dashboard.get("status") != "available":
-        return {
-            "tab": str(tab),
-            "operation": str(operation),
-            "error": {
-                "code": "DASHBOARD_UNAVAILABLE",
-                "message": "no live dashboard is registered for this checkout",
-            },
-            "dashboard": dashboard,
-        }
-    result = invoke_tab_operation(tab, operation, arguments)
-    return {"tab": str(tab), "operation": str(operation), **dict(result or {})}
-
-
-def _register_dashboard_operations() -> None:
-    """Register top-level tabs once; handlers retain their normal tab-owned validation."""
-    tabs = {
-        "tutorial": ("Tutorial", "Interactive teaching demos and CLUBB-equation walkthroughs."),
-        "reports": ("Documents", "PDF, Markdown and plain-text files under doc/."),
-        "misc": ("Misc", "Interactive investigations and focused diagnostics."),
-        "compile": ("Compile", "Configured CLUBB builds, logs, and build status."),
-        "run": ("Run", "Checked-in SCM case execution and live output."),
-        "profile": ("Profile", "Concurrent CLUBB timing sweeps and performance plots."),
-        "tune": ("Tune", "Structured parameter tuning, status, and result reruns."),
-        "plots": ("Plots", "Profile and diagnostic plots backed by CLUBB NetCDF output."),
-    }
-    for tab_name, (title, description) in tabs.items():
-        register_tab(tab_name, title, description)
-        register_operation(
-            tab_name,
-            "navigate",
-            f"Open the {title} tab in the active Dash browser.",
-            {"type": "object", "properties": {}},
-            lambda _arguments, target=tab_name: open_dashboard(target),
-        )
-
-    register_operation(
-        "reports", "open_document", "Open a PDF, Markdown or plain-text document by its path relative to doc/.",
-        {"type": "object", "required": ["path"], "properties": {"path": {"type": "string"}}},
-        lambda arguments: open_document(arguments.get("path", "")),
-    )
-    register_operation(
-        "misc",
-        "open_report",
-        "Open one registered investigation report in Misc by stable slug.",
-        {"type": "object", "required": ["slug"], "properties": {"slug": {"type": "string"}}},
-        lambda arguments: open_note(arguments.get("slug", "")),
-    )
-    register_operation(
-        "tutorial",
-        "open_lesson",
-        "Open a Tutorial page without relying on a browser click.",
-        {
-            "type": "object",
-            "required": ["lesson"],
-            "properties": {
-                "lesson": {
-                    "enum": ["tutorial-welcome", "tutorial-equations", "tutorial-adg1-explorer"]
-                }
-            },
-        },
-        lambda arguments: open_tutorial_lesson(arguments.get("lesson", "")),
-    )
-    register_operation(
-        "compile",
-        "start",
-        "Start a normal CLUBB compile and show its native console.",
-        {
-            "type": "object",
-            "properties": {
-                "debug": {"type": "boolean", "default": True},
-                "python_bindings": {"type": "boolean", "default": False},
-                "fresh": {"type": "boolean", "default": False},
-                "gptl": {"type": "boolean", "default": False},
-            },
-        },
-        lambda arguments: compile_clubb(
-            debug=arguments.get("debug", True),
-            python_bindings=arguments.get("python_bindings", False),
-            fresh=arguments.get("fresh", False),
-            gptl=arguments.get("gptl", False),
-        ),
-    )
-    register_operation(
-        "compile",
-        "stop",
-        "Request a stop for the current broker-owned compile.",
-        {"type": "object", "properties": {}},
-        lambda _arguments: stop_compile(),
-    )
-    register_operation(
-        "compile",
-        "inspect",
-        "Read the current broker-owned compile state and log metadata.",
-        {"type": "object", "properties": {}},
-        lambda _arguments: inspect_compile(),
-    )
-    register_operation(
-        "run",
-        "start",
-        "Run one checked-in SCM case with safe key=value overrides.",
-        {
-            "type": "object",
-            "required": ["case"],
-            "properties": {
-                "case": {"type": "string"},
-                "overrides": {"type": "string", "default": ""},
-                "config": {"type": "string", "default": "default"},
-                "stats_file": {"type": "string", "default": DEFAULT_STATS_NAME},
-            },
-        },
-        lambda arguments: run_scm(
-            arguments.get("case", ""),
-            arguments.get("overrides", ""),
-            arguments.get("config", "default"),
-            arguments.get("stats_file", DEFAULT_STATS_NAME),
-        ),
-    )
-    register_operation(
-        "run",
-        "stop",
-        "Stop one broker-owned SCM case, narrowed by output directory if needed.",
-        {
-            "type": "object",
-            "required": ["case"],
-            "properties": {
-                "case": {"type": "string"},
-                "output_dir": {"type": "string"},
-            },
-        },
-        lambda arguments: stop_run(
-            arguments.get("case", ""), arguments.get("output_dir")
-        ),
-    )
-    register_operation(
-        "run",
-        "inspect",
-        "Read broker-owned SCM case records, optionally for one case.",
-        {"type": "object", "properties": {"case": {"type": "string"}}},
-        lambda arguments: inspect_runs(arguments.get("case")),
-    )
-    register_operation(
-        "plots",
-        "set_view",
-        "Open selected profile variables with custom physical time controls and optional validated benchmark overlays.",
-        {
-            "type": "object",
-            "required": ["case", "variables"],
-            "properties": {
-                "case": {"type": "string"},
-                "variables": {"type": "array", "items": {"type": "string"}},
-                "run_id": {
-                    "type": "string",
-                    "description": "Optional immutable SCM run selection; preferred over mutable output/.",
-                },
-                "output_dir": {
-                    "type": "string",
-                    "description": "Optional output directory below repository output/; use when run_id is unavailable.",
-                },
-                "output_dirs": {
-                    "type": "array",
-                    "items": {"type": "string"},
-                    "minItems": 1,
-                    "maxItems": 8,
-                    "description": "Ordered output directories for native Plot-tab comparison mode.",
-                },
-                "time_start_seconds": {"type": "number"},
-                "average_minutes": {"type": "number"},
-                "window_preset": {"enum": ["loss", "pyplotgen"]},
-                "benchmark_sources": {
-                    "type": "array",
-                    "items": {"type": "string", "enum": ["sam", "coamps"]},
-                    "description": "Optional exact overlay selection; omitted preserves the current/default UI selection.",
-                },
-            },
-        },
-        lambda arguments: plot_profiles(
-            arguments.get("case", ""),
-            arguments.get("variables") or [],
-            run_id=arguments.get("run_id"),
-            output_dir=arguments.get("output_dir"),
-            output_dirs=arguments.get("output_dirs") if "output_dirs" in arguments else None,
-            time_start_seconds=arguments.get("time_start_seconds"),
-            average_minutes=arguments.get("average_minutes"),
-            window_preset=arguments.get("window_preset"),
-            benchmark_sources=arguments.get("benchmark_sources") if "benchmark_sources" in arguments else None,
-        ),
-    )
-    register_operation(
-        "plots",
-        "add_budget",
-        "Add one validated budget plot card, defaulting to the WP2 budget group.",
-        {
-            "type": "object",
-            "required": ["case"],
-            "properties": {
-                "case": {"type": "string"},
-                "budget_group": {
-                    "type": "string",
-                    "default": "wp2",
-                    "description": "Validated budget group from the selected output; wp2 is the default.",
-                },
-                "run_id": {
-                    "type": "string",
-                    "description": "Optional immutable SCM run selection; preferred over mutable output/.",
-                },
-                "output_dir": {
-                    "type": "string",
-                    "description": "Optional output directory below repository output/; use when run_id is unavailable.",
-                },
-                "time_start_seconds": {"type": "number"},
-                "average_minutes": {"type": "number"},
-                "window_preset": {"enum": ["loss", "pyplotgen"]},
-            },
-        },
-        lambda arguments: add_budget_plot(
-            arguments.get("case", ""),
-            arguments.get("budget_group", "wp2"),
-            run_id=arguments.get("run_id"),
-            output_dir=arguments.get("output_dir"),
-            time_start_seconds=arguments.get("time_start_seconds"),
-            average_minutes=arguments.get("average_minutes"),
-            window_preset=arguments.get("window_preset"),
-        ),
-    )
-    register_operation(
-        "plots",
-        "list",
-        "List the active Plot cards with stable IDs and validated family selections.",
-        {"type": "object", "properties": {}},
-        lambda _arguments: list_plot_instances(),
-    )
-    register_operation(
-        "plots",
-        "remove",
-        "Remove one active Plot card by its stable ID.",
-        {
-            "type": "object",
-            "required": ["plot_id"],
-            "properties": {
-                "plot_id": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "description": "Stable ID returned by plots.list.",
-                },
-            },
-        },
-        lambda arguments: remove_plot_instance(arguments.get("plot_id")),
-    )
-    register_operation(
-        "plots",
-        "export_profiles",
-        "Save selected profile figures as PNG artifacts under output/agent_exports.",
-        {
-            "type": "object",
-            "required": ["case", "variables"],
-            "properties": {
-                "case": {"type": "string"},
-                "variables": {"type": "array", "items": {"type": "string"}},
-                "time_start_seconds": {"type": "number"},
-                "average_minutes": {"type": "number"},
-                "window_preset": {"enum": ["loss", "pyplotgen"]},
-            },
-        },
-        lambda arguments: save_profile_png(
-            arguments.get("case", ""),
-            arguments.get("variables") or [],
-            time_start_seconds=arguments.get("time_start_seconds"),
-            average_minutes=arguments.get("average_minutes"),
-            window_preset=arguments.get("window_preset"),
-        ),
-    )
-    register_operation(
-        "tune",
-        "launch",
-        "Launch a bounded structured tuning request and populate the native Tune controls.",
-        {
-            "type": "object",
-            "required": ["cases", "parameter_ranges"],
-            "properties": {
-                "cases": {"type": "array"},
-                "parameter_ranges": {"type": "array"},
-                "fields": {"type": "array"},
-                "config": {"type": "string", "default": "default"},
-                "strategy": {"type": "string", "default": "random"},
-                "strategy_options": {"type": "object", "description": "Typed options declared by tuner.algorithm_registry"},
-                "batch_size": {"type": "integer", "default": 1},
-                "max_workers": {"type": "integer", "default": 1},
-                "loss_weights": {"type": "object", "properties": {name: {"type": "number", "exclusiveMinimum": 0} for name in ("mean", "std", "corr")}, "additionalProperties": False},
-                "aggregation_mode": {"type": "string"},
-                "aggregation_weights": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4},
-                "overrides": {"type": "string", "default": ""},
-            },
-        },
-        lambda arguments: launch_tuning(
-            arguments.get("cases") or [],
-            arguments.get("parameter_ranges") or [],
-            arguments.get("fields"),
-            config=arguments.get("config", "default"),
-            strategy=arguments.get("strategy", "random"),
-            strategy_options=arguments.get("strategy_options"),
-            batch_size=arguments.get("batch_size", 1),
-            max_workers=arguments.get("max_workers", 1),
-            loss_weights=arguments.get("loss_weights", DEFAULT_LOSS_WEIGHTS),
-            aggregation_mode=arguments.get("aggregation_mode", DEFAULT_AGGREGATION_MODE),
-            aggregation_weights=arguments.get("aggregation_weights", DEFAULT_AGGREGATION_WEIGHTS),
-            overrides=arguments.get("overrides", ""),
-        ),
-    )
-    register_operation(
-        "tune",
-        "stop",
-        "Request a graceful stop for the active tuning worker.",
-        {"type": "object", "properties": {}},
-        lambda _arguments: stop_tuning(),
-    )
-    register_operation(
-        "tune",
-        "inspect",
-        "Read the active Tune request, status, results path, and log path.",
-        {"type": "object", "properties": {}},
-        lambda _arguments: inspect_tuning(),
-    )
-    register_operation(
-        "tune",
-        "list_workspaces",
-        "List saved Tune workspaces, revisions, status, timestamps, and disk use.",
-        {"type": "object", "properties": {}},
-        lambda _arguments: list_tuning_workspaces(),
-    )
-    register_operation(
-        "tune",
-        "load_workspace",
-        "Load one immutable Tune workspace revision and its request, status, and results.",
-        {
-            "type": "object",
-            "required": ["workspace_id", "revision_id"],
-            "properties": {"workspace_id": {"type": "string"}, "revision_id": {"type": "string"}},
-        },
-        lambda arguments: load_tuning_workspace(arguments.get("workspace_id", ""), arguments.get("revision_id", "")),
-    )
-    register_operation(
-        "tune",
-        "new_revision",
-        "Clone a stopped/finished revision into an editable unstarted revN draft.",
-        {
-            "type": "object",
-            "required": ["workspace_id", "revision_id"],
-            "properties": {"workspace_id": {"type": "string"}, "revision_id": {"type": "string"}},
-        },
-        lambda arguments: create_tuning_revision(arguments.get("workspace_id", ""), arguments.get("revision_id", "")),
-    )
-    register_operation(
-        "tune",
-        "restart_revision",
-        "Create and start a fresh exact <revision>_restartN attempt.",
-        {
-            "type": "object",
-            "required": ["workspace_id", "revision_id"],
-            "properties": {"workspace_id": {"type": "string"}, "revision_id": {"type": "string"}},
-        },
-        lambda arguments: restart_tuning_revision(arguments.get("workspace_id", ""), arguments.get("revision_id", "")),
-    )
-    register_operation(
-        "tune",
-        "reset_revision",
-        "Delete one inactive revision's generated data and restore its editable draft.",
-        {
-            "type": "object",
-            "required": ["workspace_id", "revision_id"],
-            "properties": {"workspace_id": {"type": "string"}, "revision_id": {"type": "string"}},
-        },
-        lambda arguments: reset_tuning_revision(arguments.get("workspace_id", ""), arguments.get("revision_id", "")),
-    )
-    register_operation(
-        "tune",
-        "start_draft_revision",
-        "Start an unchanged saved draft revision.",
-        {
-            "type": "object",
-            "required": ["workspace_id", "revision_id"],
-            "properties": {"workspace_id": {"type": "string"}, "revision_id": {"type": "string"}},
-        },
-        lambda arguments: start_tuning_draft_revision(arguments.get("workspace_id", ""), arguments.get("revision_id", "")),
-    )
-    register_operation(
-        "tune",
-        "resume_revision",
-        "Continue one gracefully stopped Tune revision from its saved scheduler checkpoint.",
-        {
-            "type": "object",
-            "required": ["workspace_id", "revision_id"],
-            "properties": {"workspace_id": {"type": "string"}, "revision_id": {"type": "string"}},
-        },
-        lambda arguments: resume_tuning_revision(arguments.get("workspace_id", ""), arguments.get("revision_id", "")),
-    )
-    register_operation(
-        "tune",
-        "run_leaderboard",
-        "Rerun up to 16 current leaderboard rows through window-loss or complete SCM mode.",
-        {
-            "type": "object",
-            "properties": {"mode": {"enum": ["window", "complete"], "default": "window"}, "max_results": {"type": "integer", "default": 16}},
-        },
-        lambda arguments: run_tuning_loss(arguments.get("mode", "window"), arguments.get("max_results", 16)),
-    )
-
-
-_register_dashboard_operations()
-
-
-def allowed_action_names() -> list[str]:
-    """Return the external browser-handoff actions accepted by the broker."""
-    return [
-        "inspect_dashboard",
-        "invoke_dashboard",
-    ]
-
-
 def dispatch(action: str, payload: dict[str, Any]) -> dict[str, Any]:
     """Dispatch only registered semantic operations; never execute raw commands."""
     if action == "stop_all_broker_work":
         return stop_all_broker_work(reason=str(payload.get("reason") or "dashboard manager is stopping"))
     if _BROKER_SHUTTING_DOWN.is_set():
         raise ValueError("the dashboard runtime broker is shutting down")
-    # These typed domain mutations are accepted only through the gateway's
-    # private internal-action path.  Keeping their validation and launch here
-    # makes the detached broker own every watcher thread, so an MCP adapter
-    # restart cannot orphan a Compile, SCM, Tune, or artifact job.
-    if action == "domain_submit_compile":
-        return submit_compile(CompileRequest.model_validate(payload.get("request") or {}))
-    if action == "domain_submit_scm_run":
-        return submit_scm_run(
-            ScmRunRequest.model_validate(payload.get("request") or {}),
-            origin=str(payload.get("submission_origin") or "unknown"),
-        )
+    # Validate batch requests again in the process that owns the workers.
     if action == "domain_submit_scm_batch":
         return submit_scm_batch(
             ScmRunBatchRequest.model_validate(payload.get("request") or {}),
@@ -4386,69 +2768,10 @@ def dispatch(action: str, payload: dict[str, Any]) -> dict[str, Any]:
             native_cli_options=payload.get("native_cli_options") if "native_cli_options" in payload else None,
             origin=str(payload.get("submission_origin") or "unknown"),
         )
-    if action == "domain_submit_tune":
-        return submit_tune(TuneRequest.model_validate(payload.get("request") or {}))
-    if action == "domain_submit_leaderboard_rerun":
-        return submit_leaderboard_rerun(
-            LeaderboardRerunRequest.model_validate(payload.get("request") or {})
-        )
-    if action == "domain_create_profile_artifact":
-        return create_profile_artifact(
-            ProfileArtifactRequest.model_validate(payload.get("request") or {})
-        )
-    if action == "domain_cancel_job":
-        return cancel_job(str(payload.get("job_id") or ""))
     if action == "domain_cancel_all_scm":
         return cancel_all_scm_runs()
     if action == "clear_terminal_scm_session":
         return clear_terminal_scm_session()
-    if action == "domain_create_tune_revision":
-        return create_tuning_revision(
-            str(payload.get("workspace_id") or ""),
-            str(payload.get("revision_id") or ""),
-        )
-    if action == "domain_restart_tune_revision":
-        return restart_tuning_revision(
-            str(payload.get("workspace_id") or ""),
-            str(payload.get("revision_id") or ""),
-        )
-    if action == "domain_reset_tune_revision":
-        return reset_tuning_revision(
-            str(payload.get("workspace_id") or ""),
-            str(payload.get("revision_id") or ""),
-        )
-    if action == "domain_start_tune_draft_revision":
-        return start_tuning_draft_revision(
-            str(payload.get("workspace_id") or ""),
-            str(payload.get("revision_id") or ""),
-        )
-    if action == "domain_resume_tune_revision":
-        return resume_tuning_revision(
-            str(payload.get("workspace_id") or ""),
-            str(payload.get("revision_id") or ""),
-        )
-    if action == "domain_rename_tune_workspace":
-        return rename_tuning_workspace(
-            str(payload.get("workspace_id") or ""),
-            str(payload.get("display_name") or ""),
-        )
-    if action == "domain_delete_tune_workspace":
-        return delete_tuning_workspace(str(payload.get("workspace_id") or ""))
-    if action == "inspect_dashboard":
-        return inspect_dashboard(payload.get("tab"))
-    if action == "invoke_dashboard":
-        return invoke_dashboard(
-            payload.get("tab", ""),
-            payload.get("operation", ""),
-            payload.get("arguments") or {},
-        )
-    if action == "compile_clubb":
-        return compile_clubb(
-            debug=payload.get("debug", True),
-            python_bindings=payload.get("python_bindings", False),
-            fresh=payload.get("fresh", False),
-            gptl=payload.get("gptl", False),
-        )
     if action == "launch_compile_request":
         return launch_compile_request(dict(payload.get("options") or {}), env_id=payload.get("env_id", "current"))
     if action == "launch_profile_request":
@@ -4473,50 +2796,6 @@ def dispatch(action: str, payload: dict[str, Any]) -> dict[str, Any]:
             dict(payload.get("discovery") or {}),
             str(payload.get("label") or "selected builds"),
         )
-    if action == "run_scm":
-        return run_scm(
-            payload.get("case", ""),
-            payload.get("overrides", ""),
-            payload.get("config", "default"),
-            payload.get("stats_file", DEFAULT_STATS_NAME),
-        )
-    if action == "plot_profiles":
-        return plot_profiles(
-            payload.get("case", ""),
-            payload.get("variables") or [],
-            payload.get("time_seconds"),
-            time_start_seconds=payload.get("time_start_seconds"),
-            average_minutes=payload.get("average_minutes"),
-            window_preset=payload.get("window_preset"),
-            benchmark_sources=payload.get("benchmark_sources") if "benchmark_sources" in payload else None,
-        )
-    if action == "save_profile_png":
-        return save_profile_png(
-            payload.get("case", ""),
-            payload.get("variables") or [],
-            time_start_seconds=payload.get("time_start_seconds"),
-            average_minutes=payload.get("average_minutes"),
-            window_preset=payload.get("window_preset"),
-        )
-    if action == "open_dashboard":
-        return open_dashboard(payload.get("tab", ""))
-    if action == "open_note":
-        return open_note(payload.get("slug", ""))
-    if action == "launch_tuning":
-        return launch_tuning(
-            payload.get("cases") or [],
-            payload.get("parameter_ranges") or [],
-            payload.get("fields"),
-            config=payload.get("config", "default"),
-            strategy=payload.get("strategy", "random"),
-            strategy_options=payload.get("strategy_options"),
-            batch_size=payload.get("batch_size", 1),
-            max_workers=payload.get("max_workers", 1),
-            loss_weights=payload.get("loss_weights", DEFAULT_LOSS_WEIGHTS),
-            aggregation_mode=payload.get("aggregation_mode", DEFAULT_AGGREGATION_MODE),
-            aggregation_weights=payload.get("aggregation_weights", DEFAULT_AGGREGATION_WEIGHTS),
-            overrides=payload.get("overrides", ""),
-        )
     if action == "launch_tuning_request":
         return launch_tuning_request(payload.get("request") or {})
     if action == "list_tuning_workspaces":
@@ -4531,10 +2810,6 @@ def dispatch(action: str, payload: dict[str, Any]) -> dict[str, Any]:
             payload.get("revision_id", ""),
             restart=bool(payload.get("restart", False)),
         )
-    if action == "start_tuning_draft_revision":
-        return start_tuning_draft_revision(payload.get("workspace_id", ""), payload.get("revision_id", ""))
-    if action == "restart_tuning_revision":
-        return restart_tuning_revision(payload.get("workspace_id", ""), payload.get("revision_id", ""))
     if action == "reset_tuning_revision":
         return reset_tuning_revision(payload.get("workspace_id", ""), payload.get("revision_id", ""))
     if action == "resume_tuning_revision":
@@ -4547,8 +2822,6 @@ def dispatch(action: str, payload: dict[str, Any]) -> dict[str, Any]:
         return stop_tuning()
     if action == "stop_compile":
         return stop_compile()
-    if action == "stop_run":
-        return stop_run(payload.get("case", ""), payload.get("output_dir"))
     if action == "inspect_tuning":
         return inspect_tuning()
     if action == "run_tuning_loss":
@@ -4556,4 +2829,4 @@ def dispatch(action: str, payload: dict[str, Any]) -> dict[str, Any]:
             payload.get("mode", "window"), payload.get("max_results", 16),
             workspace_id=payload.get("workspace_id"), revision_id=payload.get("revision_id"),
         )
-    raise ValueError("unknown action; allowed actions are " + ", ".join(allowed_action_names()))
+    raise ValueError(f"Unknown dashboard operation: {action}")

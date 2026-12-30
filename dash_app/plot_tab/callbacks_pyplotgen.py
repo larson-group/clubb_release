@@ -159,10 +159,7 @@ def register_pyplotgen_callbacks(app):
         job = _current_job(broker_snapshot, action)
         state = str(job.get("state") or "")
         if action.get("kind") == "error":
-            return False, "plots-pyplotgen-button plots-pyplotgen-button--error", "Generate PyPlotGen", html.Span(
-                str(action.get("message") or "PyPlotGen could not be started"),
-                className="plots-pyplotgen-error",
-            )
+            return False, "plots-pyplotgen-button plots-pyplotgen-button--error", "Generate PyPlotGen", ""
         if state in ACTIVE_STATES:
             stopping = state == "stopping"
             label = "Stopping PyPlotGen…" if stopping else "Cancel PyPlotGen"
@@ -194,10 +191,7 @@ def register_pyplotgen_callbacks(app):
         if state in {"stopped", "cancelled"}:
             return False, "plots-pyplotgen-button", "Generate PyPlotGen", "PyPlotGen cancelled"
         if state == "error":
-            detail = str(job.get("error") or f"PyPlotGen exited with status {job.get('returncode')}")
-            return False, "plots-pyplotgen-button plots-pyplotgen-button--error", "Generate PyPlotGen", html.Span(
-                detail, className="plots-pyplotgen-error"
-            )
+            return False, "plots-pyplotgen-button plots-pyplotgen-button--error", "Generate PyPlotGen", ""
         return False, "plots-pyplotgen-button", "Generate PyPlotGen", ""
 
     app.clientside_callback(

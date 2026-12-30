@@ -108,7 +108,7 @@ def test_hydration_keeps_saved_view_and_scans_once(metadata_cache, monkeypatch):
     saved = {'name': 'rico', 'output_dirs': ['/tmp'], 'time_start_seconds': 1200,
              'average_minutes': 10, 'height_range': [100, 1500], 'selected_column': 2,
              'column_mode': 'all', 'time_override': None}
-    result = select([], ['/tmp'], None, [9], {'9': {'plot_type': 'profile', 'var': 'wp2'}},
+    result = select([], ['/tmp'], [9], {'9': {'plot_type': 'profile', 'var': 'wp2'}},
                     10, None, [], 0, 'single', 1, 0, [0, 1], saved, None)
     assert len(calls) == 1
     assert result[0]['name'] == 'rico'
@@ -211,7 +211,7 @@ def test_initial_plot_layout_defers_discovery_and_netcdf(monkeypatch):
     plot_tab = tab.build_tab(app)
     app.layout = html.Div([dcc.Tabs([plot_tab], id='dashboard-tabs', value='plots'),
                           dcc.Store(id='theme-store', data='dark'),
-                          dcc.Store(id='dashboard-request'), dcc.Store(id='dashboard-broker-jobs')])
+                          dcc.Store(id='dashboard-broker-jobs')])
     enable_workspace_persistence(app.layout)
     client = app.server.test_client()
     response = client.get('/_dash-layout')

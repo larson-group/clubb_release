@@ -41,51 +41,36 @@ control or removing a demonstrated duplicate styling fix.
 
 ## Service boundaries
 
-Put reusable UI-neutral validation, models, time-window selection, provenance,
-artifact, and job lifecycle code in `dash_app/shared/` or `dash_app/services/`.
-Tabs own their controls, figures, and callbacks, but call the service for work
-that an MCP client could also request.  Extract existing behavior before moving
-callers so Dash remains the visual regression baseline.  Shared helpers should
-be small and named by a real repeated contract; `shared/` is not a catch-all
-directory.
+Both launchers load the TypeScript entry point in
+[client/src/main.ts](client/src/main.ts), the shared tab factories and the
+same Dash renderer. Change layout and shared behavior once. Keep machine
+discovery, filesystem access and scheduling behind the appropriate adapter.
 
-Agent-owned execution is local-only. Public MCP requests use strict Pydantic
-models, typed overrides, validated stats categories or local namelist choices, explicit physical time
-windows, and request-id idempotency. A typed MCP SCM batch writes scientific
-output by default to `output/mcp_runs/<batch-id>/<case>_stats.nc`; the broker
-owns that batch directory, while the JobStore is the canonical batch/child
-record. MCP `out_dir` may select another path, but it must resolve below the
-repository `output/` directory. Native Run multi-select uses the same service
-but honors the Run-tab's repository-resolved output directory. Admission is
-atomic and scoped by canonical `(case, output directory)`, so one case may run
-in different directories concurrently but may not overlap in the same one.
-`output/agent_artifacts/` holds private manifests and temporary evidence only:
-protect a live bundle from cleanup, but do not use it as a durable result,
-report asset, or raw-experiment archive.
-Do not add new free-form shell, path, or NetCDF-returning endpoints. The
-generic browser handoff actions remain compatibility-only and must not become a
-second job runner.
+* Local mode serves the live callback graph and uses [local.ts](client/src/local.ts)
+  to connect the sidebar to checkout-specific data. The launcher caches the
+  bundle in `dash_app/client/.local/`. A source or lockfile change triggers a
+  rebuild on the next launch.
+* Hosted mode exports the tracked layouts and browser callbacks. The static
+  page talks to the site's session service. Only that service can authorize
+  visitor access and schedule Larson Compute jobs. See the [client guide](client/README.md).
 
-### Local MCP endpoint lifecycle
+## Local runtime
 
-Each checkout has one broker-owned Streamable HTTP MCP endpoint. The broker
-persists its loopback URL, random bearer credential, and endpoint identity under
-the private runtime directory, so an ordinary Dash restart does not require
-reconfiguring the Codex chat. The dashboard utility drawer shows the details
-once the broker migration is ready. Dash registers its PID/start time and
-heartbeat with the broker; browser-targeted operations return
-`DASHBOARD_UNAVAILABLE` when no current browser is registered. Compile, Run,
-Tune, and artifact jobs remain broker-owned and continue without a browser.
-Under `./launch_dashboard.sh`, a foreground manager supervises both processes:
-it restarts an unhealthy Dash every 10 seconds for at most 5 minutes, while the
-broker enforces a 30-second manager lease so an abruptly lost launcher cannot
-leave the dashboard or scientific workers running indefinitely.
+The foreground manager supervises Dash and owns the broker lease.
+[dashboard_registry.py](shared/dashboard_registry.py) records the live
+checkout server, heartbeat, process identity and port under a file lock.
+The dashboard and manager use the private, authenticated loopback runtime.
+No browser receives a broker token. Never publish the local server or its
+connection file.
 
-The older `mcp-instances/` rotating records are migration-only. A broker
-startup terminates only the exact recorded legacy endpoint process (matching
-PID and process start time), removes its private record, and starts the stable
-endpoint without changing its persisted URL or bearer credential. Multiple live
-Dash processes are rejected rather than selected unpredictably.
+[actions.py](shared/actions.py) validates and launches work. One SCM batch
+handles both single and multiple cases. Its child jobs share the Run output
+directory, with each case writing its own statistics file. The job store
+records request IDs, state and provenance. Existing private manifests under
+`output/agent_artifacts/` have bounded retention. Scientific outputs live in
+the selected output folder. Browser refreshes recover job status from the
+broker. Stopping the manager cancels its work. A protocol upgrade replaces
+an idle broker only after checking for active work.
 
 ## Startup and page loading
 
@@ -96,14 +81,11 @@ layout construction is deferred. A browser-side gate requests each page once,
 including a persisted initial selection. The loader applies workspace
 persistence to new controls and keeps visited bodies in the layout, preserving
 form/runtime state across navigation. Loaded/request stores are memory-only.
-An explicit dashboard handoff also loads its target, even with `preserve_tab`,
-so requests can update an unvisited workspace without changing the visible tab.
 
 Compile, Run, Profile and Tune load independently. The shared runner selector
 lives outside tab bodies and owns its catalog, runtime preferences and metadata.
-Consumers use its published stores; optional badge inputs tolerate unmounted
-tabs. Named-config saves publish the shared catalog rather than writing another
-tab's rendered controls. Tutorial and
+Tabs read its published stores as they mount. Named-config saves publish the
+shared catalog for all tabs. Tutorial and
 Misc have separate gates for each lesson/tool, also requiring the parent tab to
 be active. Component JavaScript still loads eagerly: lazy bundles in the current
 Dash version caused slider-tooltip callbacks to access unmounted React nodes
@@ -323,8 +305,8 @@ links, without parsing or rewriting Markdown source. `/repository-files/` serves
 visible `doc/` files and Git-tracked repository files, rejecting outside paths and
 hidden files. Source and other UTF-8 text is served as `text/plain` with sniffing
 disabled; binary text targets are rejected. Source code is never executed.
-The catalog refreshes while this tab is visible. The semantic browser handoff is
-`reports/open_document` with a `path` relative to `doc/`.
+The catalog refreshes while this tab is visible. Select files by their path
+relative to the documentation directory.
 
 The supported production Misc subtab is the SAM w–rₜ time-height
 neighborhood. It serves a pre-rendered sprite atlas generated by
@@ -344,29 +326,17 @@ prototype-only directories are absent from a checkout.
 
 ## Runtime selection and JAX job settings
 
-[`compile_tab/runner_selector.py`](compile_tab/runner_selector.py) owns the shared
-chooser. Its menu opens and closes in the browser. Build discovery and JAX
-inspection use the existing bounded native task transport in a separate runner
-worker lane at page initialization. The root owns `compile-discovery` and
-`compile-build-statuses`; Compile reads and updates those same stores. Mounting
-Compile does not scan again. A completed compile refreshes the catalog through
-Compile when mounted, or through the shared worker otherwise. Deletion updates
-it directly. Refresh runners explicitly rescans changes made outside Dash.
-Opening the menu, changing implementation/device or changing allocation
-preferences submits no metadata task; there is no expiry timer.
+The shared sidebar and picker in [targets.ts](client/src/targets.ts) handle
+navigation and preferences. In local mode, [runner_selector.py](compile_tab/runner_selector.py)
+publishes build availability and device capabilities through `runner-options`.
+The picker writes the selected preferences directly to the existing stores.
+The broker worker inspects JAX and the build catalog once per session. Compile
+and the picker share discovery and build statuses. Completing a build, deleting
+one or selecting **Refresh** refreshes the inventory. Opening the picker
+and switching runners reuse the cached data. Selection and rebuild requests
+are checked against the builds on disk.
 
-The metadata callback builds both Fortran and JAX panels and their badge views.
-The selector asset handles native click/change events, paints those cached
-panels directly and publishes the existing preference stores after the first
-frame. Pending values are flushed before any other control's click, so Launch
-reads the current target. Metadata updates merge pending preferences instead of
-restoring an older selection. Selection buttons do not feed Dash callbacks:
-waiting for even clientside callbacks was visible with Run's large form loaded.
-For remaining pattern-button callbacks, `clicked_trigger_id` resolves each
-positive event's own ID; a zero-click mount at the front of a batch is not the
-user's selection.
-
-The existing handoff heartbeat checks managed environment marker timestamps.
+The job heartbeat checks managed environment timestamps.
 A changed stamp requests only installed-package readiness through
 [`refresh_environment`](../clubb_jax/runtime_info.py), preserving discovered
 hardware. CUDA tile compatibility is derived from the cached inventory using
@@ -385,7 +355,7 @@ default); an unmapped active default has its own tile. Explicit selections
 override visibility for that job and all its cases or profiling workers. They
 do not distribute work across GPUs. CPU runs ignore a saved GPU selection.
 
-The preallocation checkbox is enabled only for a compatible CUDA selection,
+The preallocation control is enabled only for a compatible CUDA selection,
 including one that needs environment setup. It is disabled during checks and
 for CPU, Metal, or unavailable selections. Both checked and unchecked values
 explicitly override the server's `XLA_PYTHON_CLIENT_PREALLOCATE` setting. Freeze
@@ -396,7 +366,7 @@ Compiled implementations follow `install/selected`, falling back to
 `install/latest`. Explicit runner `-exe` or `-install_dir` options override
 that default. Tune converts the chooser selection into the canonical tuner
 `backend`, `jax_options`, `jax_gpu` and `jax_xla_prealloc` request fields. The
-broker, typed MCP service and native Start callback preserve the same fields.
+broker and local Start callback preserve the same fields.
 Loading a saved revision restores its runtime; Continue and leaderboard reruns
 use the immutable request rather than the current chooser. The broker owns
 result-run processes and terminal polling as well as tuning workers.

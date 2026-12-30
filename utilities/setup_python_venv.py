@@ -80,7 +80,7 @@ def prepare_profile(profile: str, uv: Path, env: dict[str, str]) -> None:
     if profile == "dash":
         requirements.append(ROOT / "dash_app" / "requirements.txt")
         packages.extend((
-            "dash", "plotly", "scipy", "matplotlib", "Pillow", "mcp",
+            "dash", "plotly", "scipy", "matplotlib", "Pillow",
             "pydantic", "diskcache", "multiprocess", "psutil",
         ))
     elif profile == "plot":
@@ -111,7 +111,7 @@ def prepare_profile(profile: str, uv: Path, env: dict[str, str]) -> None:
         ready = subprocess.run([str(venv_python), "-c", probe], capture_output=True).returncode == 0
     if ready:
         return
-    # Setup output goes to stderr so stdio tools (including MCP) keep stdout clean.
+    # Keep setup logs off the calling program’s standard output.
     print(f"Installing {profile} requirements into {venv}", file=sys.stderr, flush=True)
     command = [str(uv), "pip", "install", "--python", str(venv_python)]
     for requirement in requirements:

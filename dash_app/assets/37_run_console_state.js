@@ -147,7 +147,7 @@
     const commandRow = panel.querySelector(".run-command-row");
     if (commandRow) commandRow.hidden = !command;
     setText(panel.querySelector(".run-command-text"), command);
-    const message = String(run.message || "");
+    const message = run.state === "error" ? "" : String(run.message || "");
     const error = panel.querySelector(".run-console-error");
     if (error) error.hidden = !message;
     setText(error, message);
@@ -159,6 +159,10 @@
     const displayed = new Map(runs);
     transientErrors.forEach(function (value, key) { displayed.set(key, value); });
 
+    if (typeof window.dispatchEvent === "function" && typeof CustomEvent === "function") {
+      const failures = Array.from(displayed.values()).filter(run => run.state === "error");
+      window.dispatchEvent(new CustomEvent("clubb-run-errors", {detail: failures}));
+    }
     Array.from(panels.keys()).forEach(function (runId) {
       if (displayed.has(runId)) return;
       const panel = panels.get(runId);

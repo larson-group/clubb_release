@@ -10,7 +10,8 @@ usage() {
 Usage: ./launch_dashboard.sh [dash-app-args...]
 
 Creates or reuses the shared CLUBB virtualenv with uv, installs Dash requirements,
-then launches the foreground dashboard manager. Arguments are passed through
+builds the browser client with Node.js and npm on first use, then launches
+the foreground dashboard manager. Arguments are passed through
 to the Dash app. The manager owns the runtime broker and restarts Dash every
 10 seconds for up to 5 minutes after a crash.
 
@@ -39,8 +40,10 @@ python3 "$repo_root/utilities/setup_python_venv.py" dash
 
 venv_python="$venv_dir/bin/python"
 
+"$venv_python" -m dash_app.client.bundle
+
 echo "Starting CLUBB Dash manager"
-dash_log="$($venv_python -m dash_app.shared.runtime_logging prepare --repo "$repo_root")"
+dash_log="$("$venv_python" -m dash_app.shared.runtime_logging prepare --repo "$repo_root")"
 
 # Keep both streams live in the launching terminal while forwarding them to
 # the private rotating runtime log. Separate relays preserve stdout/stderr.

@@ -680,7 +680,7 @@ def register_profile_callbacks(app) -> None:
         signature = None
         if action.get("kind") == "error" and not broker_job:
             message = str(action.get("message") or "Profile action failed")
-            status = message
+            status = "Failed"
             class_name = "profile-status profile-status-error"
             log_text = message
             start_disabled, cancel_disabled = False, True

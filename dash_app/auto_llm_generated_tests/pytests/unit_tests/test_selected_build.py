@@ -4,17 +4,13 @@ from pathlib import Path
 
 import pytest
 
-from dash import Dash, dcc, html
 from dash.development.base_component import Component
 
 from dash_app.run_tab.layout import build_run_action_section
 from dash_app.compile_tab.build_selector import (
-    BUILD_SELECTOR_TRIGGER_IDS,
     build_implementation_capability,
-    build_selector_overlay,
-    build_selector_trigger,
+    runner_stores,
     inspect_jax_runtime_profiles,
-    register_build_selector_position_callback,
     selected_build_info,
     selected_launch_target,
 )
@@ -113,70 +109,46 @@ def test_selected_build_reports_missing_and_broken_defaults(tmp_path):
     assert "selected install target is missing" in broken["title"]
 
 
-def test_execution_controls_include_shared_build_selector_triggers():
-    assert "run-selected-build-badge" in component_ids(build_run_action_section())
-    assert "tune-selected-build-badge" in component_ids(
-        build_top_controls(
-            {
-                "batch_size": 8,
-                "max_workers": 4,
-            }
-        )
-    )
-    badge = build_selector_trigger("profile-selected-build-badge")
-    assert badge.id == "profile-selected-build-badge"
-    assert badge.title
-    assert badge.n_clicks == 0
-    assert badge.type == "button"
-    assert badge.children[0].children == "FORTRAN"
+def test_execution_controls_leave_runner_selection_to_sidebar():
+    run_ids = component_ids(build_run_action_section())
+    tune_ids = component_ids(build_top_controls({"batch_size": 8, "max_workers": 4}))
+    assert "run-button" in run_ids and "run-selected-build-badge" not in run_ids
+    assert "tune-start-button" in tune_ids and "tune-selected-build-badge" not in tune_ids
 
 
-def test_shared_overlay_is_single_and_position_callback_owns_its_anchor():
-    app = Dash(__name__, suppress_callback_exceptions=True)
-    app.layout = html.Div(
-        [
-            build_selector_overlay(),
-            *[build_selector_trigger(component_id) for component_id in BUILD_SELECTOR_TRIGGER_IDS],
-        ]
-    )
-    register_build_selector_position_callback(app)
-
-    callback_key = next(iter(app.callback_map))
-    assert "compile-build-selector-anchor.data" in callback_key
-    assert component_id_count(app.layout, "compile-build-selector-root") == 1
-    assert component_id_count(app.layout, "compile-build-selector-help") == 1
+def test_shared_picker_owns_one_set_of_runner_stores():
+    ids = component_ids(runner_stores())
+    assert {"compile-run-implementation", "compile-jax-runtime-info",
+            "runner-options", "runner-selection-request"} <= ids
+    assert "compile-build-selector-popover" not in ids
 
 
+def test_fortran_inventory_reports_missing_and_selected_builds(monkeypatch):
+    monkeypatch.setattr(runner_selector, "selected_build_info", lambda: {})
+    monkeypatch.setattr(runner_selector, "build_implementation_capability", lambda *args: (True, ""))
+    builds = [dict(name=name, path="/" + name, install_prefix="/install/" + name,
+                   is_selected=index == 0, install_exists=index == 0)
+              for index, name in enumerate(("installed", "missing"))]
+    result = runner_selector.runner_options({"builds": builds}, {}, {}, {})["builds"]
+    assert result[0]["available"] and result[0]["selected"]
+    assert not result[1]["available"]
+    assert result[1]["reason"] == "Install directory not found"
 
-@pytest.mark.parametrize("implementation", ["fortran", "python"])
-def test_compact_selector_shows_only_build_names_and_rebuild_controls(monkeypatch, implementation):
-    """The shared chooser offers Fortran/JAX and displays retired Python selections as Fortran."""
-    monkeypatch.setattr(callbacks, "job_process_is_live", lambda _job: False)
-    build = {
-        "name": "gcc_PRECdouble_PYTHON",
-        "path": "/build/gcc_PRECdouble_PYTHON",
-        "install_prefix": "/install/gcc_PRECdouble_PYTHON",
-        "install_exists": True,
-        "install_prefix_mismatch": False,
-        "is_selected": True,
-    }
-    menu = callbacks.render_compact_build_selector(
-        {"builds": [build]},
-        {"statuses": {build["path"]: {"status": "current", "label": "current"}}},
-        implementation=implementation,
-    )
 
-    implementation_panel, row = menu
-    assert [button.children for button in implementation_panel.children[1].children] == [
-        "Fortran", "JAX"
+def test_picker_orders_cpu_first_and_omits_builds_requiring_configuration(monkeypatch):
+    monkeypatch.setattr(runner_selector, "selected_build_info", lambda: {})
+    monkeypatch.setattr(runner_selector, "build_implementation_capability", lambda *args: (True, ""))
+    builds = [
+        dict(name=name, path=name, gpu=gpu, install_exists=True, install_prefix_mismatch=name == "moved")
+        for name, gpu in [("accelerated", "OpenACC"), ("changed", ""), ("normal", "none"), ("moved", "none")]
     ]
-    assert implementation_panel.children[1].children[0].to_plotly_json()["props"]["aria-pressed"] == "true"
-    select, rebuild = row.children
-    assert select.children == build["name"]
-    assert select.id["type"] == "compile-build-selector-select"
-    assert rebuild.id["type"] == "compile-build-selector-rebuild"
-    assert "compile-build-card-current" in row.className
-    assert "selected" not in str(select.children).lower()
+    statuses = {"statuses": {"changed": {"status": "needs_configure"},
+                             "normal": {"status": "needs_rebuild", "label": "needs rebuild"}}}
+    options = runner_selector.runner_options({"builds": builds}, statuses, {}, {})
+    assert [(b["id"], b["gpu"]) for b in options["builds"]] == [
+        ("normal", "none"), ("accelerated", "openacc"),
+    ]
+    assert options["builds"][0]["status"] == "needs_rebuild"
 
 
 def test_build_capabilities_follow_installed_runtime_contents(tmp_path):
@@ -216,158 +188,23 @@ def test_jax_launch_target_does_not_require_a_compiled_install(tmp_path):
     }
 
 
-def test_jax_selector_replaces_compiled_build_rows_with_managed_runtime():
-    menu = callbacks.render_compact_build_selector(
-        {"builds": []},
-        implementation="jax",
-    )
-
-    assert len(menu) == 2
-    assert menu[0].children[2] is None
-    toolbar = menu[0].children[0]
-    assert toolbar.children[0].children == "Run with"
-    assert toolbar.children[1].children == "?"
-    assert toolbar.children[1].className == "plots-card-help"
-    assert menu[1].children[0].children == "Compute"
-    buttons = menu[1].children[1].children
-    assert [button.id["index"] for button in buttons] == ["cpu", "gpu"]
-    assert component_text(buttons[0]).startswith("CPU ")
-    assert component_text(buttons[1]).startswith("GPU ")
-    assert buttons[0].to_plotly_json()["props"]["aria-pressed"] == "true"
-    assert buttons[1].to_plotly_json()["props"]["aria-pressed"] == "false"
-    assert "compile-run-implementation-choice-selected" in buttons[0].className
+def test_jax_picker_reports_each_runtime_and_its_own_source_checks(monkeypatch):
+    def capability(_install, _implementation, *, jax_profile):
+        return (True, "") if jax_profile == "cpu" else (False, "Missing GPU requirements")
+    monkeypatch.setattr(runner_selector, "build_implementation_capability", capability)
+    info = {profile: {"selectable": True, "status": "setup_required"} for profile in ("cpu", "gpu")}
+    cpu, gpu = runner_selector.runner_options({}, {}, {}, info)["devices"]
+    assert cpu["id"] == "cpu" and cpu["available"] and cpu["reason"] == "setup required"
+    assert gpu["id"] == "gpu" and not gpu["available"] and gpu["reason"] == "Missing GPU requirements"
 
 
-def test_jax_selector_and_badges_do_not_inspect_fortran_builds(monkeypatch):
-    monkeypatch.setattr(callbacks, "build_implementation_capability", lambda *_, **kw: (True, ""))
-
-    def unexpected():
-        raise AssertionError("JAX must not inspect the selected Fortran install")
-
-    monkeypatch.setattr(runner_selector, "selected_build_info", unexpected)
-    update = runner_selector._selector_state
-    values = update(
-        {"trigger_id": "profile-selected-build-badge"},
-        {"builds": [{"name": "gcc_Fortran", "path": "/build/gcc"}]},
-        {}, {}, {}, "jax", "cpu", {"cpu": {"status": "ready", "selectable": True}}, "", False, "profile",
-    )
-    panel, compute, timing_note = values[0]
-    assert next(button for button in panel.children[1].children
-                if button.id["index"] == "jax").children == "JAX"
-    assert compute.children[0].children == "Compute"
-    assert "timer files required by Profile" in timing_note.children
-    assert values[1]["implementation"] == "jax"
-    assert values[1]["name"] == "CPU"
-
-
-def test_jax_selector_displays_wrapper_metadata_and_disables_unavailable_gpu():
-    runtime_info = {
-        "cpu": {
-            "status": "ready",
-            "selectable": True,
-            "hardware": {"cpu": {"model": "Test CPU", "logical_cpus": 16}},
-            "runtime": {
-                "python": {"version": "3.12.4", "installed": True},
-                "jax": {"required": "0.11.0", "installed": "0.11.0"},
-            },
-        },
-        "gpu": {
-            "status": "unavailable",
-            "selectable": False,
-            "reason": "CUDA 13 requires NVIDIA driver 580 or newer; detected 470.239",
-            "hardware": {
-                "cpu": {},
-                "gpus": [
-                    {
-                        "name": "Test GPU",
-                        "memory_mib": 24576,
-                        "driver_version": "470.239",
-                        "compute_capability": "8.0",
-                    }
-                ],
-            },
-            "runtime": {
-                "cuda_major": 13,
-                "python": {"version": "3.12.4", "installed": True},
-                "jax": {"required": "0.11.0", "installed": "0.11.0"},
-            },
-        },
-    }
-
-    menu = callbacks.render_compact_build_selector(
-        {"builds": []}, implementation="jax", jax_runtime_info=runtime_info
-    )
-
-    buttons = menu[1].children[1].children
-    assert buttons[0].disabled is False
-    assert buttons[1].disabled is True
-    text = component_text(menu[1])
-    assert "Test CPU | 16 logical CPUs" in text
-    assert "Test GPU · 24 GiB" in text
-    assert "Unavailable" in text
-    assert "Python 3.12.4" not in text
-    assert "requires NVIDIA driver 580" in buttons[1].title
-    help_text = component_text(callbacks.render_build_selector_help(runtime_info))
-    assert "Test GPU | 24.0 GiB | driver 470.239 | compute 8.0" in help_text
-    assert "Python 3.12.4 | JAX 0.11.0 | CUDA 13 | Unavailable" in help_text
-    assert "requires NVIDIA driver 580" in help_text
-    assert "CUDA_VISIBLE_DEVICES" in help_text
-
-
-def test_profile_card_describes_selected_gpu_not_first_inventory_entry():
-    info = {
-        "status": "ready",
-        "hardware": {
-            "gpus": [{"name": "Test GPU A"}, {"name": "Test GPU B"}],
-            "selected_gpu": {"name": "Test GPU B", "memory_mib": 8192},
-        },
-    }
-    card = callbacks.render_jax_profile_info("gpu", info, compact=True)
-    assert component_text(card) == "GPU Ready Test GPU B · 8 GiB"
-    del info["hardware"]["selected_gpu"]
-    assert "2 NVIDIA GPUs available" in component_text(
-        callbacks.render_jax_profile_info("gpu", info, compact=True)
-    )
-
-
-def test_runtime_help_ignores_mount_events_and_opens_and_closes(monkeypatch):
-    app = Dash(__name__, suppress_callback_exceptions=True)
-    runner_selector.register_runner_selector(app)
-    toggle = app.callback_map["compile-build-selector-help.children"]["callback"].__wrapped__
-    monkeypatch.setattr(runner_selector, "clicked_trigger_id", lambda: None)
-    assert toggle([0], [], {}) is callbacks.no_update
-    monkeypatch.setattr(runner_selector, "clicked_trigger_id", lambda: {
-        "type": "compile-selector-help-open", "index": "runtime",
-    })
-    help_card = toggle([1], [], {})
-    assert help_card.className == "shared-notecard-overlay"
-    assert "Choosing a runtime" in component_text(help_card)
-    assert "Close" in component_text(help_card)
-    monkeypatch.setattr(runner_selector, "clicked_trigger_id", lambda: {
-        "type": "compile-selector-help-close", "index": "runtime",
-    })
-    assert toggle([1], [1], {}) == ""
-
-
-def test_jax_selector_checks_each_profile_source_independently(monkeypatch):
-    monkeypatch.setattr(
-        callbacks,
-        "build_implementation_capability",
-        lambda _install, _implementation, *, jax_profile: (
-            (True, "")
-            if jax_profile == "cpu"
-            else (False, "GPU requirements are missing")
-        ),
-    )
-
-    menu = callbacks.render_compact_build_selector(
-        {"builds": []}, implementation="jax", jax_profile="cpu"
-    )
-
-    buttons = menu[1].children[1].children
-    assert buttons[0].disabled is False
-    assert buttons[1].disabled is True
-    assert buttons[1].title == "GPU requirements are missing"
+def test_jax_picker_keeps_the_selected_gpu_distinct_from_the_first_device():
+    info = {"gpu": {"selectable": True, "status": "ready",
+                    "hardware": {"gpus": [{"index": 0, "uuid": "a", "name": "first"},
+                                          {"index": 1, "uuid": "b", "name": "second"}]}}}
+    choices = runner_selector.runner_options({}, {}, {}, info)["devices"]
+    assert [item["id"] for item in choices] == ["gpu", "a", "b"]
+    assert choices[2]["label"] == "GPU 1 · second"
 
 
 def test_dash_runtime_inspection_accepts_only_wrapper_schema(tmp_path, monkeypatch):
@@ -438,9 +275,9 @@ def test_dash_runtime_probe_failure_is_visible(tmp_path, monkeypatch, failure):
         assert info["status"] == "unknown"
         assert info["selectable"] is False
         assert info["reason"]
-        card = component_text(callbacks.render_jax_profile_info(profile, info, compact=True))
-        assert "Checking" not in card
-        assert "Unknown" in card
+        devices = runner_selector.runner_options({}, {}, {}, {profile: info})["devices"]
+        assert not devices[0]["available"]
+        assert info["reason"] in devices[0]["reason"]
 
 
 def test_metal_preallocation_is_disabled():

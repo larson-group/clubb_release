@@ -1,9 +1,4 @@
-"""Internal client for Dash callbacks talking to the durable runtime broker.
-
-This client deliberately has no agent identity, session, or adapter concept.
-Agent-facing clients live under :mod:`dash_app.agent_integration` and use the
-same broker gateway through their own authentication path.
-"""
+"""Internal client for Dash callbacks talking to the durable runtime broker."""
 
 from __future__ import annotations
 
@@ -13,7 +8,7 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from .broker import ensure_broker
-from .gateway import read_connection
+from .gateway import broker_headers, read_connection
 
 
 def perform_action(
@@ -38,8 +33,7 @@ def perform_action(
         method="POST",
         headers={
             "Content-Type": "application/json",
-            "X-CLUBB-Agent-Token": str(connection["token"]),
-            "X-CLUBB-Dash-Internal": "1",
+            **broker_headers(connection),
         },
     )
     try:

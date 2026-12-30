@@ -1,11 +1,9 @@
 import json
 import stat
 from pathlib import Path
-from urllib.error import URLError
 
 from flask import Flask
 
-from dash_app.agent_integration import client as agent_client
 from dash_app.shared import activity, broker, gateway
 from dash_app.shared.provenance import runtime_source_fingerprint
 
@@ -27,7 +25,7 @@ def test_runtime_fingerprint_tracks_runtime_content_and_untracked_modules(tmp_pa
     assert runtime_source_fingerprint(tmp_path) == second
 
 
-def test_local_gateway_uses_transient_authenticated_actions(tmp_path, monkeypatch):
+def test_only_the_authenticated_dashboard_can_dispatch_actions(tmp_path, monkeypatch):
     monkeypatch.setattr(activity, "ACTIVITY_PATH", Path(tmp_path) / "activity.json")
     monkeypatch.setattr(activity, "LOCK_PATH", Path(tmp_path) / "activity.lock")
     monkeypatch.setattr(gateway, "CONNECTION_PATH", Path(tmp_path) / "connection.json")
@@ -36,32 +34,20 @@ def test_local_gateway_uses_transient_authenticated_actions(tmp_path, monkeypatc
     gateway.configure_gateway(server, 24567)
     connection = json.loads(gateway.CONNECTION_PATH.read_text())
     assert stat.S_IMODE(gateway.CONNECTION_PATH.stat().st_mode) == 0o600
-    headers = {"X-CLUBB-Agent-Token": connection["token"]}
+    headers = {"X-CLUBB-Dash-Token": connection["token"]}
     client = server.test_client()
 
-    assert client.post("/api/agent-integration/connect", headers=headers).status_code == 404
-    status = client.get("/api/agent-integration/status", headers=headers)
-    assert status.status_code == 200
-    assert "agents" not in status.json
-
-    manifest = client.post(
-        "/api/agent-integration/actions",
-        json={"action": "inspect_dashboard", "payload": {"tab": "tutorial"}},
-        headers=headers,
-    )
-    assert manifest.status_code == 202
-    assert manifest.json["tabs"][0]["tab"] == "tutorial"
-    assert any(operation["name"] == "open_lesson" for operation in manifest.json["tabs"][0]["operations"])
-
-    blocked = client.post(
-        "/api/agent-integration/actions",
-        json={"action": "run_scm", "payload": {"case": "arm"}},
-        headers=headers,
-    )
-    assert blocked.status_code == 400
-    assert blocked.json["error"]["code"] == "DEPRECATED_DIRECT_ACTION"
-    assert client.post("/api/agent-integration/heartbeat", headers=headers).status_code == 404
-    assert client.get("/api/agent-integration/messages", headers=headers).status_code == 404
+    for path in ("connect", "actions", "heartbeat", "messages"):
+        assert client.post("/api/agent-integration/" + path, headers=headers).status_code == 404
+    assert client.get("/api/runtime/status").status_code == 403
+    assert client.post("/api/runtime/actions", headers=headers).status_code == 403
+    headers["X-CLUBB-Dash-Internal"] = "1"
+    assert client.post("/api/runtime/actions", json=["bad"], headers=headers).status_code == 400
+    assert client.post("/api/runtime/actions", json={"payload": "bad"}, headers=headers).status_code == 400
+    for action in ("inspect_dashboard", "navigate_tab", "invoke_tab_operation", "plot_profiles"):
+        response = client.post("/api/runtime/actions", json={"action": action}, headers=headers)
+        assert response.status_code == 400
+        assert response.json["error"]["code"] == "INVALID_REQUEST"
 
 
 def test_gateway_status_exposes_broker_snapshot(tmp_path, monkeypatch):
@@ -75,8 +61,8 @@ def test_gateway_status_exposes_broker_snapshot(tmp_path, monkeypatch):
     gateway.configure_gateway(server, 24568)
     connection = json.loads(gateway.CONNECTION_PATH.read_text())
     response = server.test_client().get(
-        "/api/agent-integration/status",
-        headers={"X-CLUBB-Agent-Token": connection["token"]},
+        "/api/runtime/status",
+        headers={"X-CLUBB-Dash-Token": connection["token"], "X-CLUBB-Dash-Internal": "1"},
     )
 
     assert response.status_code == 200
@@ -93,9 +79,9 @@ def test_gateway_rejects_oversized_payload(tmp_path, monkeypatch):
     gateway.configure_gateway(server, 24569)
     connection = json.loads(gateway.CONNECTION_PATH.read_text())
     response = server.test_client().post(
-        "/api/agent-integration/actions",
+        "/api/runtime/actions",
         json={"action": "inspect_dashboard", "payload": {"value": "x" * (300 * 1024)}},
-        headers={"X-CLUBB-Agent-Token": connection["token"]},
+        headers={"X-CLUBB-Dash-Token": connection["token"], "X-CLUBB-Dash-Internal": "1"},
     )
 
     assert response.status_code == 413
@@ -111,8 +97,8 @@ def test_gateway_rejects_non_loopback_even_with_connection_token(tmp_path, monke
     gateway.configure_gateway(server, 24570)
     connection = json.loads(gateway.CONNECTION_PATH.read_text())
     response = server.test_client().get(
-        "/api/agent-integration/status",
-        headers={"X-CLUBB-Agent-Token": connection["token"]},
+        "/api/runtime/status",
+        headers={"X-CLUBB-Dash-Token": connection["token"], "X-CLUBB-Dash-Internal": "1"},
         environ_overrides={"REMOTE_ADDR": "192.0.2.10"},
     )
 
@@ -129,48 +115,6 @@ def test_broker_stop_targets_only_the_recorded_sidecar(monkeypatch):
     broker.stop_broker()
 
     assert calls == [(901, broker.signal.SIGTERM)]
-
-
-def test_broker_passes_process_creation_time_to_stable_endpoint(monkeypatch):
-    observed = {}
-
-    class FakeServer:
-        server_port = 24571
-
-        def serve_forever(self):
-            return None
-
-        def shutdown(self):
-            return None
-
-    monkeypatch.setattr(broker, "make_server", lambda *_args, **_kwargs: FakeServer())
-    monkeypatch.setattr(broker, "broker_process_started_at", lambda pid: observed.__setitem__("pid", pid) or 123.5)
-    monkeypatch.setattr(
-        broker,
-        "write_connection",
-        lambda _port, pid=None, **_kwargs: {"url": "http://127.0.0.1:24571/api", "token": "token", "pid": pid},
-    )
-    monkeypatch.setattr(broker, "install_gateway_routes", lambda *_args: None)
-    monkeypatch.setattr(broker, "set_broker_metadata", lambda **_kwargs: None)
-    monkeypatch.setattr(broker, "_recover_compile_monitoring", lambda: None)
-    monkeypatch.setattr(broker, "_recover_profile_monitoring", lambda: None)
-    monkeypatch.setattr(broker, "_recover_tune_keepalive", lambda: None)
-    monkeypatch.setattr(broker, "_recover_scm_monitoring", lambda: None)
-    monkeypatch.setattr(
-        broker,
-        "start_broker_endpoint",
-        lambda _connection, **kwargs: (
-            observed.__setitem__("started_at", kwargs["owner_started_at"]) or {}
-        ),
-    )
-    monkeypatch.setattr(broker, "update_connection_endpoint", lambda _endpoint: None)
-    monkeypatch.setattr(broker, "update_connection_logs", lambda _paths: None)
-    monkeypatch.setattr(broker, "stop_broker_endpoint", lambda: None)
-
-    broker.serve()
-
-    assert observed["pid"] == broker.os.getpid()
-    assert observed["started_at"] == 123.5
 
 
 def test_broker_protocol_marks_old_sidecar_incompatible():
@@ -233,46 +177,8 @@ def test_gateway_discovers_connection_from_another_private_runtime_root(tmp_path
 
     assert gateway.read_connection()["token"] == "alternate"
 
-
-def test_transient_client_connect_does_not_persist_session(monkeypatch):
-    monkeypatch.setattr(agent_client, "request_gateway", lambda *args, **kwargs: {"broker": {"state": "running"}})
-
-    assert agent_client.connect() == {
-        "broker": {"state": "running"},
-        "status": "connected",
-        "allowed_actions": ["inspect_dashboard", "invoke_dashboard"],
-    }
-
-
-def test_gateway_client_retries_when_broker_republishes_connection(monkeypatch):
-    connections = iter(
-        (
-            {"url": "http://127.0.0.1:1111/api", "token": "old"},
-            {"url": "http://127.0.0.1:2222/api", "token": "new"},
-        )
-    )
-    requests = []
-
-    class _Response:
-        status = 200
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *_args):
-            return False
-
-        def read(self):
-            return json.dumps({"status": "ok"}).encode("utf-8")
-
-    def _urlopen(request, timeout):
-        requests.append(request.full_url)
-        if len(requests) == 1:
-            raise URLError("broker replacement")
-        return _Response()
-
-    monkeypatch.setattr(agent_client, "read_connection", lambda: next(connections))
-    monkeypatch.setattr(agent_client, "urlopen", _urlopen)
-
-    assert agent_client.request_gateway("GET", "status") == {"status": "ok"}
-    assert requests == ["http://127.0.0.1:1111/api/status", "http://127.0.0.1:2222/api/status"]
+def test_upgrade_can_check_an_older_broker_before_replacing_it():
+    legacy = {"url": "http://127.0.0.1:1234/api/agent-integration", "token": "old"}
+    assert gateway.broker_headers(legacy)["X-CLUBB-Agent-Token"] == "old"
+    current = {**legacy, "url": "http://127.0.0.1:1234/api/runtime"}
+    assert "X-CLUBB-Agent-Token" not in gateway.broker_headers(current)

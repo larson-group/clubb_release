@@ -1,0 +1,290 @@
+.experiment-width {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+#tune-workspace-picker {
+  max-width: 760px;
+  margin: 30px auto;
+  padding: 22px;
+  border: 1px solid #64748b66;
+  border-radius: 10px;
+}
+#tune-workspace-picker-list {
+  margin-top: 16px;
+}
+.study-item {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  border-top: 1px solid #64748b66;
+  padding: 12px 0;
+}
+.study-item small {
+  margin-left: auto;
+}
+.study-open,
+.study-remove,
+.study-draft {
+  background: transparent;
+  color: inherit;
+  border: 0;
+  cursor: pointer;
+  font: inherit;
+  font-weight: 600;
+}
+.study-open:hover,
+.study-draft:hover {
+  text-decoration: underline;
+}
+.study-remove {
+  font-size: 22px;
+}
+.study-started .tune-algorithm-controls > div:not(.tune-settings-heading-row) {
+  pointer-events: none;
+}
+#tune-algorithm-summary,
+#tune-workspace-summary,
+#profile-status {
+  overflow-wrap: anywhere;
+  line-height: 1.4;
+}
+#tune-configure-content,
+#tune-top-controls {
+  min-width: 0;
+}
+#profile-log {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+#tune-top-controls,
+#tune-tab-layout,
+#profile-tab-layout {
+  font:
+    14px/1.4 Arial,
+    Helvetica,
+    sans-serif;
+}
+#tune-top-controls .tune-header-controls {
+  display: grid;
+  grid-template-columns: 1.08fr 1.5fr 1.1fr 1.1fr 1fr 0.94fr;
+}
+#tune-top-controls button:not(.tune-settings-help-button) {
+  font-size: 13px !important;
+  padding: 8px 9px !important;
+  margin: 2px !important;
+  min-width: 0 !important;
+}
+#tune-top-controls .tune-run-controls > div {
+  gap: 5px !important;
+}
+#tune-top-controls .tune-result-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+#tune-top-controls .tune-section-title {
+  margin-bottom: 6px;
+}
+#tune-top-controls input:not([type='radio']),
+#tune-tab-layout input[type='number'] {
+  border: 1px solid #64748b77 !important;
+  border-radius: 5px;
+  padding: 5px !important;
+  box-sizing: border-box;
+}
+#tune-top-controls #tune-workspace-name {
+  font-size: 16px !important;
+  padding: 8px !important;
+}
+#tune-algorithm-summary,
+#tune-workspace-summary {
+  font-size: 12px;
+}
+.study-create {
+  cursor: pointer;
+  color: white;
+  font-weight: 600;
+  background: #2563eb;
+  border: 0;
+  padding: 10px 16px;
+  border-radius: 6px;
+  margin: 5px 16px 14px 0;
+}
+@media (max-width: 1360px) {
+  #tune-top-controls .tune-header-controls {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (max-width: 870px) {
+  #tune-top-controls .tune-header-controls {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.experiment-output {
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+}
+.experiment-output small {
+  font-size: 11px;
+  color: #94a3b8;
+}
+#profile-tab-layout .profile-status-row {
+  align-items: flex-start;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 6px;
+}
+#profile-tab-layout .profile-result-summary {
+  text-align: left;
+}
+#profile-tab-layout .profile-status {
+  overflow-wrap: normal;
+}
+#profile-tab-layout .profile-results-panel {
+  container-type: inline-size;
+}
+#profile-tab-layout .profile-chart-graph {
+  width: 100%;
+}
+@container (max-width:1150px) {
+  .profile-chart-body {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto min-content;
+  }
+  .profile-chart-controls {
+    border: 0;
+    border-top: 1px solid var(--profile-border-soft);
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 9px 14px;
+  }
+  .profile-chart-controls > * {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .profile-chart-controls .profile-section-heading {
+    display: none;
+  }
+}
+@container (max-width:775px) {
+  .profile-plot-grid {
+    grid-template-columns: 1fr;
+  }
+}
+#tune-tab-layout .tune-left-pane {
+  container-type: inline-size;
+}
+#tune-tab-layout .tune-diagnostics-row,
+#tune-tab-layout .tune-landscape-container {
+  min-width: 0;
+}
+#tune-tab-layout .tune-diagnostics-control-row {
+  flex-wrap: wrap;
+}
+#tune-tab-layout .tune-diagnostics-row {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+}
+#tune-tab-layout .tune-diagnostics-label {
+  white-space: normal;
+}
+#tune-tab-layout .tune-parameter-box-controls {
+  align-items: flex-end;
+}
+#tune-tab-layout .tune-parameter-box-controls,
+#tune-tab-layout .tune-diagnostics-control-row {
+  min-height: 82px;
+  box-sizing: border-box;
+}
+#tune-tab-layout .tune-segmented-control label {
+  padding: 6px 9px !important;
+}
+#tune-tab-layout .tune-results-container {
+  max-width: 100%;
+  overflow-x: auto;
+}
+@container (max-width:900px) {
+  .tune-landscape-row {
+    grid-template-columns: 1fr;
+  }
+  .tune-landscape-toolbar {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@container (max-width:680px) {
+  #tune-tab-layout .tune-diagnostics-row,
+  .tune-field-sensitivity-row {
+    grid-template-columns: 1fr;
+  }
+  .tune-landscape-toolbar {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 1020px) {
+  #tune-tab-layout {
+    display: flex !important;
+    flex-direction: column;
+  }
+  #tune-tab-layout .tune-left-pane {
+    order: 2;
+    height: auto !important;
+  }
+  #tune-tab-layout .tune-pane-divider {
+    display: none;
+  }
+}
+.profile-results-label {
+  display: none;
+}
+.profile-results-state {
+  flex-wrap: wrap;
+}
+#tune-top-controls .tune-run-controls > div:last-child {
+  display: grid !important;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  width: 100%;
+}
+#tune-start-button {
+  grid-column: span 2;
+}
+#tune-top-controls input:disabled {
+  opacity: 0.8;
+}
+#tune-settings-resolution-note {
+  color: #f59e0b;
+}
+#tune-top-controls .tune-run-controls .experiment-width {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  margin: 3px 0 8px;
+  font-size: 12px;
+}
+#tune-top-controls .tune-settings-fields .tune-setting-input {
+  max-width: 62px;
+}
+@media (max-width: 600px) {
+  #tune-tab-layout {
+    padding: 0 !important;
+  }
+  #tune-tab-layout .tune-right-pane {
+    padding: 0 !important;
+  }
+  #tune-top-controls .tune-header-controls {
+    grid-template-columns: 1fr;
+  }
+  #tune-top-controls .tune-workspace-controls {
+    grid-column: span 1;
+  }
+  #tune-tab-layout .tune-landscape-toolbar {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+.tune-diagnostics-control-row {
+  align-items: flex-end;
+}

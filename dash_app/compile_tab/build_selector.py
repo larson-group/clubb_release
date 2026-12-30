@@ -7,10 +7,7 @@ build_implementation_capability checks required files, while
 inspect_jax_runtime_profiles invokes the read-only wrapper readiness report.
 jax_device_info resolves a CUDA selection from the cached inventory.
 
-build_selector_trigger and build_selector_trigger_children render a tab's badge.
-Mount build_selector_overlay once outside tab bodies, then register its browser
-position callback with register_build_selector_position_callback. State and
-background metadata updates are owned by runner_selector.register_runner_selector.
+Mount runner_stores once outside the tab bodies for the shared browser picker.
 Runtime inspection must execute in that worker lane, rather than an HTTP callback.
 """
 
@@ -24,16 +21,11 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-from dash import ALL, Input, Output, dcc, html
+from dash import dcc, html
 from clubb_jax.run_jax import runtime_arguments, runtime_selection
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-BUILD_SELECTOR_TRIGGER_IDS = (
-    "run-selected-build-badge",
-    "tune-selected-build-badge",
-    "profile-selected-build-badge",
-)
 RUN_IMPLEMENTATIONS = ("fortran", "jax")
 JAX_PROFILES = ("cpu", "gpu")
 
@@ -270,34 +262,10 @@ def selected_launch_target(
     }
 
 
-def build_selector_trigger(component_id: str):
-    """Render one lightweight request button for the shared selector."""
-    info = selected_build_info()
-    return html.Button(
-        build_selector_trigger_children(info["name"], "fortran"),
-        id=component_id,
-        type="button",
-        n_clicks=0,
-        className=f"selected-build-badge selected-build-badge-{info['status']}",
-        title="Choose or rebuild a CLUBB build",
-        **{"aria-haspopup": "dialog"},
-    )
-
-
-def build_selector_trigger_children(name: str, implementation: Any = "fortran"):
-    implementation = normalize_run_implementation(implementation)
-    return [
-        html.Span(implementation.upper(), className="selected-build-badge-label"),
-        html.Code(name, className="selected-build-badge-name"),
-        html.Span("▾", className="selected-build-badge-chevron", **{"aria-hidden": "true"}),
-    ]
-
-
-def build_selector_overlay():
-    """Render the one shared popover used by every execution tab."""
+def runner_stores():
+    """Keep one runner selection and inventory across lazy page mounts."""
     return html.Div(
         [
-            dcc.Store(id="compile-build-selector-anchor", data=None),
             dcc.Store(id="compile-discovery", data={}),
             dcc.Store(id="compile-build-statuses", data={}),
             dcc.Store(id="runner-compile-state", data={}),
@@ -305,10 +273,12 @@ def build_selector_overlay():
             dcc.Store(id="runner-catalog-request"),
             dcc.Store(id="runner-catalog-signal"),
             dcc.Store(id="runner-environment-change"),
-            dcc.Store(id="runner-failures", data={}),
             dcc.Store(id="runner-selected-build"),
-            dcc.Store(id="runner-badge-state"),
-            dcc.Store(id="runner-paint-signal"),
+            dcc.Store(id="runner-selection-request"),
+            dcc.Store(id="runner-options"),
+            dcc.Store(id="runner-message"),
+            dcc.Store(id="runner-refresh", data=0),
+            html.Div(id="runner-loading"),
             dcc.Store(
                 id="compile-run-implementation",
                 data="fortran",
@@ -322,44 +292,5 @@ def build_selector_overlay():
             dcc.Store(id="compile-jax-runtime-info", data={}),
             dcc.Store(id="compile-run-jax-gpu", data="", storage_type="local"),
             dcc.Store(id="compile-run-jax-xla-prealloc", data=False, storage_type="local"),
-            html.Div(id="compile-build-selector-help", className="compile-selector-help-layer"),
-            html.Div(
-                [
-                    html.Button(
-                        "",
-                        id="compile-build-selector-dismiss",
-                        type="button",
-                        n_clicks=0,
-                        className="compile-build-selector-backdrop",
-                        **{"aria-label": "Close build selector"},
-                    ),
-                    html.Div([
-                        html.Div([
-                            html.Button("Refresh runners", id="runner-refresh", n_clicks=0, className="runner-refresh"),
-                            html.Div(id="runner-message", role="status"),
-                            html.Div(id="runner-loading", role="status"),
-                        ], className="compile-selector-toolbar"),
-                        html.Div("Checking available runners…", id="compile-build-selector-menu"),
-                    ], id="runner-surface", className="compile-build-selector-menu",
-                       role="dialog", **{"aria-label": "Choose a runtime or rebuild CLUBB"}),
-                ],
-                id="compile-build-selector-popover",
-                className="compile-build-selector-popover compile-build-selector-popover-closed",
-            ),
-        ],
-        id="compile-build-selector-root",
-    )
-
-
-def register_build_selector_position_callback(app) -> None:
-    """Capture trigger coordinates in the browser and close on outside/select."""
-    app.clientside_callback(
-        "function() { return window.clubbRunnerSelector.position(); }",
-        Output("compile-build-selector-anchor", "data"),
-        Input(BUILD_SELECTOR_TRIGGER_IDS[0], "n_clicks", allow_optional=True),
-        Input(BUILD_SELECTOR_TRIGGER_IDS[1], "n_clicks", allow_optional=True),
-        Input(BUILD_SELECTOR_TRIGGER_IDS[2], "n_clicks", allow_optional=True),
-        Input("compile-build-selector-dismiss", "n_clicks"),
-        Input({"type": "compile-build-selector-select", "index": ALL}, "n_clicks"),
-        prevent_initial_call=True,
+        ], hidden=True,
     )

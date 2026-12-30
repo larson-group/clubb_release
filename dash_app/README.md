@@ -1,32 +1,46 @@
 # CLUBB Dash App
 
-The Dash app is a browser interface for common CLUBB workflows. It provides a
-Run tab for launching CLUBB cases, a Profile tab for configurable process-based
-timing sweeps, and a Plots tab for inspecting CLUBB NetCDF output. The app is
-intended to be run from an existing CLUBB checkout.
+The [Carson dashboard](https://carson.math.uwm.edu/sites/clubb/) and a local
+checkout use the same browser interface. Open the Carson link to use Larson
+Compute in a hosted workspace. Launch locally to work with your checkout's
+source, installed builds, cases, output folders and saved Tune revisions.
 
 ## Quick start
 
-From the repository root:
+Install Python 3.12 or newer and Node.js with npm. From the repository root run
 
 ```bash
 ./launch_dashboard.sh
 ```
 
-The launcher installs the dashboard dependencies and opens the app in your
-browser, normally at port `23404`. Keep the launching terminal open while using
-the app. Running the command again reopens this checkout's existing dashboard.
+The first launch installs Python dependencies, prepares the pinned browser
+tools and caches the client. Keep the terminal open while using the dashboard.
+It opens in a browser, normally on port 23404. Running the launcher again
+reopens this checkout's dashboard. The local server is for a single user on
+loopback. Use the hosted service to share access.
 
-To run a case:
+**Local Compute** is the default on a local launch. The sidebar shows CPU
+usage, available memory, the runner and the current build. When the browser
+can reach Carson, **Larson Compute ↗** opens a separate hosted workspace.
+Your local files, settings and running jobs stay on this machine. The local
+dashboard can run without Carson. See the [client guide](client/README.md)
+to build the hosted files or test the browser interface.
 
-1. Open **Run** and click the runtime badge beside the launch button to choose
-   Fortran or JAX.
-2. Prepare the selected implementation: Fortran needs a build from the
-   **Compile** tab or `./compile.py`. JAX sets up its own environment on
-   first use and needs no Fortran build.
-3. Choose a case and output directory, launch the run, and watch its log.
-4. Open **Plots** to view the output. You can also plot existing NetCDF files
-   without compiling or running anything.
+Open **Compute settings** in the sidebar to set **Workers** and **Preferred
+batch size**. The browser remembers CPU and GPU choices separately. Local CPU
+jobs default to the physical core count minus two (at least one worker) and
+a batch of 8. GPU jobs default to one worker and a batch of 4096. Run uses the
+batch preference for multicolumn jobs. Editable Tune studies use these defaults.
+Profile retains its own sweeps. On Carson, Run uses one worker, Tune can use
+up to four, and batches are capped at 64.
+
+1. Choose **Runner** in the sidebar and select Fortran or JAX.
+2. For Fortran, choose a build or create one in **Compile** or with
+   `./compile.py`. JAX prepares its own environment on first use.
+3. Open **Run**, select one or more cases and a destination, then click
+   **Run selected**. The local default folder is `output/dash_default/`.
+4. In **Plots**, activate that output folder and choose the case. Existing
+   NetCDF files work without a new compile or run.
 
 ### Creating and editing cases
 
@@ -99,9 +113,7 @@ variables even if the catalog changes, and can also be passed to `-stats` on
 the command line. Reload the dashboard after editing the JSON hierarchy or
 changing a saved/named preset outside the app.
 
-MCP `stats_file` accepts category expressions, individual `var:NAME` selectors
-(including qualified paths and comma/plus unions), `none`, or a relative
-saved/named preset name. MCP and the Run tab default to the **Standard** category.
+The Run tab defaults to the **Standard** category.
 Presets select only their own fields; combining a preset and category selects
 their union, with each variable emitted once. Shared `-config` settings do not
 change the selected stats.
@@ -109,14 +121,14 @@ change the selected stats.
 ### Choosing CPU or GPU for JAX
 
 In the runtime chooser, select JAX and then the CPU or a compatible GPU tile.
-NVIDIA tiles show the physical GPU index, model, and memory. The chooser
+NVIDIA choices show the physical GPU index and model. The chooser
 remembers your preference in this browser. The first run may install the
 selected runtime; a missing or incompatible GPU produces an error.
 
 A selected GPU is used for all cases in that job; selecting it does not spread
 the cases across multiple GPUs. Leave **Preallocate GPU memory** off for a
 shared NVIDIA GPU. Enable it when you want up-front memory reservation; it is
-unavailable for CPU and Metal. The chooser's **?** button explains the options.
+unavailable for CPU and Metal.
 See the [JAX guide](../clubb_jax/README.md#gpu-running) for
 hardware requirements and command-line equivalents.
 
@@ -134,7 +146,7 @@ reruns use that saved choice even if the chooser changes later.
 - **Plots tab:** load one or more CLUBB output directories and make profile,
   time-height, time-series, budget, and subcolumn plots from the NetCDF files.
 - **Tune tab:** configure and monitor tuning runs. Choose JAX CPU/GPU in the
-  runtime chooser, or use a [Python build](#python-runs-and-tuning) for the
+  runtime chooser, or use a [Fortran build with Python bindings](#fortran-tuning) for the
   Fortran loss backend. Taylor diagrams, parameter spread and the parameter
   landscape are always shown and update automatically as new results arrive.
   Correlations, sensitivity and interactions are optional under **Additional
@@ -194,9 +206,9 @@ explore behavior; it does not establish numerical parity with a model timestep.
 
 ## Advanced usage
 
-### Python runs and tuning
+### Fortran tuning
 
-Python SCM runs and Fortran-backed Tune jobs require CLUBB's Python/F2PY
+Fortran-backed Tune jobs require CLUBB's Python/F2PY
 interface. JAX tuning uses its managed environment and needs no Fortran build.
 Build the Fortran interface with:
 
@@ -231,14 +243,14 @@ across tabs, opens immediately, and checks builds and JAX readiness in the
 background once per page session. Compile and the chooser share one build
 catalog; compilation and deletion update it. Opening the chooser or changing
 CPU/GPU preferences reuses that state. Selection paints from cached panels
-without waiting for dashboard callbacks. **Refresh runners** rescans changes made
+without waiting for dashboard callbacks. **Refresh** rescans changes made
 outside Dash. Runtime setup updates readiness without rediscovering devices.
 Unvisited pages do not scan outputs or generate figures during startup. Saved
 tab and control selections still restore on refresh.
 
 The launcher supervises Dash and attempts recovery after a crash. Lifecycle
 and broker details are in the
-[development notes](./DEVELOPMENT.md#local-mcp-endpoint-lifecycle).
+[development notes](./DEVELOPMENT.md#local-runtime).
 
 ### Profiling
 
@@ -353,221 +365,17 @@ It overlays the original JULY_2017 SAM profile statistic with the matching
 resolved horizontal average recalculated from each 3-D recreation snapshot.
 The recreated curve does not include any native SAM SGS contribution.
 
-### Local agent integration
+### Local runtime and job recovery
 
-#### Runtime boundary
+The launcher supervises the local Dash server. A checkout-specific broker
+runs and monitors jobs independently of the browser. Refreshing a tab or
+reloading the server reconnects to that work. Stopping the foreground
+manager requests cancellation of its workers. Use the tabs to check progress
+and stop jobs before closing the launcher.
 
-The durable local broker is dashboard runtime infrastructure, not an agent
-implementation. Its canonical modules live under `dash_app/shared/`:
-
-- `broker.py`, `gateway.py`, and `broker_protocol.py` own the detached local
-  service and its compatibility contract.
-- `activity.py` owns durable handoff events and Compile/Run/Tune job state.
-- `actions.py` owns the application services and semantic dashboard operations
-  used by both native Dash callbacks and external adapters.
-- `broker_client.py` is the internal Dash client; it has no agent session or
-  model/adapter dependency.
-
-The `dash_app/agent_integration/` package contains the stdio MCP adapter, the
-dashboard-owned Streamable HTTP endpoint, a small transient generic client,
-and hidden browser-handoff polling. There is no persistent agent session, chat
-drawer, agent presence list, or bridge process.
-Runtime and application services live under `dash_app/shared/` and are imported
-directly by the dashboard and MCP adapter.
-
-Start the launcher first. Its manager starts (or reuses) a small localhost-only
-broker sidecar, prints the path to its private connection record, and opens the
-dashboard.
-Agents use the MCP adapter for one operation at a time; closing the adapter
-ends that transient connection. The durable broker continues to own
-Compile/Run/Tune/artifact workers and recovery across dashboard or adapter
-restarts.
-
-#### Add the running dashboard to a Codex chat
-
-The manager-owned broker starts one loopback-only Streamable HTTP MCP endpoint
-for the checkout. Open the dashboard's bottom-left utilities menu
-and copy the values under **MCP connection** into the chat's manual MCP-server
-setup:
-
-1. Choose **Streamable HTTP**.
-2. Enter the displayed **Server URL** (it ends in `/mcp`).
-3. Supply the displayed **Bearer token** when prompted for authentication.
-
-The displayed instance ID identifies the selected checkout broker.
-The endpoint is authenticated with a random per-instance bearer token, checks
-the owning broker PID and start time, and routes every typed request to the
-broker connection captured at startup. It is valid only while the checkout's
-broker is alive; Dash itself may restart around it. Normal
-shutdown removes its private record; crash recovery reconciles records by
-checking endpoint, dashboard, manager, and broker liveness. The
-endpoint is stateless HTTP and does not create a persistent agent chat/session.
-No Codex configuration file is edited automatically, and another checkout has
-a different URL, token, and instance ID.
-
-The durable broker is intentionally separate from this endpoint. Removing an
-MCP endpoint does not stop active broker-owned jobs; a later dashboard or
-transient adapter can recover them through the normal typed service boundary.
-If it cannot start, the broker's local diagnostic log is
-the `broker` entry in the private connection record's `log_paths` object.
-The same object lists the Dash application log and MCP endpoint log. When
-started through `./launch_dashboard.sh`, Dash stdout and stderr remain live in
-the launching terminal and are also captured in the private rotating `app`
-log. Logs are mode-0600, capped at 5 MiB with three backups, and contain no
-bearer credentials or request payloads.
-For an intentional broker-code update (not a normal Dash restart), stop the
-idle broker and then relaunch Dash:
-
-```bash
-python -m dash_app.shared.broker stop
-```
-The `connect_to_dashboard` MCP tool is a short-lived authenticated status check;
-it does not register an agent or create a session.
-
-Another local adapter can use the small generic client directly:
-
-```bash
-python -m dash_app.agent_integration.client connect
-```
-
-The generic client also exposes the browser-handoff boundary for adapters that
-do not use MCP:
-
-```bash
-python -m dash_app.agent_integration.client action inspect_dashboard \
-  --payload-json '{"tab":"plots"}'
-```
-
-Scientific execution is deliberately not available through that generic
-action command. Use the typed MCP tools for Compile, SCM, Tune, artifacts, and
-cancellation.
-
-The preferred browser-handoff interface is two generic actions:
-`inspect_dashboard` returns every top-level tab's typed operation
-manifest plus lightweight live choices, and `invoke_dashboard` invokes one
-declared operation with an arguments object. These are browser-handoff
-compatibility tools: they can make work visible, but are not the authority for
-scientific execution or job state. The generic invoker
-therefore accepts only navigation/view handoff; use typed domain tools for
-compile, SCM, Tune, artifacts, logs, and cancellation.
-
-The documented MCP interface is purpose-specific: `get_server_info`,
-`list_cases`, `submit_compile`, `submit_scm_run`, `submit_scm_batch`, `submit_tune`,
-`submit_leaderboard_rerun`, `create_profile_artifact`, `get_job`, `get_run_manifest`, `get_artifact`,
-bounded `read_job_log`, and `cancel_job`. Mutating requests require a stable
-`request_id`; an identical retry returns the original job, while a changed
-request with the same ID is rejected. Typed MCP SCM runs write their scientific
-output to the controlled, plot-discoverable
-`output/mcp_runs/<batch-id>/` location by default. Each case writes directly beneath
-that directory as `<case>_stats.nc`; the broker JobStore records the durable
-group and child job/run statuses. Uniquely scoped MCP artifact manifests remain
-available through the artifact API, but no manifest is written into the public
-scientific-output directory. `submit_scm_run` remains the
-backward-compatible one-case wrapper over the same batch service. The MCP
-client may optionally supply `out_dir`; it is resolved below the repository's
-`output/` directory, for example `dash_default` becomes
-`output/dash_default`.
-
-`submit_scm_batch` accepts `{request_id, cases, stats_file, config, overrides,
-run_options, max_workers, out_dir}`. `cases` must be a nonempty list of unique
-checked-in or locally saved case names; the other settings are common to every
-child. The returned parent
-`job_id`/`batch_id` can be passed to `get_job`, while each child retains its own
-`job_id` and `run_id` for recorded case-level provenance.
-Private immutable manifests and temporary execution evidence still live under
-ignored, owner-private `output/agent_artifacts/`. This is **ephemeral staging**,
-not an experiment or report archive: active bundles are protected from broker
-cleanup, completed bundles have bounded retention, and the root may be cleared
-between jobs. Save final reports as PDF, Markdown or plain text under `doc/`. Keep raw runs and other
-generated research artifacts in a named `output/` directory.
-Plot artifacts are selected by `run_id`, exact requested/actual time windows,
-and coordinate metadata, so a later same-case run cannot silently change them.
-
-`submit_compile` accepts the validated request shape
-`{request_id, debug, python_bindings, fresh, gptl}`. All fields except
-`request_id` default to `false` (with `debug` defaulting to `true`); setting
-`gptl: true` adds the same `-gptl` compile option exposed by the native
-Compile-tab checklist. The typed MCP request and the Dash button both pass
-this field through the shared broker-owned compile launcher.
-
-The broker is loopback-only. Its connection and job state is held in a private
-runtime directory, and every request requires the private bearer token. The
-connection record also carries a content fingerprint for the non-test Python
-runtime. On a new dashboard start, an idle broker or MCP endpoint with a
-different fingerprint is replaced automatically; active jobs are preserved and
-the dashboard warns until a later safe restart. This detects uncommitted and
-untracked runtime edits as well as committed changes.
-For an intentional runtime refresh, use `./launch_dashboard.sh --restart-runtime`
-after closing the current dashboard. The command refuses to replace a live
-dashboard or interrupt active/queued work; retry after those conditions clear.
-gateway accepts only the two safe browser-handoff actions from external MCP
-clients; typed domain mutations cross the internal broker boundary. It never
-accepts arbitrary shell commands. This private Flask broker is not a remote API:
-any future remote deployment must use an authenticated MCP transport plus
-explicit authorization.
-
-The older convenience actions (`compile_clubb`, `run_scm`, `plot_profiles`,
-`save_profile_png`, `open_dashboard`, `open_note`, `launch_tuning`,
-`inspect_tuning`, `run_tuning_loss`, `stop_tuning`, `stop_compile`, and
-`stop_run`) remain internal Dash wrappers while callbacks migrate. They are not
-accepted as external broker actions; adapters use the typed MCP service.
-The typed equivalents carry explicit configuration and time-window choices
-rather than inheriting the visible browser state.  They
-return stable job/run IDs, so a running request can be inspected or cancelled
-without relying on a current tab selection.
-
-The Plot-tab `set_view` operation also accepts an optional
-`benchmark_sources` array, for example `{"benchmark_sources":["sam"]}`.
-This selects exactly the available SAM overlay for the requested case and is
-particularly useful with `run_id`, which keeps the profile output tied to one
-immutable SCM run.  Omit the field to preserve the normal/default Plot-tab
-selection; an unavailable source is rejected.  The native SAM/COAMPS toggle
-buttons and this MCP operation share the same UI-neutral source validator, so
-neither path simulates clicks or bypasses case availability checks.
-
-The Plot budget family has a separate typed operation so its controls do not
-share a giant all-purpose schema. Use `plots.add_budget` through
-`invoke_dashboard`, for example:
-
-```json
-{"case":"arm","budget_group":"wp2"}
-```
-
-The direct MCP adapter exposes the same request as `add_budget_plot` with
-`case`, optional `budget_group` (default `wp2`), optional immutable `run_id`,
-or an optional validated `output_dir` below the repository `output/` root,
-and the common `time_start_seconds`, `average_minutes`, or `window_preset`
-controls. Prefer `run_id` for immutable provenance; when both selectors are
-provided they must resolve to the same directory. With neither selector, the
-legacy top-level `output/` default is retained. The group is validated against
-the selected output before a handoff is published; the native Add budget plot button and this MCP
-operation both use the shared Plot state-transition service. WP2 renders its
-registered `wp2_*` budget terms through the existing budget plugin. Budget
-plots remain single-column and do not introduce a benchmark-overlay control.
-Use the typed `plots.list` operation (or direct MCP `list_plots`) to inspect
-the currently mounted cards. It returns stable card IDs plus the plot family
-and selection. Remove one with `plots.remove`, for example
-`{"plot_id":4}`, or direct MCP `remove_plot(plot_id=4)`. IDs are validated
-against the current dashboard-owned Plot state before the handoff and again by
-the native removal callback; removed IDs are not reused during that dashboard
-session. There is intentionally no generic Plot update operation yet.
-All typed mutations cross the private internal broker boundary before launch.
-The manager-owned broker—not the agent-owned stdio adapter—therefore owns process
-watchers and terminal job updates. Closing or replacing an MCP adapter does not
-orphan active work; another adapter can reconnect, query the same `job_id`, and
-cancel it.
-
-The ordinary **Start tuning** button uses that same broker path; it is not only
-for agent-launched jobs. On startup the broker also scans `output/tuner/` for
-the newest still-running file-backed Tune worker, so a worker that outlived an
-older dashboard reload can be reattached and have its keepalive renewed.
-
-For terminal/IDE MCP hosts that are configured from the repository root, the
-stdio adapter remains available as a static fallback:
-
-```bash
-codex mcp add clubb-dash -- python3 dash_app/agent_integration/mcp_server.py
-```
+The old MCP server and remote browser controls have been retired. Remove
+any manual dashboard MCP connection from your editor. The broker's private
+connection file is for the local app and its manager.
 
 ### LES Benchmark Overlays
 
@@ -604,13 +412,19 @@ Run the Dash test suite with the dashboard environment:
 bash human_reviewed_tests/run_pytests.sh -dash
 ```
 
-This includes the bounded MCP stdio protocol regression; it does not run SCM
-cases or launch the full dashboard workflow.
+To exercise both browser modes, see the [Chromium checks](client/README.md#verify-the-client).
 
-For the manual parcel-trajectory comparison, supply fresh Fortran ARM
-`all` output from 625 timesteps, including saved record 612:
+The manual **Mixing Length Trajectories** check compares legacy parcels
+(`Lscale_method=1`) with Fortran at saved record 612. ARM defaults to the
+coherent method (`3`), which has a separate **Affine Coherence Mixing Length**
+panel. To prepare the legacy reference, use a compiled Fortran build and
+save all statistics for 625 timesteps.
 
 ```bash
+mkdir -p output/tests/dash_arm
+printf '%s\n' '{"model":{"Lscale_method":1}}' > output/tests/dash_arm/flags.json
+python3 run_scripts/run_scm.py arm -stats all -max_iters 625 \
+  -flags output/tests/dash_arm/flags.json -output_dir tests/dash_arm
 python3 dash_app/auto_llm_generated_tests/integration_tests/run_dash_mixing_length_test.py \
   -stats_file output/tests/dash_arm/arm_stats.nc
 ```

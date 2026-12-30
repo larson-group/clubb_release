@@ -42,7 +42,7 @@ def _set_runtime(store, child, *, pid, log):
 
 
 @pytest.mark.parametrize("profile,prealloc", [("cpu", None), ("gpu", False), ("gpu", True)])
-def test_api_jax_batch_copy_commands_preserve_launch_target(tmp_path, monkeypatch, profile, prealloc):
+def test_api_jax_batch_copy_commands_preserve_launch_target(tmp_path, monkeypatch, profile, prealloc, cuda_backend):
     _isolated_activity(tmp_path, monkeypatch)
     store = _isolated_batch_services(tmp_path, monkeypatch)
     gpu = "GPU-aaaaaaaa-1111-2222-3333-000000000001" if profile == "gpu" else ""
@@ -381,16 +381,13 @@ def test_batch_cancel_targets_one_of_two_same_case_processes_by_job(
         or {"status": "stop_requested"},
     )
 
-    with pytest.raises(ValueError, match="multiple arm runs are active"):
-        actions.stop_run("arm")
-
     actions.cancel_scm_batch(first["job_id"])
 
     assert signalled == [4101]
     assert store.get(first["children"][0]["job_id"])["state"] == "stopping"
     assert store.get(second["children"][0]["job_id"])["state"] == "running"
 
-    actions.cancel_job(second["children"][0]["job_id"])
+    actions._cancel_scm_job(second["children"][0]["job_id"])
     assert signalled == [4101, 4102]
     assert store.get(second["children"][0]["job_id"])["state"] == "stopping"
 
@@ -426,7 +423,7 @@ def test_batch_create_refresh_and_cancel_each_write_registry_once(tmp_path, monk
     assert refreshed["state"] == "running"
     assert len(writes) == 1
 
-    monkeypatch.setattr(actions, "stop_run", lambda _case: {"status": "stop_requested"})
+    monkeypatch.setattr(actions, "_signal_scm_record", lambda _record: {"status": "stop_requested"})
     store.update(first_child, runtime={"proc_data": {"pid": 123}})
     writes.clear()
     cancelled = actions.cancel_scm_batch(batch["job_id"])
@@ -437,7 +434,7 @@ def test_batch_create_refresh_and_cancel_each_write_registry_once(tmp_path, monk
 def test_scm_records_never_embed_console_text(tmp_path, monkeypatch):
     _isolated_activity(tmp_path, monkeypatch)
     store = _isolated_batch_services(tmp_path, monkeypatch)
-    batch = actions.submit_scm_batch(
+    actions.submit_scm_batch(
         ScmRunBatchRequest(
             request_id="compact-batch-records",
             cases=["arm", "bomex"],
@@ -580,7 +577,7 @@ def test_stop_run_terminates_the_process_group_then_escalates(tmp_path, monkeypa
     monkeypatch.setattr(actions, "_background", lambda target, *args: target(*args))
     monkeypatch.setattr(actions, "publish_event", lambda *_args, **_kwargs: None)
 
-    actions.stop_run("arm")
+    actions._cancel_scm_job(record["job_id"])
 
     assert signals == [(4242, actions.signal.SIGTERM), (4242, actions.signal.SIGKILL)]
 
@@ -614,12 +611,6 @@ def test_cancel_all_scm_signals_every_process_and_cancels_the_queue(
         actions.os, "killpg", lambda pid, sig: signals.append((pid, sig))
     )
     monkeypatch.setattr(actions, "_background", lambda *_args: None)
-    monkeypatch.setattr(
-        actions,
-        "stop_run",
-        lambda _case: (_ for _ in ()).throw(AssertionError("per-case stop used")),
-    )
-
     result = actions.cancel_all_scm_runs()
 
     assert writes == [1]

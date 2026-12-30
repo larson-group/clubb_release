@@ -17,7 +17,7 @@ from dash_app.tune_tab.callbacks_display import (
     build_results_table,
     rendered_config_names,
 )
-from dash_app.tune_tab.callbacks_runs import agent_request_to_tune_controls, build_request_payload
+from dash_app.tune_tab.callbacks_runs import request_to_tune_controls, build_request_payload
 from dash_app.tune_tab.algorithm_controls import algorithm_summary, options_ready, option_values, options_from_values
 from dash_app.tune_tab.layout import build_param_range_row, build_tuned_config_save_dialog
 
@@ -224,7 +224,7 @@ def test_adam_dash_controls_use_canonical_options_and_show_derived_cost():
 
 
 def test_workspace_hydration_restores_locked_groups_and_adam_options():
-    controls = agent_request_to_tune_controls(
+    controls = request_to_tune_controls(
         {
             "config": "default",
             "cases": ["arm"],

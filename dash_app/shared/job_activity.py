@@ -1,10 +1,10 @@
-"""Hidden Dash polling for transient MCP browser handoffs and job recovery."""
+"""Report local job activity without coupling the browser to the broker process."""
 
 from __future__ import annotations
 
 from dash import ClientsideFunction, Input, Output, State, dcc, html, no_update, set_props
 
-from dash_app.shared.activity import acknowledge_ui_request, broker_jobs, claim_ui_request, count_active_jobs
+from dash_app.shared.activity import broker_jobs, count_active_jobs
 
 
 ACTIVE_STATES = {"queued", "submitting", "running", "stopping"}
@@ -58,76 +58,50 @@ def dashboard_tab_labels(jobs):
     return compile_label, run_label, profile_label, tune_label, plots_label
 
 
-def dashboard_handoff(base_title: str = "CLUBB Dash"):
-    """Return non-visible state used by semantic MCP browser handoffs."""
+def job_activity(base_title: str = "CLUBB Dash"):
+    """Track job status and the browser title across tab changes."""
 
     return html.Div(
         [
-            dcc.Store(id="dashboard-request", data=None),
             dcc.Store(id="dashboard-broker-jobs", data={}),
             dcc.Store(id="dashboard-active-process-count", data=0),
             dcc.Store(id="dashboard-base-title", data=str(base_title)),
             dcc.Store(id="dashboard-title-signal", data=None),
-            dcc.Store(id="dashboard-handoff-last-action", data=0),
-            dcc.Interval(id="dashboard-handoff-interval", interval=1500, n_intervals=0),
+            dcc.Interval(id="dashboard-job-interval", interval=1500, n_intervals=0),
         ],
         style={"display": "none"},
     )
 
 
-def register_dashboard_handoff_callbacks(app):
-    """Poll durable broker state without maintaining agent presence or chat."""
+def register_job_activity_callbacks(app):
+    """Restore running jobs after a browser reload."""
 
     @app.callback(
-        Output("dashboard-request", "data"),
         Output("dashboard-broker-jobs", "data"),
         Output("dashboard-active-process-count", "data"),
-        Output("dashboard-tabs", "value", allow_duplicate=True),
-        Output("dashboard-handoff-last-action", "data"),
-        Input("dashboard-handoff-interval", "n_intervals"),
-        State("dashboard-handoff-last-action", "data"),
+        Input("dashboard-job-interval", "n_intervals"),
         State("dashboard-broker-jobs", "data"),
         State("dashboard-active-process-count", "data"),
         State("compile-jax-runtime-info", "data"),
         State("runner-environment-change", "data"),
         prevent_initial_call=True,
     )
-    def refresh_dashboard_handoff(_ticks, last_action_id, current_jobs, current_active_count, runtime_info, environment):
+    def refresh_job_activity(_ticks, current_jobs, current_active_count, runtime_info, environment):
         """Recover job/UI state and publish completed runtime setup without another poller."""
         from dash_app.compile_tab.runner_selector import environment_change
         changed_environment = environment_change(runtime_info, environment)
         if changed_environment is not no_update:
             set_props("runner-environment-change", {"data": changed_environment})
-        request = claim_ui_request(last_action_id)
         jobs = broker_jobs()
-        request_id = int((request or {}).get("id") or 0)
-        try:
-            seen_id = int(last_action_id or 0)
-        except (TypeError, ValueError):
-            seen_id = 0
-        jobs_changed = jobs != dict(current_jobs or {})
-        active_count = count_active_jobs(jobs)
-        count_changed = active_count != int(current_active_count or 0)
-        next_request = request if request and request_id > seen_id else no_update
-        next_tab = (
-            request.get("tab", "tutorial")
-            if request and request_id > seen_id and not request.get("preserve_tab")
-            else no_update
-        )
-        next_action_id = request_id if request and request_id > seen_id else no_update
-        if request and request_id > seen_id:
-            is_plot_state_request = (
-                request.get("tab") == "plots"
-                and request.get("operation") in {"set_view", "add_budget", "remove"}
-            )
-            if not is_plot_state_request:
-                acknowledge_ui_request(request_id)
+        record = jobs.get("compile") or {}
+        job = record.get("job") or {}
+        if job.get("kind") == "rebuild" and record.get("state") in {"running", "stopping"}:
+            from dash_app.compile_tab.runtime import read_rebuild_progress
+            jobs["compile"] = {**record, "rebuild_progress": read_rebuild_progress(job)}
+        active = count_active_jobs(jobs)
         return (
-            next_request,
-            jobs if jobs_changed else no_update,
-            active_count if count_changed else no_update,
-            next_tab,
-            next_action_id,
+            jobs if jobs != dict(current_jobs or {}) else no_update,
+            active if active != current_active_count else no_update,
         )
 
     app.clientside_callback(

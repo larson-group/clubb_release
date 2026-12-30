@@ -28,7 +28,7 @@ CONNECTION_PATH = private_path(REPO_ROOT, "connection.json")
 BROKER_LOCK_PATH = private_path(REPO_ROOT, "broker.lock")
 BROKER_LOG_PATH = private_path(REPO_ROOT, "broker.log")
 restrict_existing(_LEGACY_CONNECTION_PATH)
-API_PREFIX = "/api/agent-integration"
+API_PREFIX = "/api/runtime"
 
 
 def write_connection(
@@ -54,19 +54,6 @@ def write_connection(
     return payload
 
 
-def update_connection_endpoint(endpoint: dict[str, Any]) -> dict[str, Any]:
-    """Publish stable MCP details without changing the broker API identity."""
-    connection = read_connection()
-    connection["mcp_endpoint"] = {
-        "instance_id": endpoint.get("instance_id"),
-        "endpoint_url": endpoint.get("endpoint_url"),
-        "endpoint_token": endpoint.get("endpoint_token"),
-        "endpoint_port": endpoint.get("endpoint_port"),
-    }
-    atomic_write_json(CONNECTION_PATH, connection)
-    return connection
-
-
 def update_connection_logs(log_paths: dict[str, str]) -> dict[str, Any]:
     """Publish component log paths without publishing credentials or payloads."""
 
@@ -84,8 +71,7 @@ def read_connection() -> dict[str, Any]:
     """Read the broker-published local connection information.
 
     Check all private runtime roots before falling back to the pre-hardening
-    path.  This keeps an editor-launched MCP adapter attached when Dash was
-    launched from a shell with a different ``XDG_RUNTIME_DIR``.
+    path. The launcher and server can inherit a different ``XDG_RUNTIME_DIR``.
     """
 
     candidates = [CONNECTION_PATH, *readable_private_paths(REPO_ROOT, "connection.json"), _LEGACY_CONNECTION_PATH]
@@ -102,10 +88,17 @@ def read_connection() -> dict[str, Any]:
             continue
         if isinstance(payload, dict) and payload.get("url") and payload.get("token"):
             return payload
-        last_error = RuntimeError("Dash published an invalid agent connection record")
+        last_error = RuntimeError("Dash published an invalid runtime connection record")
     if isinstance(last_error, RuntimeError):
         raise last_error
     raise RuntimeError("The dashboard runtime broker is not running; start ./launch_dashboard.sh first") from last_error
+
+
+def broker_headers(connection: dict[str, Any]) -> dict[str, str]:
+    """Use the legacy header only to reconnect to a pre-upgrade broker with live jobs."""
+    legacy = str(connection.get("url", "")).rstrip("/").endswith("/api/agent-integration")
+    name = "X-CLUBB-Agent-Token" if legacy else "X-CLUBB-Dash-Token"
+    return {name: str(connection["token"]), "X-CLUBB-Dash-Internal": "1"}
 
 
 def _local_request() -> bool:
@@ -114,16 +107,16 @@ def _local_request() -> bool:
 
 
 def _authenticated(connection: dict[str, Any]) -> bool:
-    supplied = str(request.headers.get("X-CLUBB-Agent-Token") or "")
+    supplied = str(request.headers.get("X-CLUBB-Dash-Token") or "")
     expected = str(connection.get("token") or "")
     return _local_request() and bool(expected) and hmac.compare_digest(supplied, expected)
 
 
 def install_gateway_routes(server: Flask, connection: dict[str, Any]) -> None:
     """Install broker routes on one Flask server using an already-issued token."""
-    if getattr(server, "_clubb_agent_gateway_configured", False):
+    if getattr(server, "_clubb_runtime_configured", False):
         return
-    server._clubb_agent_gateway_configured = True
+    server._clubb_runtime_configured = True
     # Flask installs ``None`` by default, so ``setdefault`` would not enforce
     # the broker boundary.  This is intentionally a hard local API limit.
     server.config["MAX_CONTENT_LENGTH"] = 256 * 1024
@@ -142,7 +135,7 @@ def install_gateway_routes(server: Flask, connection: dict[str, Any]) -> None:
 
     def require_auth():
         if not _authenticated(connection):
-            return api_error("AUTH_REQUIRED", "local authenticated agent connection required", 403)
+            return api_error("AUTH_REQUIRED", "local authenticated runtime connection required", 403)
         return None
 
     def require_internal():
@@ -150,71 +143,18 @@ def install_gateway_routes(server: Flask, connection: dict[str, Any]) -> None:
         if denied:
             return denied
         if request.headers.get("X-CLUBB-Dash-Internal") != "1":
-            return api_error("INTERNAL_ONLY", "dashboard lifecycle requests are broker-internal", 403)
+            return api_error("INTERNAL_ONLY", "dashboard operations are broker-internal", 403)
         return None
-
-    @server.post(f"{API_PREFIX}/dashboard/register")
-    def register_dashboard():
-        denied = require_internal()
-        if denied:
-            return denied
-        payload = request.get_json(silent=True) or {}
-        try:
-            result = dashboard_registry.register_dashboard(
-                pid=int(payload.get("pid")),
-                started_at=float(payload.get("started_at")),
-                port=int(payload.get("port")),
-            )
-        except dashboard_registry.DashboardAlreadyRegistered as exc:
-            return api_error("DASHBOARD_ALREADY_REGISTERED", str(exc), 409)
-        except (TypeError, ValueError, OSError) as exc:
-            return api_error("INVALID_DASHBOARD_REGISTRATION", str(exc), 400)
-        return jsonify(result), 200
-
-    @server.post(f"{API_PREFIX}/dashboard/heartbeat")
-    def heartbeat_dashboard():
-        denied = require_internal()
-        if denied:
-            return denied
-        payload = request.get_json(silent=True) or {}
-        try:
-            result = dashboard_registry.heartbeat_dashboard(
-                pid=int(payload.get("pid")), started_at=float(payload.get("started_at"))
-            )
-        except (TypeError, ValueError, OSError) as exc:
-            return api_error("INVALID_DASHBOARD_HEARTBEAT", str(exc), 400)
-        return jsonify(result), 200
-
-    @server.post(f"{API_PREFIX}/dashboard/unregister")
-    def unregister_dashboard():
-        denied = require_internal()
-        if denied:
-            return denied
-        payload = request.get_json(silent=True) or {}
-        try:
-            removed = dashboard_registry.unregister_dashboard(
-                pid=int(payload.get("pid")), started_at=float(payload.get("started_at"))
-            )
-        except (TypeError, ValueError, OSError) as exc:
-            return api_error("INVALID_DASHBOARD_UNREGISTER", str(exc), 400)
-        return jsonify({"status": "unregistered" if removed else "not_current"}), 200
 
     @server.post(f"{API_PREFIX}/actions")
     def perform_action():
-        denied = require_auth()
+        denied = require_internal()
         if denied:
             return denied
         payload = request.get_json(silent=True) or {}
-        # Native Dash callbacks use the same broker service but are marked as
-        # internal so they may dispatch typed domain operations.
-        internal = request.headers.get("X-CLUBB-Dash-Internal") == "1"
+        if not isinstance(payload, dict) or not isinstance(payload.get("payload", {}), dict):
+            return api_error("INVALID_REQUEST", "Expected a dashboard operation and a JSON object", 400)
         action_name = str(payload.get("action") or "")
-        if not internal and action_name not in actions.allowed_action_names():
-            return api_error(
-                "DEPRECATED_DIRECT_ACTION",
-                "external actions are limited to inspect_dashboard/invoke_dashboard browser handoff; use typed MCP domain tools for scientific work",
-                400,
-            )
         try:
             result = actions.dispatch(action_name, dict(payload.get("payload") or {}))
         except (TypeError, ValueError) as exc:

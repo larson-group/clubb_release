@@ -1,11 +1,9 @@
-"""Regression tests for broker-owned endpoint and dashboard liveness state."""
+"""Regression tests for dashboard liveness state."""
 
 import json
-from pathlib import Path
 
 import pytest
 
-from dash_app.agent_integration import broker_endpoint
 from dash_app.shared import dashboard_registry
 
 
@@ -40,16 +38,12 @@ def test_dashboard_registry_reconcile_removes_stale_record(tmp_path, monkeypatch
     assert not dashboard_registry.REGISTRY_PATH.exists()
 
 
-def test_stable_endpoint_identity_survives_runtime_reconciliation(tmp_path, monkeypatch):
-    root = tmp_path / "mcp-endpoint"
-    root.mkdir()
-    monkeypatch.setattr(broker_endpoint, "ENDPOINT_ROOT", root)
-    monkeypatch.setattr(broker_endpoint, "IDENTITY_PATH", root / "identity.json")
-    monkeypatch.setattr(broker_endpoint, "_local_port", lambda: 43210)
-
-    first = broker_endpoint._identity()
-    second = broker_endpoint._identity()
-
-    assert first == second
-    assert first["endpoint_port"] == 43210
-    assert Path(broker_endpoint.IDENTITY_PATH).stat().st_mode & 0o777 == 0o600
+def test_registration_lifetime_releases_the_checkout(tmp_path, monkeypatch):
+    monkeypatch.setattr(dashboard_registry, "REGISTRY_PATH", tmp_path / "dashboard.json")
+    monkeypatch.setattr(dashboard_registry, "REGISTRY_LOCK_PATH", tmp_path / "dashboard.lock")
+    registration = dashboard_registry.DashboardRegistration.register(port=8060)
+    try:
+        assert dashboard_registry.dashboard_status()["port"] == 8060
+    finally:
+        registration.stop()
+    assert dashboard_registry.dashboard_status()["status"] == "unavailable"

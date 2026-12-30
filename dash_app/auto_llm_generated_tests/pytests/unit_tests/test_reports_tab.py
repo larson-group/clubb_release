@@ -117,16 +117,12 @@ def test_callbacks_search_refresh_retain_selection_and_handle_removal(tmp_path, 
     app._setup_server()
     refresh = _callback(app, 'refresh_documents')
     read = _callback(app, 'display_document')
-    handoff = _callback(app, 'select_agent_document')
     assert refresh(1, 'plots', '', 'old', None) == (no_update,) * 3
     entries, selection, token = refresh(1, 'reports', 'nested', 'old', 'equations.pdf')
     assert [entry.value for entry in entries if not getattr(entry, 'disabled', False)] == ['nested/note.md', 'nested/README.md']
     assert selection == 'nested/note.md'
     assert refresh(2, 'reports', 'nested', token, selection) == (no_update,) * 3
     assert isinstance(read(selection, token).children, dcc.Markdown)
-    assert handoff({'tab': 'reports', 'operation': 'open_document', 'path': 'note.md'}) == ('note.md', '')
-    assert handoff({'tab': 'reports', 'operation': 'open_document', 'path': 'plain.TXT'}) == ('plain.TXT', '')
-    assert handoff({'tab': 'reports', 'operation': 'open_document', 'path': 'README.md'}) == ('README.md', '')
     (root / 'nested/note.md').unlink()
     (root / 'nested/README.md').unlink()
     entries, selection, _token = refresh(3, 'reports', 'nested', token, selection)

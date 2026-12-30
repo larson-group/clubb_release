@@ -209,7 +209,6 @@
 
 .profile-benchmark-sampling .profile-benchmark-group-fields { grid-template-columns: 1fr; }
 .profile-benchmark-launch .profile-benchmark-group-fields { grid-template-columns: 1fr; }
-.profile-benchmark-launch .selected-build-badge { width: 100%; justify-content: center; }
 .profile-benchmark-launch .profile-benchmark-actions { display: grid; grid-template-columns: 1fr 1fr; }
 .profile-benchmark-launch .profile-button { min-width: 0; padding-inline: 10px; }
 .profile-benchmark-sampling-grid {

@@ -5,7 +5,7 @@ import subprocess
 from types import SimpleNamespace
 
 import pytest
-from dash_app.compile_tab import callbacks, build_selector
+from dash_app.compile_tab import callbacks, build_selector, runner_selector
 from clubb_jax.run_jax import runtime_selection
 from dash_app.services.models import ScmRunBatchRequest
 from dash_app.shared import actions
@@ -35,45 +35,23 @@ def test_cpu_launch_ignores_remembered_gpu(monkeypatch):
 
 
 def test_device_choices_display_physical_indices_and_store_uuids():
-    menu = callbacks.render_compact_build_selector({}, implementation="jax", jax_profile="gpu",
-        jax_runtime_info=inventory(), jax_gpu=GPU_B)
-    assert len(menu) == 2  # Implementation and one flat compute tile grid.
-    cpu, first, second = menu[1].children[1].children
-    assert cpu.children.children[0].children[0].children == "CPU"
-    assert first.children.children[0].children[0].children == "GPU 0"
-    assert first.children.children[1].children == "Test GPU A · 8 GiB"
-    assert second.children.children[0].children[0].children == "GPU 1"
-    assert second.children.children[1].children == "Test GPU B · 16 GiB"
-    assert all("compile-profile-card" in tile.className for tile in [cpu, first, second])
-    assert second.id["index"] == GPU_B
-    assert second.to_plotly_json()["props"]["aria-pressed"] == "true"
-    missing = callbacks.render_compact_build_selector({}, implementation="jax", jax_profile="gpu",
-        jax_runtime_info={}, jax_gpu=GPU_B)
-    missing_tile = missing[1].children[1].children[-1]
-    assert missing_tile.children.children[0].children[0].children == "Saved GPU"
-    assert missing_tile.disabled is True
+    devices = runner_selector.runner_options({}, {}, {}, inventory())["devices"]
+    assert [d["id"] for d in devices] == ["gpu", GPU_A, GPU_B]
+    assert devices[1]["label"] == "GPU 0 · Test GPU A"
+    assert devices[2]["label"] == "GPU 1 · Test GPU B"
 
 
-def test_cpu_selected_has_no_remembered_gpu_highlight_and_no_device_submenu():
-    menu = callbacks.render_compact_build_selector({}, implementation="jax", jax_profile="cpu",
-        jax_runtime_info=inventory(), jax_gpu=GPU_B)
-    tiles = menu[1].children[1].children
-    assert len(menu) == 2
-    assert len(tiles) == 3
-    assert [tile.to_plotly_json()["props"]["aria-pressed"] for tile in tiles] == ["true", "false", "false"]
-
-
-def test_incompatible_gpu_does_not_disable_other_gpu_tile():
+def test_incompatible_gpu_does_not_disable_other_gpu_tile(monkeypatch):
+    from clubb_jax.backends import cuda
     info = inventory()
+    info["gpu"]["runtime"] = {"accelerator": "cuda13", "environment_ready": True}
     info["gpu"].update(status="unavailable", selectable=False, reason="Test incompatibility")
-    info["gpu"]["hardware"]["selected_gpu"] = info["gpu"]["hardware"]["gpus"][0]
-    menu = callbacks.render_compact_build_selector({}, implementation="jax", jax_profile="gpu",
-        jax_runtime_info=info, jax_gpu=GPU_A)
-    cpu, first, second = menu[1].children[1].children
-    assert first.disabled is True
-    assert first.title == "Test incompatibility"
-    assert second.disabled is False
-    assert second.children.children[0].children[1].children == "Check on selection"
+    monkeypatch.setattr(cuda, "compatibility", lambda devices, _: (
+        (True, "") if devices[0]["uuid"] == GPU_B else (False, "Test incompatibility")
+    ))
+    _, first, second = runner_selector.runner_options({}, {}, {}, info)["devices"]
+    assert not first["available"] and first["reason"] == "Test incompatibility"
+    assert second["available"]
 
 
 def test_preflight_uses_same_uuid_as_launch_without_changing_cpu(tmp_path, monkeypatch):
@@ -96,7 +74,7 @@ def test_preflight_uses_same_uuid_as_launch_without_changing_cpu(tmp_path, monke
     assert seen == {"cpu": "", "gpu": GPU_B}
 
 
-def test_batch_children_and_provenance_retain_device():
+def test_batch_children_and_provenance_retain_device(cuda_backend):
     request = ScmRunBatchRequest(request_id="test-gpu-batch", cases=["arm", "bomex"], **gpu_settings())
     child = actions._batch_child_request(request, {"job_id": "batch"}, "arm")
     assert child.jax_gpu == GPU_B
@@ -162,14 +140,10 @@ def test_preallocation_checkbox_requires_compatible_selected_gpu(profile, status
     info = inventory()
     info["gpu"].update(status=status, selectable=selectable)
     info["gpu"]["hardware"]["selected_gpu"] = {"uuid": selected_gpu}
-    menu = callbacks.render_compact_build_selector({}, implementation="jax", jax_profile=profile,
-        jax_runtime_info=info, jax_gpu=GPU_B, jax_xla_prealloc=True)
-    checkbox = menu[1].children[2].children
-    assert checkbox.value == ["enabled"]  # Remember preference even while disabled.
-    assert checkbox.options[0]["disabled"] is not enabled
+    assert callbacks.jax_preallocation_available(info, profile, GPU_B) is enabled
 
 
-def test_preallocation_is_validated_and_frozen_in_batch_children():
+def test_preallocation_is_validated_and_frozen_in_batch_children(cuda_backend):
     selected = {**gpu_settings(), "jax_xla_prealloc": False}
     request = ScmRunBatchRequest(request_id="test-prealloc", cases=["arm"], **selected)
     assert actions._batch_child_request(request, {"job_id": "batch"}, "arm").jax_xla_prealloc is False
@@ -179,3 +153,10 @@ def test_preallocation_is_validated_and_frozen_in_batch_children():
         actions._normalize_dashboard_cli_options({**selected, "jax_xla_prealloc": "false"})
     cpu = build_selector.selected_launch_target("jax", jax_profile="cpu", jax_xla_prealloc=True)
     assert "jax_xla_prealloc" not in cpu
+
+def test_metal_does_not_accept_an_explicit_cuda_uuid(monkeypatch):
+    from clubb_jax import backends
+    from clubb_jax.backends.common import LauncherError
+    monkeypatch.setattr(backends, "native_gpu_accelerator", lambda: "metal")
+    with pytest.raises(LauncherError, match="requires the CUDA GPU backend"):
+        actions._scm_build_identity(gpu_settings())

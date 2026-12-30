@@ -1,6 +1,5 @@
 from dash import dcc, html
 
-from .plot_types import shared
 from .case_cache import compact_case_data
 from .plot_types.registry import PLOT_TYPES
 from .state import DEFAULT_PLAYBACK_INTERVAL_S
@@ -234,7 +233,6 @@ def _plots_stores(initial_state):
         dcc.Store(id="plots-plot-order", data=initial_state["plot_order"]),
         dcc.Store(id="plots-plot-state", data=initial_state["plot_state"]),
         dcc.Store(id="plots-next-id", data=initial_state["next_id"]),
-        dcc.Store(id="plots-instance-snapshot", data=None),
         dcc.Store(id="plots-last-add-ts", data=0),
         dcc.Store(id="plots-param-data", data=None),
         dcc.Store(id="plots-param-names", data=None),
@@ -287,7 +285,6 @@ def _time_section(initial_state):
                     value=initial_state["time_point"],
                     step=initial_state["time_point_step"],
                     marks=initial_state["time_point_marks"],
-                    tooltip={"always_visible": True, "placement": "bottom", "transform": "formatPlotSeconds"},
                     included=False,
                     dots=True,
                 ),
@@ -305,7 +302,6 @@ def _time_section(initial_state):
                     value=initial_state["time_range"],
                     step=initial_state["time_slider_step"],
                     marks=initial_state["time_marks"],
-                    tooltip={"always_visible": True, "placement": "bottom", "transform": "formatPlotMinutes"},
                     included=False,
                 ),
             ],
@@ -335,7 +331,6 @@ def _height_section(initial_state):
                 step=initial_state["height_step"],
                 allowCross=False,
                 marks=initial_state["height_marks"],
-                tooltip={"always_visible": True, "placement": "bottom"},
             ),
             className="plots-slider-block",
         ),
@@ -379,7 +374,7 @@ def build_layout(initial_state):
             html.Div(id="plots-pyplotgen-help-modal"),
             html.Div(
                 [_left_pane(initial_state), html.Div(id="plots-pane-divider", className="plots-pane-divider"), _right_pane(initial_state)],
-                id="plots-tab-layout",
+                id="plots-tab-layout", **{"data-sidebar": "true"},
                 className="plots-tab-layout",
                 style={
                     "display": "grid",

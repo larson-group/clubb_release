@@ -1,4 +1,4 @@
-"""Strict public request models for CLUBB domain operations."""
+"""Validated requests for local dashboard jobs."""
 
 from __future__ import annotations
 
@@ -29,21 +29,6 @@ class JaxDeviceOptions(StrictModel):
     @classmethod
     def _device_selection(cls, value: str) -> str:
         return runtime_selection("gpu", device=value)["device"]
-
-
-class TimeWindow(StrictModel):
-    """A physical averaging interval in seconds from the case time origin."""
-
-    start_seconds: float = Field(ge=0.0, description="Window start in case seconds.")
-    duration_seconds: float = Field(gt=0.0, description="Averaging duration in seconds.")
-
-
-class CompileRequest(StrictModel):
-    request_id: str = Field(min_length=8, max_length=128)
-    debug: bool = True
-    python_bindings: bool = False
-    fresh: bool = False
-    gptl: bool = False
 
 
 class ScmRunOptions(StrictModel):
@@ -161,19 +146,3 @@ class TuneRequest(JaxDeviceOptions):
         self.grad = request["grad"]
         validate_gradient_backend(self.backend, self.grad)
         return self
-
-
-class ProfileArtifactRequest(StrictModel):
-    request_id: str = Field(min_length=8, max_length=128)
-    run_id: str = Field(min_length=8)
-    variables: list[str] = Field(min_length=1)
-    time_window: TimeWindow
-    vertical_coordinate: Literal["zt_m"] = "zt_m"
-
-
-class LeaderboardRerunRequest(StrictModel):
-    request_id: str = Field(min_length=8, max_length=128)
-    workspace_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_.-]+$")
-    revision_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_.-]+$")
-    mode: Literal["window", "complete"] = "window"
-    max_results: int = Field(default=16, ge=1, le=16)

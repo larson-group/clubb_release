@@ -9,16 +9,6 @@
     return document.getElementById("run-pane-divider");
   }
 
-  function getCurrentRightWidth(layout) {
-    if (!layout) return 360;
-    var tpl = layout.style.gridTemplateColumns || "";
-    var match = tpl.match(/(\d+)px\s*$/);
-    if (match) {
-      return Math.max(0, Number(match[1]) || 360);
-    }
-    return 360;
-  }
-
   function saveWidth(width) {
     try {
       window.localStorage.setItem("run-ui-right-width", String(Math.round(width)));
@@ -37,13 +27,17 @@
     }
   }
 
+  function minRightWidth(layout) {
+    return layout.dataset.sidebar ? 232 : 300;
+  }
+
   function maxRightWidth(layout) {
     var layoutW = layout ? layout.getBoundingClientRect().width : window.innerWidth;
-    return Math.max(300, Math.min(Math.round(window.innerWidth * 0.8), Math.round(layoutW - 360)));
+    return Math.max(minRightWidth(layout), Math.min(Math.round(window.innerWidth * 0.8), Math.round(layoutW - 360)));
   }
 
   function clampRightWidth(layout, width) {
-    var minW = 300;
+    var minW = minRightWidth(layout);
     var maxW = maxRightWidth(layout);
     var rightW = Number(width) || minW;
     if (rightW < minW) rightW = minW;
@@ -52,7 +46,10 @@
   }
 
   function applyRightWidth(layout, width) {
-    layout.style.gridTemplateColumns = "minmax(0,1fr) 8px " + Math.round(width) + "px";
+    var size = Math.round(width) + "px";
+    // The sidebar can expand after a saved pane width has been restored.
+    if (layout.dataset.sidebar) size = "min(" + size + ",max(232px,calc(100% - 425px)))";
+    layout.style.gridTemplateColumns = "minmax(0,1fr) 8px " + size;
   }
 
   function bindDivider() {
@@ -118,7 +115,7 @@
   function bindWhenMounted() {
     tick();
     document.addEventListener("click", function (event) {
-      if (!event.target.closest || !event.target.closest("#dashboard-tabs .tab")) return;
+      if (!event.target.closest || !event.target.closest("#dashboard-tabs .tab, #nav [data-tab]")) return;
       window.requestAnimationFrame(tick);
       window.setTimeout(tick, 0);
     }, true);

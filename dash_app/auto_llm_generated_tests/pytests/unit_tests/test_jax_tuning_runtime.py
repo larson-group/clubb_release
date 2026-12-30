@@ -101,7 +101,7 @@ def test_broker_launch_retains_saved_runtime(tmp_path, monkeypatch, backend, opt
     actions.launch_tuning_request(payload)
     assert captured["backend"] == backend
     assert captured["jax_options"] == options
-    controls = callbacks_runs.agent_request_to_tune_controls(captured, {"bomex": {"clubb_fields": ["cloud_frac"]}})
+    controls = callbacks_runs.request_to_tune_controls(captured, {"bomex": {"clubb_fields": ["cloud_frac"]}})
     assert controls["runtime"]["implementation"] == backend
     assert controls["runtime"]["jax_profile"] == options.split(",")[0]
     assert controls["runtime"]["jax_xla_prealloc"] is (True if "xla_prealloc" in options else None)

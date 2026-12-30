@@ -23,8 +23,8 @@ def browser(script):
     setup = """const fs=require('fs'), assert=require('assert'); global.window=global;
     global.document={addEventListener(){}};
     global.dash_clientside={no_update:'unchanged'};
-    eval(fs.readFileSync('dash_app/assets/35_runner_selector.js','utf8'));
-    const api=clubbRunnerSelector;
+    eval(fs.readFileSync('dash_app/assets/35_runner_catalog.js','utf8'));
+    const api=clubbRunnerCatalog;
     """
     result = subprocess.run([executable, '-e', setup + script], cwd=ROOT, text=True,
                             capture_output=True, timeout=10)
@@ -68,7 +68,7 @@ def test_compile_and_chooser_share_one_catalog_and_compile_mount_does_not_scan(m
     def forbidden(*args, **kwargs):
         raise AssertionError('Compile mount must reuse the shared catalog')
     monkeypatch.setattr(runner_selector, 'discover_compile_state', forbidden)
-    root = to_json(build_selector.build_selector_overlay())
+    root = to_json(build_selector.runner_stores())
     body = to_json(layout.build_layout())
     assert root.count('"id":"compile-discovery"') == 1
     assert root.count('"id":"compile-build-statuses"') == 1
