@@ -7,6 +7,29 @@ const url = new URL(process.env.CLUBB_LOCAL_TEST_SITE || 'http://127.0.0.1:23404
 assert(['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname));
 const output = process.env.CLUBB_LOCAL_TEST_OUTPUT;
 
+async function checkViewer(page, navigate) {
+  // Leave installations with real SAM data untouched. Exercise both choices without a GPU.
+  assert.equal(await page.locator('#atmoviewer-frame').count(), 0);
+  await page.route('**/atmoviewer/examples.json', (route) => route.fulfill({ json: [] }));
+  await navigate('atmoviewer');
+  const viewer = page.frameLocator('#atmoviewer-frame');
+  await viewer.getByText('No local 3D data found').waitFor();
+  const selection = page.waitForEvent('filechooser');
+  await viewer.getByRole('button', { name: 'Choose files' }).click();
+  const picker = await selection;
+  assert(picker.isMultiple());
+  await picker.setFiles([]);
+
+  await page.route('https://carson.math.uwm.edu/sites/atmoviewer/dashboard-v2/index.html*', (route) =>
+    route.fulfill({ contentType: 'text/html', body: 'Hosted viewer' }),
+  );
+  await viewer.getByRole('button', { name: 'Browse online LES cases' }).click();
+  await viewer.frameLocator('#carson iframe').getByText('Hosted viewer').waitFor();
+  await viewer.getByRole('button', { name: 'Back to local' }).click();
+  await viewer.locator('#carson').waitFor({ state: 'hidden' });
+  await viewer.getByText('No local 3D data found').waitFor();
+}
+
 async function check(browser) {
   const page = await browser.newPage({ viewport: { width: 1480, height: 960 } });
   const errors = [];
@@ -29,7 +52,7 @@ async function check(browser) {
   });
   await page.goto(url.href);
   await id('side').waitFor();
-  assert.equal(await id('nav').locator('button').count(), 8);
+  assert.equal(await id('nav').locator('button').count(), 9);
   assert.match(await id('target').innerText(), /Local/);
   await id('workers').filter({ hasText: /%/ }).waitFor();
   assert.equal(await id('open-carson').count(), 0);
@@ -134,7 +157,9 @@ async function check(browser) {
   assert.deepEqual(spinner, ['hidden', '0.5s', 'visible']);
   await page.locator('#plots-global-time-point [role=slider][aria-valuetext]').first().waitFor();
   if (output) {
-    await page.getByText(output, { exact: false }).first().click();
+    const run = page.locator('#output-list .output-pick').filter({ hasText: output }).first();
+    await run.dragTo(id('plots-active-output-list'));
+    await page.locator('.plots-output-active-item').filter({ hasText: output }).first().waitFor();
     await page.waitForFunction(
       () => {
         const graphs = [...document.querySelectorAll('#plots-plot-container .js-plotly-plot')];
@@ -147,10 +172,24 @@ async function check(browser) {
     );
     console.log('Rendered three populated profiles from', output);
   }
+  await checkViewer(page, navigate);
   await navigate('reports');
   await id('reports-view').waitFor();
   await navigate('misc');
   await id('misc-pages').waitFor();
+  if (output) {
+    const run = page.locator('#output-list .output-pick').filter({ hasText: output }).first();
+    const folder = (await run.getAttribute('title')).split('\n').at(-1);
+    const selection = () => page.evaluate(() => window.dash_component_api.getLayout('plots-output-dirs').props.data);
+    const before = await selection();
+    await run.dragTo(id('misc-pages').getByText('Fill Holes Viewer', { exact: true }));
+    await id('hf-output-folder').waitFor();
+    await page.waitForFunction((path) =>
+      window.dash_component_api.getLayout('hf-output-folder').props.value === path, folder);
+    await run.click();
+    assert.equal(await id('nav').locator('[aria-current="page"]').getAttribute('data-tab'), 'misc');
+    assert.deepEqual(await selection(), before);
+  }
   await navigate('tutorial');
   await id('tutorial-start-equations').click();
   await id('equation-guide-groups').waitFor();

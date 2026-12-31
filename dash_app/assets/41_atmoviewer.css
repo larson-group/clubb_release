@@ -1,0 +1,14 @@
+/* Use the same full-width viewer in local and hosted dashboard navigation. */
+:is(#nav [data-tab="atmoviewer"], #mobilebar[data-tab="atmoviewer"]) {
+    --tab-accent: #a6e188;
+}
+#atmoviewer-frame {
+    border: 0;
+    display: none;
+    width: 100%;
+    height: 100dvh;
+    background: #0b1019;
+}
+#dashboard-tabs-parent:has(#atmoviewer-page) + #atmoviewer-frame {
+    display: block;
+}

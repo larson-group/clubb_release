@@ -700,6 +700,58 @@ function collapse(fold: boolean) {
   b.setAttribute('aria-label', b.title);
   b.innerHTML = icon(fold && !narrow() ? 'right' : 'left');
 }
+function setupRailWidth() {
+  const grip = one('rail-grip');
+  const side = one('side');
+  const min = 228;
+  const max = () => Math.max(min, Math.min(520, Math.floor(innerWidth * 0.4)));
+  const limit = (px: number) => Math.max(min, Math.min(max(), Math.round(px)));
+  let preferred = Number(saved('sidebarWidth', 248)) || 248;
+  function apply() {
+    const width = limit(preferred);
+    document.documentElement.style.setProperty('--clubb-rail', width + 'px');
+    grip.setAttribute('aria-valuemin', String(min));
+    grip.setAttribute('aria-valuemax', String(max()));
+    grip.setAttribute('aria-valuenow', String(width));
+    grip.setAttribute('aria-valuetext', width + ' pixels');
+  }
+  function commit() {
+    remember('sidebarWidth', preferred);
+    window.dispatchEvent(new Event('resize'));
+  }
+  grip.onpointerdown = (event) => {
+    if (!event.isPrimary || event.button !== 0) return;
+    const start = event.clientX;
+    const width = side.offsetWidth;
+    grip.setPointerCapture(event.pointerId);
+    document.body.classList.add('rail-resizing');
+    grip.onpointermove = (move) => {
+      preferred = limit(width + move.clientX - start);
+      apply();
+    };
+  };
+  grip.onlostpointercapture = () => {
+    grip.onpointermove = null;
+    document.body.classList.remove('rail-resizing');
+    commit();
+  };
+  grip.onkeydown = (event) => {
+    const widths: Record<string, number> = {
+      ArrowLeft: side.offsetWidth - 16, ArrowRight: side.offsetWidth + 16,
+      Home: min, End: max(),
+    };
+    if (!(event.key in widths)) return;
+    event.preventDefault();
+    preferred = limit(widths[event.key]);
+    commit();
+  };
+  grip.ondblclick = () => {
+    preferred = 248;
+    commit();
+  };
+  window.addEventListener('resize', apply);
+  apply();
+}
 function navigate(value: string) {
   const buttons = one('nav').querySelectorAll<HTMLButtonElement>('button');
   buttons.forEach((b) => {
@@ -726,7 +778,7 @@ function handle(e: MouseEvent) {
   const element = e.target as Element;
   if (!element.closest('#side,#mobilebar,#picker')) toggleDrawer(false);
   const b = element.closest<HTMLButtonElement>('#side button,#picker button,#mobilebar button');
-  if (!b || b.disabled) return;
+  if (!b || b.disabled || b.closest('#outputs,#output-menu')) return;
   const d = b.dataset;
   if (b.classList.contains('workspace-menu')) {
     toggleDrawer(false);
@@ -805,6 +857,7 @@ export function targets(
       alternate: previous.alternate && previous.target !== 'auto',
     };
   document.body.insertAdjacentHTML('afterbegin', markup);
+  setupRailWidth();
   if (local) {
     one('side').querySelector('header b')!.textContent = 'Local Compute';
   }

@@ -112,6 +112,8 @@ def test_initial_dashboard_defers_discovery_and_scientific_controls(monkeypatch)
     payload = to_json(dash.layout)
 
     assert "tutorial-start-equations" in payload
+    assert "atmoviewer-page" in payload
+    assert "/sites/atmoviewer/" not in payload
     assert "compile-env-select" not in payload
     assert "runner-options" in payload
     assert "compile-build-selector-anchor" not in payload

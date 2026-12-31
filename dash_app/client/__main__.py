@@ -67,6 +67,18 @@ def build(site: str) -> None:
                    PYTHONPATH="", PYTHONDONTWRITEBYTECODE="1", COLUMNS="80")
         subprocess.run([sys.executable, "-m", "dash_app.client.export", str(output), site + "port/"],
                        cwd=source, env=env, check=True)
+        # Ship the same profile renderer in both clients. The large, read-only
+        # SAM ranges stay with Carson's existing AtmoViewer installation.
+        viewer = output / "atmoviewer"
+        shutil.copytree(source / "dash_app/atmoviewer/viewer", viewer)
+        index = viewer / "index.html"
+        index.write_text(index.read_text().replace('<html lang="en">', '<html lang="en" data-hosted>'))
+        vendor = viewer / "vendor/h5wasm"
+        vendor.mkdir(parents=True, exist_ok=True)
+        package = CLIENT / "node_modules/h5wasm"
+        for asset in ("hdf5_hl.js", "hdf5_util.js"):
+            shutil.copy2(package / "dist/esm" / asset, vendor)
+        shutil.copy2(package / "LICENSE.txt", vendor)
         (output / ".generated").touch()
         if dist.exists():
             dist.rename(work / "previous")

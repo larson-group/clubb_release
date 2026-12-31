@@ -13,6 +13,7 @@ from .analysis import (
     inspect_dataset,
     load_dataset_record,
     profile_metrics,
+    trajectory_folder,
 )
 from .figures import (
     buoyancy_trajectory_figure,
@@ -71,13 +72,25 @@ def register_callbacks(app):
     @app.callback(
         Output("mlt-file", "options"),
         Output("mlt-file", "value"),
+        Output("mlt-sidebar-status", "children"),
+        Input("mlt-sidebar-folder", "data"),
         Input("mlt-load-path", "n_clicks"),
         Input("mlt-refresh-files", "n_clicks"),
         State("mlt-custom-path", "value"),
         State("mlt-file", "value"),
+        State("mlt-file", "options"),
         prevent_initial_call=True,
     )
-    def update_file_choices(_load_clicks, _refresh_clicks, custom_path, current):
+    def update_file_choices(folder, _load_clicks, _refresh_clicks, custom_path, current, options):
+        if ctx.triggered_id == "mlt-sidebar-folder" and folder:
+            records, selected = trajectory_folder(folder, current)
+            if not selected:
+                return no_update, no_update, f"No compatible mixing length files in {Path(folder).name}."
+            directory = Path(folder)
+            previous = (Path(opt["value"]) for opt in options or [])
+            paths = [path for path in previous if path.parent != directory]
+            paths.extend(Path(record["path"]) for record in records)
+            return _options(sorted(paths)), selected, ""
         paths = discover_netcdf_files(REPO_ROOT)
         selected = current
         if ctx.triggered_id == "mlt-load-path" and custom_path:
@@ -88,7 +101,7 @@ def register_callbacks(app):
             selected = str(candidate)
         elif current not in {str(path) for path in paths}:
             selected = str(paths[0]) if paths else None
-        return _options(sorted(paths)), selected
+        return _options(sorted(paths)), selected, ""
 
     @app.callback(
         Output("mlt-record", "max"),

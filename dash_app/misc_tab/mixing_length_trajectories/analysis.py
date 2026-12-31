@@ -706,11 +706,25 @@ def _trajectory_compatible(path, signature):
 def discover_netcdf_file_records(repo_root):
     """Return trajectory-compatible stats files with shared unique labels."""
     root = Path(repo_root).resolve()
-    compatible = []
     # Keep the established ``output*`` root policy, but share traversal and
     # stable per-file identity with other output-oriented views.
     roots = sorted(path for path in root.glob("output*") if path.is_dir())
-    for record in discover_stats_files(roots, exclude_dir_names=()):
+    return _compatible_files(discover_stats_files(roots, exclude_dir_names=()))
+
+
+def trajectory_folder(folder, current):
+    """Read just the dropped folder, keeping the current case when compatible."""
+    records = _compatible_files(discover_stats_files([folder], recursive=False))
+    filename = Path(current).name if current else None
+    match = next((r for r in records if Path(r["path"]).name == filename), None)
+    choice = match or (records[0] if records else None)
+    return records, choice["path"] if choice else None
+
+
+def _compatible_files(records):
+    """Keep files that provide the state needed by both trajectory viewers."""
+    compatible = []
+    for record in records:
         path = Path(record["path"])
         try:
             # Discovery needs only compatibility, not every timestep from

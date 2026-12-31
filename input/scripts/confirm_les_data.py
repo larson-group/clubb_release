@@ -215,12 +215,17 @@ def _download(relative, target, temporary, descriptor):
         temporary.unlink(missing_ok=True)
 
 
+def benchmark_roots():
+    """Return the benchmark search order for both single files and local run discovery."""
+    return (INPUT_ROOT, *SHARED_ROOTS)
+
+
 def find_les_data(file):
     """Return an existing requested file, or None, without creating files or downloading."""
     requested = Path(file).expanduser()
     if requested.is_file():
         return requested.resolve()
-    roots = (INPUT_ROOT, *SHARED_ROOTS)
+    roots = benchmark_roots()
     relative = _relative_file(file, roots)
     for root in roots:
         if (root / relative).is_file():
@@ -233,7 +238,7 @@ def confirm_les_data(file):
     existing = find_les_data(file)
     if existing is not None:
         return existing
-    roots = (INPUT_ROOT, *SHARED_ROOTS)
+    roots = benchmark_roots()
     relative = _relative_file(file, roots)
 
     lock_dir = INPUT_ROOT.parent / f'.{COLLECTION}.locks'

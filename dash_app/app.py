@@ -13,7 +13,7 @@ import threading
 import uuid
 import webbrowser
 
-from dash import Dash
+from dash import Dash, dcc, html
 from flask import request
 
 DASH_APP_ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -28,6 +28,7 @@ from dash_app.compile_tab.build_selector import runner_stores
 from dash_app.misc_tab.tab import build_tab as build_misc_tab
 from dash_app.client.layout import dashboard, navigation
 from dash_app.client.local import register_client
+from dash_app.atmoviewer import register_atmoviewer
 from dash_app.persistence import enable_workspace_persistence
 from dash_app.lazy_tabs import LazyTabs
 from dash_app.plot_tab.tab import build_tab as build_plots_tab
@@ -198,6 +199,8 @@ def build_dashboard_tabs(app):
         build_profile_tab(app, lazy=lazy),
         build_tune_tab(app, lazy=lazy),
         build_plots_tab(app, lazy=lazy),
+        dcc.Tab(label="AtmoViewer", value="atmoviewer", id="dashboard-tab-atmoviewer",
+                children=html.Div(id="atmoviewer-page")),
         build_reports_tab(app, lazy=lazy),
         build_misc_tab(app, defer=True),
     ]
@@ -267,6 +270,7 @@ def main():
         background_callback_manager=create_background_manager(REPO_ROOT),
     )
     register_client(app)
+    register_atmoviewer(app)
     _register_dashboard_generation_route(app)
     _register_run_telemetry_route(app)
     register_document_routes(app)

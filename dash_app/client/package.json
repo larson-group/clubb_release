@@ -10,5 +10,8 @@
     "esbuild": "0.27.7",
     "playwright": "1.62.1",
     "typescript": "5.9.3"
+  },
+  "dependencies": {
+    "h5wasm": "0.11.1"
   }
 }

@@ -29,6 +29,7 @@ from threading import RLock
 import numpy as np
 from dash import Input, Output, State, ctx, html, no_update
 
+from ..mixing_length_trajectories.analysis import trajectory_folder
 from .analysis import (
     compute_inverse_square_mixing_length,
     compute_record_fields,
@@ -313,23 +314,38 @@ def register_callbacks(app):
         Output("amlt-file-catalog", "data"),
         Output("amlt-output-directory", "options"),
         Output("amlt-output-directory", "value"),
+        Output("amlt-sidebar-status", "children"),
+        Input("amlt-sidebar-folder", "data"),
         Input("amlt-load-path", "n_clicks"),
         Input("amlt-refresh-files", "n_clicks"),
         State("amlt-custom-path", "value"),
         State("amlt-output-directory", "value"),
         State("amlt-case", "value"),
+        State("amlt-file-catalog", "data"),
         prevent_initial_call=True,
     )
     def update_affine_output_choices(
+        folder,
         _load_clicks,
         _refresh_clicks,
         custom_path,
         current_directory,
         current_path,
+        catalog,
     ):
         """Return a refreshed file catalog and directory choices, preferring a loaded
         custom path or newest available file.
         """
+        if ctx.triggered_id == "amlt-sidebar-folder" and folder:
+            matches, preferred = trajectory_folder(folder, current_path)
+            if not preferred:
+                return (no_update,) * 3 + (f"No compatible mixing length files in {Path(folder).name}.",)
+            other = [r for r in (catalog or {}).get("records", []) if r["directory"] != folder]
+            records = other + matches
+            return (
+                {"records": records, "preferred_path": preferred},
+                _directory_options(records), folder, "",
+            )
         records = discover_netcdf_file_records(REPO_ROOT)
         preferred_path = current_path
         selected_directory = current_directory
@@ -362,6 +378,7 @@ def register_callbacks(app):
             {"records": records, "preferred_path": preferred_path},
             _directory_options(records),
             selected_directory,
+            "",
         )
 
     @app.callback(

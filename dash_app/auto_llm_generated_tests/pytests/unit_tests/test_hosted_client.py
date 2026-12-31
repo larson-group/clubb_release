@@ -35,7 +35,7 @@ def test_layout_keeps_shared_navigation_and_one_runtime_picker(dashboard):
     assert tabs.value == "tutorial"
     assert tabs.persistence_type == "local"
     assert [tab.value for tab in tabs.children] == [
-        "tutorial", "compile", "run", "profile", "tune", "plots", "reports", "misc",
+        "tutorial", "compile", "run", "profile", "tune", "plots", "atmoviewer", "reports", "misc",
     ]
     assert all(not tab.disabled and tab.children is not None for tab in tabs.children)
     names = {key(c) for c in components(root)}

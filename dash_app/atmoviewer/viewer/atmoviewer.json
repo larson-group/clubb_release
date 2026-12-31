@@ -1,0 +1,221 @@
+{
+  "schema_version": 1,
+  "datasets": [
+    {
+      "dataset_id": "sam-bomex-64x64",
+      "label": "BOMEX",
+      "viewer_id": "bomex",
+      "sam_stem": "BOMEX_64x64x75_100m_40m_1s_8",
+      "grid_xyz": [
+        64,
+        64,
+        75
+      ],
+      "clock": {
+        "basis": "sam_model_step",
+        "seconds_per_step": 1,
+        "step_zero_elapsed_s": 0
+      },
+      "clubb": {
+        "runtype": "bomex",
+        "suggested_preset": "bomex",
+        "reference_time_initial_s": 0,
+        "review": "pilot",
+        "auto_match": false,
+        "reason": "Check that the run used the BOMEX setup."
+      }
+    },
+    {
+      "dataset_id": "sam-arm-100x96",
+      "label": "ARM · 100 × 96",
+      "viewer_id": "arm",
+      "sam_stem": "GCSSARM_100x96x110_67m_40m_1s_10",
+      "grid_xyz": [
+        100,
+        96,
+        110
+      ],
+      "clock": {
+        "basis": "sam_model_step",
+        "seconds_per_step": 1,
+        "step_zero_elapsed_s": 0
+      },
+      "clubb": {
+        "runtype": "arm",
+        "suggested_preset": "arm",
+        "reference_time_initial_s": 41400,
+        "review": "review",
+        "auto_match": false,
+        "reason": "Local recreation. Check forcing alignment and the rounded SAM day origin."
+      }
+    },
+    {
+      "dataset_id": "sam-arm-96x96",
+      "label": "ARM · 96 × 96",
+      "viewer_id": "arm",
+      "sam_stem": "GCSSARM_96x96x110_67m_40m_1s_16",
+      "grid_xyz": [
+        96,
+        96,
+        110
+      ],
+      "clock": {
+        "basis": "sam_model_step",
+        "seconds_per_step": 1,
+        "step_zero_elapsed_s": 0
+      },
+      "clubb": {
+        "runtype": "arm",
+        "suggested_preset": "arm",
+        "reference_time_initial_s": 41400,
+        "review": "review",
+        "auto_match": false,
+        "reason": "The hosted grid differs from the installed recreation. Check this run independently."
+      }
+    },
+    {
+      "dataset_id": "sam-dycoms-rf01-96x96",
+      "label": "DYCOMS II RF01",
+      "viewer_id": "dycoms-rf01",
+      "sam_stem": "DYCOMS_RF01_96x96x320_96",
+      "grid_xyz": [
+        96,
+        96,
+        320
+      ],
+      "clock": {
+        "basis": "sam_model_step",
+        "seconds_per_step": 0.5,
+        "step_zero_elapsed_s": 0
+      },
+      "clubb": {
+        "runtype": "dycoms2_rf01",
+        "suggested_preset": "dycoms2_rf01",
+        "reference_time_initial_s": 21600,
+        "review": "review",
+        "auto_match": false,
+        "reason": "Confirm surface forcing and clock origin. The fixed SST preset shares the runtype."
+      }
+    },
+    {
+      "dataset_id": "sam-dycoms-rf02-dr-sed",
+      "label": "DYCOMS II RF02 · drizzle + sedimentation",
+      "viewer_id": "dycoms-rf02",
+      "sam_stem": "DYCOMS_RF02_128x128x96_dr_sed_128",
+      "grid_xyz": [
+        128,
+        128,
+        96
+      ],
+      "clock": {
+        "basis": "sam_model_step",
+        "seconds_per_step": 0.5,
+        "step_zero_elapsed_s": 0
+      },
+      "clubb": {
+        "runtype": "dycoms2_rf02",
+        "suggested_preset": "dycoms2_rf02_ds",
+        "reference_time_initial_s": 0,
+        "review": "candidate",
+        "auto_match": false,
+        "reason": "Setup notes say MICRO_DRIZZLE with sedimentation. Check the DS preset. Other RF02 variants need review."
+      }
+    },
+    {
+      "dataset_id": "sam-lba-128x128",
+      "label": "LBA · 128 × 128",
+      "viewer_id": "lba",
+      "sam_stem": "LBA_128x128x128_128",
+      "grid_xyz": [
+        128,
+        128,
+        128
+      ],
+      "clock": {
+        "basis": "sam_model_step",
+        "seconds_per_step": 6,
+        "step_zero_elapsed_s": 0
+      },
+      "clubb": {
+        "runtype": "lba",
+        "suggested_preset": "lba",
+        "reference_time_initial_s": 41400,
+        "review": "review",
+        "auto_match": false,
+        "reason": "Confirm the hosted realization and forcing against the CLUBB benchmark."
+      }
+    },
+    {
+      "dataset_id": "sam-lba-r1663-morrison",
+      "label": "LBA · r1663 Morrison",
+      "viewer_id": "lba-r1663",
+      "sam_stem": "LBA_128kmx128kmx128_1km_Morrison_64",
+      "grid_xyz": [
+        128,
+        128,
+        128
+      ],
+      "clock": {
+        "basis": "sam_model_step",
+        "seconds_per_step": 6,
+        "step_zero_elapsed_s": 0
+      },
+      "clubb": {
+        "runtype": "lba",
+        "suggested_preset": "lba",
+        "reference_time_initial_s": 41400,
+        "review": "review",
+        "auto_match": false,
+        "reason": "Historical 1 km Morrison realization. Keep distinct from the other LBA run."
+      }
+    },
+    {
+      "dataset_id": "sam-rico-drizzle",
+      "label": "RICO · drizzle",
+      "viewer_id": "rico",
+      "sam_stem": "RICO_256x256x100_drizzle_128",
+      "grid_xyz": [
+        256,
+        256,
+        100
+      ],
+      "clock": {
+        "basis": "sam_model_step",
+        "seconds_per_step": 1,
+        "step_zero_elapsed_s": 0
+      },
+      "clubb": {
+        "runtype": "rico",
+        "suggested_preset": "rico",
+        "reference_time_initial_s": 0,
+        "review": "candidate",
+        "auto_match": false,
+        "reason": "Only the final two hours are represented. Check the standard preset. Treat rico_silhs separately."
+      }
+    },
+    {
+      "dataset_id": "sam-wangara-day33",
+      "label": "Wangara · day 33",
+      "viewer_id": "wangara",
+      "sam_stem": "WANGARA_64x64x80_100m_40m_LES_8",
+      "grid_xyz": [
+        64,
+        64,
+        80
+      ],
+      "clock": {
+        "basis": "sam_model_step",
+        "seconds_per_step": 1,
+        "step_zero_elapsed_s": 0
+      },
+      "clubb": {
+        "runtype": "wangara",
+        "suggested_preset": "wangara",
+        "reference_time_initial_s": 82800,
+        "review": "review",
+        "auto_match": false,
+        "reason": "Confirm day origin and forcing. The default CLUBB clock crosses midnight."
+      }
+    }
+  ]
+}

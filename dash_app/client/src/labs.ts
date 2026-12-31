@@ -3,6 +3,8 @@
 import { warn, clearWarning } from './warnings';
 import {
   el,
+  local,
+  save,
   walk,
   props,
   put,
@@ -17,15 +19,15 @@ import {
   debounce,
 } from './core';
 import { files, refresh } from './jobs';
-const types = ['mlt', 'amlt', 'hf'];
-const page = () =>
-  val('dashboard-tabs') !== 'misc'
-    ? ''
-    : val('misc-pages') === 'misc-fill-holes-viewer'
-      ? 'hf'
-      : val('misc-pages')?.includes('affine')
-        ? 'amlt'
-        : 'mlt';
+export const labPages = {
+  mlt: 'misc-mixing-length-trajectories',
+  amlt: 'misc-affine-mixing-length-trajectories',
+  hf: 'misc-fill-holes-viewer',
+};
+export type Lab = keyof typeof labPages;
+export const labs = Object.keys(labPages) as Lab[];
+export const selectedLab = () => labs.find((t) => labPages[t] === val('misc-pages'));
+export const activeLab = () => val('dashboard-tabs') === 'misc' ? selectedLab() : undefined;
 const field = (t: string) => (({ hf: 'hf-case-file', amlt: 'amlt-case', mlt: 'mlt-file' }) as any)[t];
 const folder = (t: string) => (t === 'hf' ? 'hf-output-folder' : 'amlt-output-directory');
 const choose = (id: string, options: any[]) => {
@@ -44,8 +46,32 @@ function sources(t: string) {
     ),
   );
 }
+export function labSelection(t: Lab) {
+  const value = val(field(t));
+  if (!value) return;
+  return local ? value.slice(0, value.lastIndexOf('/')) : value.split(':')[0];
+}
+
+function selectRun(t: Lab, file: { id: string; case_names: string[] }) {
+  const previous = (val(field(t)) || '').split(':')[1];
+  const name = file.case_names.includes(previous) ? previous : file.case_names[0];
+  if (t !== 'mlt') set(folder(t), file.id);
+  sources(t);
+  set(field(t), file.id + ':' + name);
+}
+
+export function openLabOutput(t: Lab, run: { path: string; id?: string }) {
+  if (local) {
+    // The native callbacks check diagnostic compatibility in the selected directory.
+    save(t + '-sidebar-folder', run.path);
+  } else {
+    const file = files.find((f) => f.id === run.id);
+    if (file) selectRun(t, file);
+  }
+}
+
 const populate = () => {
-  for (const t of types) {
+  for (const t of labs) {
     if (t !== 'mlt')
       choose(
         folder(t),
@@ -116,7 +142,7 @@ const views: Record<string, ReturnType<typeof blank>> = {};
 let inflight = false,
   retry = false;
 async function run() {
-  const t = page();
+  const t = activeLab();
   if (!t) return;
   if (inflight) {
     retry = true;
@@ -153,7 +179,7 @@ async function run() {
   try {
     const r = await api('labview', { ...values, init, muInit });
     if (
-      page() !== t ||
+      activeLab() !== t ||
       form(t).id !== values.id ||
       form(t).case !== values.case ||
       (!init && JSON.stringify(form(t)) !== signature)
@@ -178,7 +204,7 @@ async function run() {
     view.last = init || muInit ? '' : signature;
     if (init || muInit) retry = true;
   } catch (e: any) {
-    if (page() === t && form(t).id === values.id && form(t).case === values.case) {
+    if (activeLab() === t && form(t).id === values.id && form(t).case === values.case) {
       ready(t, false);
       views[t] = blank();
       show(t + '-file-status', e.message);
@@ -198,16 +224,10 @@ export function initLabs() {
   window.addEventListener('clubb-run-finished', (event) => {
     const fresh = files.find((f) => f.id === (event as CustomEvent).detail);
     if (!fresh) return;
-    for (const t of types) {
-      const old = (val(field(t)) || '').split(':')[1];
-      const name = fresh.case_names.includes(old) ? old : fresh.case_names[0];
-      if (t !== 'mlt') set(folder(t), fresh.id);
-      sources(t);
-      set(field(t), fresh.id + ':' + name);
-    }
+    for (const t of labs) selectRun(t, fresh);
   });
   if (files.length) populate();
-  for (const t of types) {
+  for (const t of labs) {
     if (t !== 'mlt') watch(folder(t), () => sources(t));
     if (t !== 'hf') {
       const pick = (file: any, name: string) => {
@@ -266,10 +286,10 @@ export function initLabs() {
       await run();
     });
   }
-  observe(() => (page() ? form(page()) : null), debounce(run, 130), true);
+  observe(() => (activeLab() ? form(activeLab()) : null), debounce(run, 130), true);
   let playing = false;
   const tick = () => {
-    if (!playing || page() !== 'hf') {
+    if (!playing || activeLab() !== 'hf') {
       playing = false;
       show('hf-play', 'Play');
       return;

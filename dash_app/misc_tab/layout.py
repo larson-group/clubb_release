@@ -22,7 +22,7 @@ def build_layout(subtabs: Sequence[SubtabSpec] | None = None, *, lazy=None):
         (lazy.tab if lazy is not None else dcc.Tab)(
             label=subtab.title,
             value=subtab_page_value(subtab),
-            className="misc-directory-card",
+            className=f"misc-directory-card {subtab_page_value(subtab)}",
             selected_className="misc-directory-card-selected",
             **({"build": subtab.build_layout} if lazy is not None else {"children": subtab.build_layout()}),
         )

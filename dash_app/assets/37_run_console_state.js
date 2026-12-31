@@ -411,6 +411,10 @@
     if (payload) {
       knownRevision = Number(payload.revision) || 0;
       if (Array.isArray(payload.runs)) {
+        const completed = payload.runs.some(run => run && run.state === "finished" &&
+          runs.get(String(run.run_id))?.state !== "finished");
+        if (completed && typeof window.dispatchEvent === "function" && typeof CustomEvent === "function")
+          window.dispatchEvent(new CustomEvent("clubb-output-ready"));
         runs.clear();
         payload.runs.forEach(function (run) {
           if (run && run.run_id) runs.set(String(run.run_id), run);

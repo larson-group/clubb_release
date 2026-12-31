@@ -311,6 +311,7 @@ function catalog() {
         label: name,
         id: j.id,
         case_names: cases,
+        modified: j.ended || j.created || 0,
         available: true,
       });
   }

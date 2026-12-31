@@ -95,7 +95,8 @@ def _discover(
             stats_files = []
             for name in sorted(file_names):
                 path = directory / name
-                if not name.endswith(STATS_SUFFIX) or not has_netcdf_signature(path):
+                if (not name.endswith(STATS_SUFFIX) or path.is_symlink()
+                        or not path.is_file() or not has_netcdf_signature(path)):
                     continue
                 fingerprint = _file_fingerprint(path)
                 if fingerprint is not None:

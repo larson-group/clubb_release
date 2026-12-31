@@ -1,0 +1,95 @@
+/* The sample view docks within the scene area, independently of profiles. */
+#joint {--red:#ff727b;background:radial-gradient(ellipse at 50% 47%,#192b3e,#101b2b 55%,#0e1621 90%)}
+#joint .profileHead {background:#0e1621}
+#jointGrip h2 {white-space:nowrap}
+#jointToggle svg {stroke-width:2.6}
+.jointTools,.jointSummary,#jointLegend,#jointBody,#levelControl,.jointSummary label {display:flex;align-items:center}
+.jointTools,.jointSummary,#jointLegend {padding:0 14px;color:#a5b7c9;font-size:12px;gap:8px}
+.jointTools {padding-top:13px}
+.jointTools select {background:#1b2a3c;border:1px solid #384960;padding:6px 7px;border-radius:6px;color:#e5edf6;font-size:13px;min-width:0}
+#jointColor {flex:1;margin-right:6px}
+#jointAxes {color:var(--aqua)}
+.jointSummary {justify-content:space-between;margin-top:12px;min-height:22px}
+.jointSummary label {gap:6px;color:var(--red);cursor:pointer}
+.jointSummary svg {width:16px;height:16px}
+#jointHeight {color:var(--red);font:600 14px var(--mono)}
+#jointCount {font-variant-numeric:tabular-nums}
+#jointBody {flex:1;min-height:0;align-items:stretch;padding:3px 8px 5px 2px}
+#jointView {position:relative;flex:1;min-height:0;min-width:0;touch-action:none;cursor:grab;outline-offset:-3px;overflow:hidden}
+#jointView:active {cursor:grabbing}
+#jointView canvas {display:block}
+#jointStatus {position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
+  gap:6px;padding:16px;text-align:center;font-size:14px;color:#b0c3d7}
+#jointStatus:empty {display:none}
+#joint[data-frame] #jointStatus {
+  inset:6px auto auto 50%;transform:translateX(-50%);width:max-content;max-width:95%;
+  background:#101c2ef2;border:1px solid #395067;border-radius:8px;
+  padding:5px 9px;gap:7px;font-size:12px;color:#d3e6f7;pointer-events:none
+}
+#jointStatus .retry {pointer-events:auto;padding:2px 4px}
+#jointStatus .spinner {height:13px;width:13px;flex:none}
+@media(prefers-reduced-motion:reduce){#jointStatus .spinner {animation:none}}
+#levelControl {width:30px;flex-direction:column;color:var(--red);padding:7px 0;gap:4px}
+#levelControl .icon {width:28px;height:28px;color:var(--red)}
+#levelControl svg {width:17px;height:17px}
+#levelUp svg {transform:rotate(180deg)}
+#jointLevel {writing-mode:vertical-lr;direction:rtl;flex:1;min-height:0;width:26px;touch-action:none}
+#jointLevel::-webkit-slider-runnable-track {width:4px;height:100%;background:linear-gradient(to top,var(--red) var(--pct),var(--rail) var(--pct))}
+#jointLevel::-moz-range-track {width:4px;height:100%;background:linear-gradient(to top,var(--red) var(--pct),var(--rail) var(--pct))}
+#jointLevel::-webkit-slider-thumb {margin:0 0 0 -5px;width:14px;height:14px;background:var(--red);box-shadow:0 0 0 5px #ff727b20}
+#jointLevel::-moz-range-thumb {background:var(--red)}
+#jointLegend {padding:10px 15px 16px;gap:10px;color:#cfdeeb;font:12px var(--mono)}
+#jointLegend.liquid #jointLo::before {content:'';display:inline-block;width:9px;height:9px;margin-right:6px;background:#ffd45c;border-radius:50%}
+#jointRamp {flex:1;height:8px;border-radius:3px}
+#jointTime {font:12px var(--mono);color:#d2dce8}
+#joint .profileFoot {background:#0e1621}
+#jointIndex {font-variant-numeric:tabular-nums}
+@container (max-width:365px) {
+  .jointTools,.jointSummary,#jointLegend {padding-inline:9px;gap:5px}
+  .jointTools select {padding:5px 3px;font-size:12px}
+  #jointColor {margin-right:0}
+  #joint .profileFoot {padding-inline:8px;font-size:11px}
+}
+@container (max-height:450px) {
+  #joint .profileHead {min-height:39px}
+  .jointTools {padding-top:6px}
+  .jointTools select {padding-block:3px}
+  .jointSummary {margin-top:4px}
+  #levelControl {padding-block:0}
+  #jointLegend {padding-block:3px 7px}
+  #joint .profileFoot {min-height:25px}
+}
+@container (max-height:355px) and (min-width:590px) {
+  #joint .jointTools {position:absolute;right:12px;top:2px;padding-top:4px}
+  #joint .profileHead {padding-right:352px}
+  .jointSummary {position:absolute;left:3px;right:0;top:40px;pointer-events:none}
+  #jointBody {padding-top:18px}
+}
+@media(max-width:1230px) {
+  header {gap:9px;padding-inline:14px}
+  #open span {display:none}
+  #open {width:36px;padding:0}
+}
+@media(max-width:754px) {
+  body:has(#joint:not([hidden])) :is(#profiles,#divider) {display:none}
+  header {gap:5px;padding-inline:7px}
+}
+@media(max-width:385px) {
+  header {gap:3px}
+  .caseLabel {display:none}
+  #caseName {font-size:13px}
+}
+
+#joint {position:relative}
+.jointSummary label {margin-left:auto}
+#jointLock {width:27px;height:26px;flex:none;border:1px solid #455469;color:#b5c7d9}
+#jointLock[aria-pressed=true] {color:var(--red);border-color:#a85057;background:#ff536325}
+#jointLock svg {width:14px;height:14px}
+@container (max-height:355px) and (min-width:590px) {
+  #jointLock {pointer-events:auto}
+  #jointBody {padding-top:27px}
+}
+@container (max-width:365px) {
+  .jointSummary {font-size:11px}
+  .jointSummary label svg {display:none}
+}

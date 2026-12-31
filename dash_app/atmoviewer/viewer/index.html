@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>AtmoViewer · 3D field explorer</title>
+  <link rel="icon" href="mark.svg">
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="profiles.css">
+  <link rel="stylesheet" href="joint.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <header>
+    <div class="brand"><img src="mark.svg" width="35" height="35" alt="">AtmoViewer</div>
+    <div class="dataset">
+      <button id="caseButton" aria-expanded="false" aria-controls="cases" title="Choose a local case">
+        <span class="caseLabel">Case</span><span id="caseName">Local files</span><span id="exampleTag" hidden>Example</span><i data-icon="chevron"></i>
+      </button>
+      <div id="cases" class="popover" hidden>
+        <div class="eyebrow" id="caseHeading">Local LES cases</div>
+        <div id="examples"></div>
+        <button id="caseCarson">Browse online LES cases</button>
+      </div>
+    </div>
+    <div class="spacer"></div>
+    <button id="jointToggle" aria-label="Joint PDF" title="Show or hide the joint PDF samples" aria-controls="joint" aria-pressed="false" hidden><i data-icon="scatter"></i><span>Joint PDF</span></button>
+    <button id="profileToggle" aria-label="LES profiles" title="Show or hide LES statistics" aria-controls="profiles" aria-pressed="false" hidden><i data-icon="chart"></i><span>Profiles</span></button>
+    <button class="icon" id="help" title="Help and keyboard shortcuts" aria-label="Help and keyboard shortcuts"><i data-icon="help"></i></button>
+    <button class="primary" id="open" aria-label="Open files" title="Open files from this device"><i data-icon="folder"></i><span>Open files</span></button>
+    <input type="file" id="files" multiple accept=".nc,.cdf,.samframe" hidden>
+  </header>
+
+  <main>
+    <div id="workspace">
+    <div id="viewGroup">
+    <section id="les" aria-label="3D LES and controls">
+    <section id="scene" aria-label="Volume viewer">
+      <canvas id="land" aria-hidden="true"></canvas>
+      <canvas id="back"></canvas>
+      <canvas id="volume" tabindex="0" aria-label="3D volume. Drag to rotate, scroll to zoom, shift-drag to pan. Use arrow keys, plus, minus, and Home with keyboard focus."></canvas>
+      <canvas id="lattice" aria-hidden="true" hidden></canvas>
+      <canvas id="front"></canvas>
+      <div class="caption" hidden>
+        <h1 id="fieldName"></h1>
+        <div id="resolution"></div>
+      </div>
+      <div class="viewTools">
+        <button class="icon" id="showInspector" title="Show LES controls" aria-label="Show LES controls" aria-controls="inspector" hidden><i data-icon="sliders"></i></button>
+        <button class="icon" id="restoreView" title="Restore panels (F)" aria-label="Restore panels" hidden><i data-icon="shrink"></i></button>
+      </div>
+
+      <div class="legend" hidden>
+        <div><span id="legendTitle">Velocity</span><span id="unit"></span><button id="colorLock" aria-pressed="false" aria-label="Lock color range" title="Lock the current color range for this field">Auto</button></div>
+        <div id="ramp"></div>
+        <div id="ticks"></div>
+      </div>
+      <div id="gestures"><span><i data-icon="orbit"></i>Drag to orbit</span><span><i data-icon="wheel"></i>Scroll to zoom</span><span><i data-icon="move"></i>Shift + drag to pan</span></div>
+      <div class="empty" id="empty" hidden>
+        <img src="mark.svg" alt="" width="60" height="60">
+        <h1 id="emptyTitle">No local 3D data found</h1>
+        <p>Open your own snapshots or choose an online LES case to compare with local CLUBB outputs.</p>
+        <div class="sources">
+          <button id="browse" class="primary"><i data-icon="folder"></i>Choose files</button>
+          <button id="useCarson"><i data-icon="box"></i>Browse online LES cases</button>
+        </div>
+        <small>Files you choose stay in this browser.</small>
+      </div>
+      <div id="notice" role="status" hidden></div>
+      <div id="loading" role="status" hidden><div class="spinner"></div><span>Opening data…</span></div>
+      <div id="drop" hidden><i data-icon="folder"></i>Drop files to open</div>
+    </section>
+    <aside id="inspector" aria-label="LES controls">
+      <div class="controlHead"><strong>LES controls</strong><button class="icon" id="closePanel" aria-controls="inspector" title="Collapse LES controls" aria-label="Collapse LES controls"><i data-icon="chevron"></i></button></div>
+      <section>
+        <h2><i data-icon="layers"></i>Fields<span class="spacer"></span><span class="count" id="count">0</span></h2>
+        <input id="filterFields" type="search" aria-label="Filter fields" placeholder="Filter fields" hidden>
+        <div id="fieldList" role="group" aria-label="Volume field"></div>
+      </section>
+      <section>
+        <h2><i data-icon="sliders"></i>Rendering<span class="spacer"></span><button id="defaults" class="icon" title="Reset rendering" aria-label="Reset rendering"><i data-icon="restore"></i></button></h2>
+        <label class="range">Opacity<output id="opacityVal" for="opacity"></output>
+          <input type="range" id="opacity" min="0" max="100" value="68">
+        </label>
+        <label class="range" id="cutLabel"><span id="cutName">Threshold</span><output id="cutVal" for="cutoff"></output>
+          <input type="range" id="cutoff" min="0" max="99" value="15">
+        </label>
+        <label class="range">Vertical scale<output id="stretchVal" for="stretch"></output>
+          <input type="range" id="stretch" min="0.5" max="4" step="0.1" value="1">
+        </label>
+        <label class="toggle" title="Subtract the horizontal mean at each height">
+          Layer anomaly <input type="checkbox" role="switch" id="anomaly">
+        </label>
+      </section>
+      <section>
+        <h2><i data-icon="box"></i>Guides</h2>
+        <label class="toggle">Domain box<input type="checkbox" role="switch" id="box" checked></label>
+        <label class="toggle">Ground grid<input type="checkbox" role="switch" id="grid" checked></label>
+        <label class="toggle">3D grid<input type="checkbox" role="switch" id="volumeGrid"></label>
+        <label class="toggle" id="gridSpacing" hidden>Grid spacing
+          <select id="gridStep" aria-label="3D grid spacing">
+            <option value="0">Auto</option><option value="1">Every cell</option>
+            <option value="2">2 cells</option><option value="4">4 cells</option>
+            <option value="8">8 cells</option><option value="16">16 cells</option><option value="32">32 cells</option>
+          </select>
+        </label>
+      </section>
+      <section class="cameraTools" aria-label="Camera and lighting">
+        <button id="zoomIn" title="Zoom in"><i data-icon="plus"></i>Zoom in<kbd>+</kbd></button>
+        <button id="zoomOut" title="Zoom out"><i data-icon="minus"></i>Zoom out<kbd>−</kbd></button>
+        <button id="reset" title="Reset camera (R)"><i data-icon="fit"></i>Reset camera<kbd>R</kbd></button>
+        <button id="landscape" title="Toggle landscape and sunlight" aria-pressed="true"><i data-icon="sun"></i>Landscape<span class="sunState"></span></button>
+        <button id="expand" title="Expand view (F)"><i data-icon="expand"></i>Expand view<kbd>F</kbd></button>
+      </section>
+      <div id="local"><i data-icon="lock"></i>Local files stay on this device</div>
+    </aside>
+    </section>
+    <div id="jointDivider" role="separator" tabindex="0" aria-label="Resize joint PDF" aria-controls="joint" hidden></div>
+    <section id="joint" aria-label="Joint PDF samples" hidden>
+      <div class="profileHead">
+        <div id="jointGrip" title="Drag to position beside the LES"><i data-icon="grip"></i><h2>Joint PDF</h2></div>
+        <button id="stackPlots" aria-pressed="false" hidden>Stack</button>
+        <button class="icon" id="jointOut" title="Zoom out" aria-label="Zoom PDF out"><i data-icon="minus"></i></button>
+        <button class="icon" id="jointIn" title="Zoom in" aria-label="Zoom PDF in"><i data-icon="plus"></i></button>
+        <button class="icon" id="jointReset" title="Reset plot camera" aria-label="Reset plot camera"><i data-icon="fit"></i></button>
+        <label class="icon positionChoice" title="Position PDF panel">
+          <i data-icon="layout"></i>
+          <select id="jointDock" aria-label="Position PDF panel">
+            <option value="right">Right</option><option value="left">Left</option>
+            <option value="bottom">Below LES</option><option value="top">Above LES</option>
+            <option value="stack-top">Stack above Profiles</option><option value="stack-bottom">Stack below Profiles</option>
+          </select>
+        </label>
+        <button class="icon" id="closeJoint" title="Hide joint PDF" aria-label="Hide joint PDF"><i data-icon="x"></i></button>
+      </div>
+      <div class="jointTools">
+        <label for="jointColor">Color</label>
+        <select id="jointColor">
+          <option value="RC">Cloud water</option><option value="W">Vertical velocity</option>
+          <option value="RT">Total water</option><option value="THL">Liquid water θ</option>
+          <option value="follow">Follow LES field</option>
+        </select>
+        <label for="jointAxes">Axes</label>
+        <select id="jointAxes" title="Fixed ranges for the run or fit each frame">
+          <option value="run">Run</option><option value="frame">Frame</option>
+        </select>
+      </div>
+      <div class="jointSummary">
+        <span id="jointCount"></span>
+        <label for="jointLevel"><i data-icon="layers"></i><output id="jointHeight"></output></label>
+        <button class="icon" id="jointLock" aria-label="Lock height" aria-pressed="false"><i data-icon="unlock"></i></button>
+      </div>
+      <div id="jointBody">
+        <div id="jointView" tabindex="0" role="img" aria-label="3D samples of total water, liquid water potential temperature and vertical velocity" title="Drag to rotate · Scroll to zoom · Double-click to reset">
+          <canvas id="jointGrid"></canvas>
+          <canvas id="jointDots"></canvas>
+          <div id="jointStatus" role="status"></div>
+        </div>
+        <div id="levelControl">
+          <button class="icon" id="levelUp" aria-label="One level higher" title="One level higher"><i data-icon="chevron"></i></button>
+          <input type="range" id="jointLevel" aria-label="PDF height" min="0" max="1" step="1" value="0" aria-orientation="vertical">
+          <button class="icon" id="levelDown" aria-label="One level lower" title="One level lower"><i data-icon="chevron"></i></button>
+        </div>
+      </div>
+      <div id="jointLegend"><span id="jointLo"></span><div id="jointRamp"></div><span id="jointHi"></span></div>
+      <div class="profileFoot"><span id="jointKind" title="One point per horizontal cell, using absolute RT, THL and W at the selected model level">LES samples</span><span id="jointIndex"></span><span id="jointTime"></span></div>
+    </section>
+    <div id="jointTarget" hidden></div>
+    </div>
+    <div id="divider" role="separator" tabindex="0" aria-label="Resize LES statistics" aria-controls="profiles" hidden></div>
+    <section id="profiles" aria-label="LES statistics" hidden>
+      <div class="profileHead">
+        <div id="grip" title="Drag the panel to any edge"><i data-icon="grip"></i><h2>Profiles</h2></div>
+        <button id="addPlot" disabled><i data-icon="plus"></i>Add plot</button>
+        <label class="icon positionChoice" title="Position statistics panel">
+          <i data-icon="layout"></i>
+          <select id="dock" aria-label="Position statistics panel">
+            <option value="right">Right</option><option value="left">Left</option>
+            <option value="bottom">Below LES</option><option value="top">Above LES</option>
+            <option value="stack-top">Stack above PDF</option><option value="stack-bottom">Stack below PDF</option>
+          </select>
+        </label>
+        <button class="icon" id="closeProfiles" title="Hide profiles" aria-label="Hide profiles"><i data-icon="x"></i></button>
+      </div>
+      <div id="comparison" hidden>
+        <div><span id="compareName"></span><span id="compareTime"></span></div>
+        <button class="icon" id="clearComparison" title="Remove comparison" aria-label="Remove comparison"><i data-icon="x"></i></button>
+      </div>
+      <div id="plotGrid"></div>
+      <div id="profileStatus" role="status"></div>
+      <div class="profileFoot"><span>Resolved LES</span><span id="profileTime"></span><a id="downloadProfiles" download hidden><i data-icon="download"></i>NetCDF</a></div>
+    </section>
+    <div id="dockTarget" hidden></div>
+    </div>
+    <footer>
+      <div class="transport">
+        <button id="prev" title="Previous frame" aria-label="Previous frame" class="icon"><i data-icon="prev"></i></button>
+        <button id="play" title="Play (Space)" aria-label="Play" class="icon"><i data-icon="play"></i></button>
+        <button id="next" title="Next frame" aria-label="Next frame" class="icon"><i data-icon="next"></i></button>
+      </div>
+      <span id="time">—</span>
+      <div class="track"><input type="range" id="timeline" min="0" max="1" value="0" aria-label="Frame"></div>
+      <div id="frameNumber">—</div>
+      <label class="speed"><select id="fps" aria-label="Playback speed">
+        <option value="1">1 fps</option><option value="2">2 fps</option><option value="4">4 fps</option>
+        <option value="8" selected>8 fps</option><option value="12">12 fps</option>
+      </select><i data-icon="chevron"></i></label>
+    </footer>
+  </main>
+
+  <dialog id="plotPicker" aria-labelledby="plotTitle">
+    <h2 id="plotTitle">Choose profiles<span class="spacer"></span><button class="icon" id="closePicker" aria-label="Close plot picker"><i data-icon="x"></i></button></h2>
+    <div class="plotFilters">
+      <input id="plotSearch" type="search" autocomplete="off" placeholder="Search by variable or name" aria-label="Search statistics">
+      <button id="matchesOnly" hidden aria-pressed="false">CLUBB only</button>
+    </div>
+    <div id="plotChoices"></div>
+    <div class="pickerFooter"><span id="plotCount"></span><button class="primary" id="plotDone">Done</button></div>
+  </dialog>
+  <dialog id="carson" aria-label="Carson AtmoViewer">
+    <div class="returnBar">
+      <button id="backLocal">← Back to local</button>
+      <span id="onlineHint" role="status"></span>
+      <button id="retryOnline" hidden>Retry</button>
+      <span class="onlineSource">Online LES · Carson</span>
+    </div>
+    <iframe title="Carson AtmoViewer" referrerpolicy="no-referrer" allowfullscreen></iframe>
+  </dialog>
+  <dialog id="guide">
+    <h2>Using AtmoViewer<span class="spacer"></span><button class="icon" id="closeHelp" title="Close help" aria-label="Close help"><i data-icon="x"></i></button></h2>
+    <p id="runHelp" hidden>Choose a local SAM run from the case menu. The clock shows elapsed simulation time. Select <b>Browse online LES cases</b> to use hosted LES profiles with local CLUBB outputs. <b>Back to local</b> returns to your current view.</p>
+    <p>Drop a file or select several snapshots of the same grid with <b>Open files</b>. The viewer reads selected files in your browser. The in-memory cache clears when you switch datasets or close the tab.</p>
+    <p>In the dashboard, drag a completed output onto Profiles or expand its folder to compare one case. Select <b>Add plot</b> to see which fields carry a <b>CLUBB</b> badge for that run. A solid line shows the instantaneous resolved LES profile. A dashed line shows CLUBB on its own heights. Times are seconds since each experiment began. Gaps mean no matching sample.</p>
+    <p>Open classic NetCDF, NetCDF-4 (including CM1) or version 1 <code>.samframe</code> snapshots on a Cartesian grid. The Carson library preserves nonuniform vertical levels. The browser reads one field at a time. Staggered wind components are averaged to cell centers when their face coordinates match the grid.</p>
+    <h3>LES statistics</h3>
+    <p>Collapse <b>LES controls</b> with the chevron and reopen them with the sliders button. Under Guides, <b>3D grid</b> draws a lattice throughout the domain. Auto skips cell boundaries for readability. Zoom in and choose Every cell for full detail.</p>
+    <p><b>Joint PDF</b> shows one dot for each valid horizontal cell at the red slice. Use the vertical slider or click a profile to choose a level. Hover over a profile for a temporary preview. Lock the height to keep the red slice in place while moving the blue profile cursor. Drag to rotate, scroll or pinch to zoom and double-click to reset. The axes show absolute total water (g/kg), saved liquid water potential temperature (K) and vertical velocity (m/s). Choose <b>Frame</b> to fit the current samples or <b>Run</b> for fixed limits at this level.</p>
+    <p>Gold indicates zero cloud water. Positive values range from cyan to blue. <b>Follow LES field</b> uses the scene’s color range and anomaly setting. The points are resolved samples. No probability density or CLUBB fit is estimated.</p>
+    <p>For catalogued cases, <b>Profiles</b> shows instantaneous horizontal statistics at each saved height. The LES curves use the full resolved field, independent of the 3D display settings. They exclude subgrid terms. Temperature uses THL as saved, which can differ from SAM’s ice-adjusted statistics.</p>
+    <p>Use Stack in the Joint PDF header to put both plots in a column. Drag a panel title to the top or bottom half of the other plot to choose the order, or use the layout menu. Drag the divider to resize. Select <b>Add plot</b> to choose quantities. The horizontal range is fixed over the run until you switch a chart to frame scaling. Point at a profile to compare the same height across plots and the volume.</p>
+    <h3>Navigation</h3>
+    <dl>
+      <dt>Orbit</dt><dd>Drag or use arrow keys on the scene</dd>
+      <dt>Zoom</dt><dd>Scroll, pinch or use + / −</dd>
+      <dt>Pan</dt><dd>Shift-drag or right-drag</dd>
+      <dt>Reset camera</dt><dd>Double-click or press R</dd>
+      <dt>Expand / restore</dt><dd>F</dd>
+      <dt>Play / pause</dt><dd>Space</dd>
+    </dl>
+    <h3>Reading the scene</h3>
+    <p>The sun button switches between a daylight landscape and a dark background. Grass, distant hills and lighting are illustrative. The box and axis labels give the model dimensions.</p>
+    <p><b>Threshold</b> fades values below the cutoff. Signed fields use the absolute magnitude. <b>Layer anomaly</b> subtracts the horizontal mean at each height, useful for revealing structure in temperature and moisture. Vertical scale changes the picture only. Click <b>Auto</b> beside the color bar to lock the current scale across frames. The threshold follows the displayed range.</p>
+    <p id="sourceInfo"></p>
+  </dialog>
+  <div id="error" role="alert" hidden><span></span><button class="icon" id="dismiss" aria-label="Dismiss"><i data-icon="x"></i></button></div>
+</body>
+</html>

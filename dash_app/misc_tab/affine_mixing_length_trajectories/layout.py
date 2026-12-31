@@ -202,6 +202,8 @@ def build_layout():
                             html.Div(
                                 [
                                     html.Label("Output directory"),
+                                    dcc.Store(id="amlt-sidebar-folder"),
+                                    html.Div(id="amlt-sidebar-status", role="status", className="misc-output-status"),
                                     styled_dropdown(
                                         id="amlt-output-directory",
                                         options=_directory_options(records),

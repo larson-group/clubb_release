@@ -25,6 +25,9 @@ import {
 import { initExperiments } from './experiments';
 import { initRuns } from './runs';
 import { initLocal } from './local';
+import { initOutputs } from './outputs';
+import { initTabLinks } from './links';
+import { initAtmoViewer } from './atmoviewer';
 import { initPlots, installSliderLabels } from './plots';
 import { initLabs } from './labs';
 function utilities() {
@@ -154,14 +157,20 @@ function tutorial() {
   );
 }
 launch(async () => {
+  initTabLinks();
   utilities();
   tutorial();
   installSliderLabels();
-  if (local) return initLocal();
+  initAtmoViewer();
+  if (local) {
+    initLocal();
+    return initOutputs('local.' + document.title);
+  }
   const [model, seed] = await Promise.all([session, json('run')]);
   if (model.error) throw Error(model.error);
   initPlots();
   initLabs();
   await initRuns(seed, model);
+  initOutputs(model.scope);
   await initExperiments(model);
 });

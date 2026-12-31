@@ -53,6 +53,27 @@ def test_trajectory_discovery_retries_transient_io_failures(tmp_path, monkeypatc
     assert len(attempts) == 2
 
 
+def test_trajectory_folder_prefers_same_case_and_ignores_incompatible_and_nested_files(tmp_path, monkeypatch):
+    from dash_app.misc_tab.mixing_length_trajectories import analysis
+
+    def inspect(path, **kwargs):
+        if str(path).endswith("missing_stats.nc"):
+            raise ValueError("Missing trajectory state")
+
+    monkeypatch.setattr(analysis, "inspect_dataset", inspect)
+    run = tmp_path / "run"
+    (run / "nested").mkdir(parents=True)
+    _write_signature(run / "nested" / "arm_stats.nc")
+    _write_signature(run / "missing_stats.nc")
+    assert analysis.trajectory_folder(run, None) == ([], None)
+    _write_signature(run / "arm_stats.nc")
+    _write_signature(run / "bomex_stats.nc")
+    records, choice = analysis.trajectory_folder(run, "/other/bomex_stats.nc")
+    assert [r["case"] for r in records] == ["arm", "bomex"]
+    assert choice == str(run / "bomex_stats.nc")
+    assert analysis.trajectory_folder(run, "/other/missing_stats.nc")[1] == str(run / "arm_stats.nc")
+
+
 def test_directory_and_file_discovery_share_direct_stats_contract(tmp_path):
     run = tmp_path / "nested" / "run"
     run.mkdir(parents=True)

@@ -58,7 +58,7 @@
             if (expanded) children.push(deleteButton(path, confirmation, paths));
             children.push(el("Button", {id: {type: "plots-remove-output-dir", path}, n_clicks: 0, n_clicks_timestamp: -1,
                 title: "Remove from the comparison", className: "plots-output-dir-remove"}, "−"));
-            return el("Div", {title: path + "\n" + (record ? summary(record) : "Loading directory…"),
+            return el("Div", {"data-output": path, title: path + "\n" + (record ? summary(record) : "Loading directory…"),
                 className: "plots-output-active-item" + (unavailable ? " plots-output-active-item--unavailable" : "")}, children);
         });
         if (!active.length) active.push(el("Small", {className: "plots-mutable-output-warning"}, "No output folders selected."));

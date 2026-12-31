@@ -1,0 +1,219 @@
+/* The scene and field controls dock as one pane. The clock spans both panes. */
+main {grid-template-columns:minmax(0,1fr)}
+#workspace,#viewGroup,#les {display:flex;min-width:0;min-height:0;position:relative}
+#viewGroup {flex:1}
+#les {flex:1;container-type:inline-size;isolation:isolate}
+#scene {flex:1;min-width:0}
+/* Both charts can share a resizable column beside the LES. */
+#workspace[data-stack] {
+  display:grid;grid-template-columns:minmax(0,1fr) 9px var(--paneSize);
+  grid-template-rows:var(--jointHeight) 9px minmax(0,1fr);
+  --charts:3;--model:1
+}
+#workspace[data-stack=profiles] {grid-template-rows:minmax(0,1fr) 9px var(--jointHeight)}
+#workspace[data-stack][data-dock=left] {grid-template-columns:var(--paneSize) 9px minmax(0,1fr);--charts:1;--model:3}
+#workspace[data-stack] #viewGroup {display:contents}
+#workspace[data-stack] #les {grid-column:var(--model);grid-row:1/4}
+#workspace[data-stack] #divider {grid-column:2;grid-row:1/4}
+#workspace[data-stack] :is(#joint,#jointDivider,#profiles) {grid-column:var(--charts)}
+#workspace[data-stack] #jointDivider {grid-row:2}
+#workspace[data-stack=joint] #joint,#workspace[data-stack=profiles] #profiles {grid-row:1}
+#workspace[data-stack=joint] #profiles,#workspace[data-stack=profiles] #joint {grid-row:3}
+body.expanded #workspace[data-stack] {display:flex}
+body.expanded #workspace[data-stack] #viewGroup {display:flex}
+#stackPlots {padding:3px 7px;font-size:12px;background:#1c2c3d;color:#c4d6e9;border:1px solid #344960}
+#stackPlots[aria-pressed=true] {color:var(--aqua);background:#163338}
+#profiles {position:relative}
+:is(#joint,#profiles)[data-drop]::after {
+  content:'Stack above';position:absolute;inset:4px 4px 50%;background:#153b48e6;border:2px solid var(--aqua);
+  border-radius:9px;display:grid;place-items:center;font-weight:600;color:white;pointer-events:none;z-index:9
+}
+:is(#joint,#profiles)[data-drop=bottom]::after {content:'Stack below';inset:50% 4px 4px}
+
+:is(#workspace,#viewGroup)[data-dock=left] {flex-direction:row-reverse}
+:is(#workspace,#viewGroup)[data-dock=top] {flex-direction:column-reverse}
+:is(#workspace,#viewGroup)[data-dock=bottom] {flex-direction:column}
+:is(#profileToggle,#jointToggle) {border:1px solid #334357;gap:7px;padding:0 12px;height:36px;color:var(--dim)}
+:is(#profileToggle,#jointToggle)[aria-pressed=true] {color:var(--aqua);background:#173238;border-color:#356066}
+:is(#profileToggle,#jointToggle) svg {width:17px}
+:is(#divider,#jointDivider) {flex:0 0 9px;display:grid;place-items:center;outline-offset:-3px;touch-action:none;
+  cursor:col-resize;background:#0b121d;border-inline:1px solid var(--line)}
+:is(#divider,#jointDivider)::after {content:"";height:42px;width:3px;background:#45586e;border-radius:5px}
+:is(#divider,#jointDivider)[aria-orientation=horizontal] {cursor:row-resize;border-inline:none;border-block:1px solid var(--line)}
+:is(#divider,#jointDivider)[aria-orientation=horizontal]::after {height:3px;width:42px}
+:is(#divider,#jointDivider):hover::after,:is(#divider,#jointDivider):focus-visible::after {background:var(--aqua)}
+:is(#dockTarget,#jointTarget) {z-index:8;display:grid;place-items:center;pointer-events:none;position:absolute;inset:4px;
+  color:#fff;font-weight:650;background:#193d48b8;border:2px solid #61e3d1;border-radius:10px}
+:is(#dockTarget,#jointTarget)[data-side=left] {right:65%}
+:is(#dockTarget,#jointTarget)[data-side=right] {left:65%}
+:is(#dockTarget,#jointTarget)[data-side=top] {bottom:60%}
+:is(#dockTarget,#jointTarget)[data-side=bottom] {top:60%}
+body.expanded :is(#profiles,#joint,:is(#divider,#jointDivider),:is(#dockTarget,#jointTarget)) {display:none}
+:is(#profiles,#joint) {display:flex;flex-direction:column;flex:0 0 var(--paneSize);min-width:0;min-height:0;
+  background:#0e1621;container-type:size;overflow:hidden}
+.profileHead,.profileFoot,.plotHead,.plotMeta,.profileReadout,.pickerFooter,:is(#grip,#jointGrip) {display:flex;align-items:center}
+.profileHead {min-height:53px;padding:0 10px 0 6px;gap:3px;border-bottom:1px solid var(--line)}
+:is(#grip,#jointGrip) {gap:5px;cursor:grab;touch-action:none;user-select:none;align-self:stretch;flex:1}
+:is(#grip,#jointGrip):active {cursor:grabbing}
+:is(#grip,#jointGrip) svg {width:19px;color:#8a9db1;stroke-width:3}
+:is(#grip,#jointGrip) h2 {font-size:16px;white-space:nowrap}
+#addPlot {border:1px solid #315e62;border-radius:6px;padding:6px 9px;gap:4px;
+  color:var(--aqua);background:#163139;font-size:13px;white-space:nowrap}
+#addPlot svg,.profileHead .icon svg {width:16px;height:16px}
+.profileHead .icon {width:28px;height:30px}
+.positionChoice {position:relative;display:grid;place-items:center;border-radius:6px}
+.positionChoice:is(:hover,:focus-within) {background:#293846;color:var(--aqua)}
+:is(#dock,#jointDock) {position:absolute;inset:0;width:100%;height:100%;opacity:0}
+#plotGrid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,274px),1fr));
+  grid-auto-rows:minmax(259px,1fr);padding:12px;gap:12px;flex:1;min-height:0;overflow:auto;
+  scrollbar-width:thin;scrollbar-color:#405067 transparent;overscroll-behavior:contain}
+.plot {display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden;
+  background:linear-gradient(155deg,#15212f,#101925);border:1px solid #29394b;border-radius:10px;padding:13px 13px 0}
+.plotHead {gap:9px}
+.plotHead code,.choice code {font:600 14px var(--mono);letter-spacing:-.3px;color:var(--lineColor,var(--aqua))}
+.plotUnit,.plotMeta,.profileReadout,.profileFoot {font-size:12px;color:#9eb2c7}
+.plotScale {margin-left:auto;font-size:12px;padding:3px 8px;color:#c5d6e5;background:#202e40;border:1px solid #364760;border-radius:5px}
+.removePlot {color:#98aabd;width:24px;height:24px;margin-right:-5px}
+.removePlot svg,.profileFoot svg {width:15px;height:15px}
+.plot h3 {font-size:15px;letter-spacing:-.2px;font-weight:550;line-height:1.25;margin:8px 0 14px}
+.plotMeta {justify-content:space-between;gap:8px;white-space:nowrap}
+.plotFormula {font:11px var(--mono);overflow:hidden;text-overflow:ellipsis;min-width:0}
+.profileChart {position:relative;inset:auto;flex:1;width:100%;height:0;min-height:0;
+  pointer-events:auto;cursor:crosshair;outline-offset:-2px}
+.profileReadout {justify-content:space-between;border-top:1px solid #263547;gap:8px;
+  padding:11px 0 12px;white-space:nowrap}
+.profileReadout strong {font:600 15px var(--mono);color:var(--lineColor);margin-left:auto}
+.profileReadout .level {font:12px var(--mono);color:#d8e3f0}
+.plotCaution {font-size:11px;color:#f0c889;padding-bottom:8px}
+.plotNote,#profileStatus {font-size:14px;line-height:1.5;color:var(--dim);text-align:center;margin:auto}
+#profileStatus:not(:empty) {padding:12px}
+#profileStatus:empty,.plotNote:not([hidden])~:is(canvas,.profileReadout) {display:none}
+.retry {color:var(--aqua);padding:6px}
+.profileFoot {justify-content:space-between;padding:0 14px;min-height:39px;border-top:1px solid var(--line)}
+.profileFoot span:first-child::before {content:'';display:inline-block;width:6px;height:6px;background:var(--aqua);border-radius:50%;margin:0 6px 1px 0}
+#profileTime {font:12px var(--mono);color:#d2dce8}
+#downloadProfiles {display:flex;align-items:center;gap:5px;color:var(--aqua);text-decoration:none}
+#downloadProfiles:hover {text-decoration:underline}
+#plotPicker {width:min(470px,95vw);padding:20px}
+#plotPicker[open] {display:flex;flex-direction:column;gap:14px}
+#plotSearch {border:1px solid #34465a;border-radius:7px;background:#0b1520;padding:10px 12px;font-size:14px}
+#plotChoices {overflow:auto;min-height:0;flex:1;overscroll-behavior:contain;scrollbar-width:thin}
+#plotChoices h3 {font-size:12px;text-transform:uppercase;letter-spacing:.6px;color:var(--dim);margin:17px 8px 6px}
+#plotChoices h3:first-child {margin-top:4px}
+.choice {display:flex;width:100%;text-align:left;padding:10px;justify-content:start;gap:10px}
+.choice code {font-size:13px;min-width:72px}
+.choice svg {margin-left:auto;width:16px;flex-shrink:0;opacity:0}
+.choice[aria-pressed=true] {background:#1a3a41;color:#c8fff5}
+.choice[aria-pressed=true] svg {opacity:1;color:var(--aqua)}
+.pickerFooter {justify-content:space-between;color:var(--dim);font-size:13px}
+@container (max-width:318px) {
+  .profileHead {padding:0 5px;gap:1px}
+  :is(#grip,#jointGrip) h2 {font-size:14px}
+  #addPlot {padding:5px}
+  #plotGrid {padding:7px;gap:7px}
+  .profileReadout {font-size:11px}
+  .profileReadout strong {font-size:13px}
+}
+@container (max-height:390px) {
+  .profileHead {min-height:41px}
+  #plotGrid {grid-auto-rows:minmax(188px,1fr);padding:6px 9px;gap:8px}
+  .plot {padding:5px 10px 0}
+  .plot h3 {margin:2px 0 3px;font-size:13px}
+  .plotMeta {font-size:11px}
+  .profileReadout {padding:4px 0}
+  .profileFoot {min-height:26px}
+  .plotCaution {padding-bottom:3px}
+}
+@container (max-width:1140px) {
+  #gestures {display:none}
+  .caption {left:18px;top:18px}
+  #fieldName {font-size:20px}
+  .legend {bottom:15px;left:18px;width:218px}
+}
+/* The landscape continues underneath the inset controls. */
+#les #inspector {
+  position:absolute;z-index:4;top:14px;right:14px;bottom:auto;width:min(230px,calc(100% - 28px));
+  max-height:calc(100% - 28px);border:1px solid #b1c6de40;border-radius:13px;
+  background:#0d1827ef;box-shadow:0 8px 26px #040d1e38;overscroll-behavior:contain
+}
+#inspector section {padding:10px 14px}
+.controlHead {position:sticky;top:0;z-index:1;display:flex;align-items:center;justify-content:space-between;
+  background:#132132;border-bottom:1px solid #324154;font-size:14px;padding:5px 9px 5px 14px}
+#closePanel {width:30px;height:30px}
+#closePanel svg {transform:rotate(-90deg)}
+#inspector .cameraTools {display:flex;flex-direction:column;gap:2px;padding:8px}
+.cameraTools button {justify-content:flex-start;color:#d7e3ee;font-size:13px;min-height:30px;padding:4px 8px;gap:10px}
+.cameraTools svg {width:16px;height:16px}
+.cameraTools :is(kbd,.sunState) {margin-left:auto;font:12px var(--mono);color:#aec0d1}
+.sunState::after {content:'Off'}
+[aria-pressed=true] .sunState::after {content:'On';color:#ffdd91}
+#gridStep {font-size:12px;border:1px solid #394e65;background:#172639;padding:4px 5px;border-radius:5px}
+/* Keep the stacked camera actions reachable on a laptop. */
+@media (min-width:851px) and (max-height:980px) {
+  #inspector section {padding:7px 14px}
+  #inspector #fieldList {margin-top:5px;gap:1px}
+  #inspector #fieldList button {min-height:28px;padding-block:3px}
+  #inspector .range,#inspector .toggle {margin-top:6px;row-gap:1px}
+  #inspector input[type=range] {height:16px}
+  #inspector .cameraTools {padding:5px 8px;gap:0}
+  .cameraTools button {min-height:26px;padding-block:3px}
+}
+#lattice {opacity:.36}
+#lattice.dense {opacity:.19}
+#inspector h2 {font-size:15px;gap:8px}
+#inspector #fieldList {margin-top:9px;gap:2px}
+#inspector #fieldList button {font-size:13px;min-height:34px;padding:5px 7px;gap:8px}
+#inspector .code {font-size:11px;line-height:20px;min-width:33px}
+#inspector .range,#inspector .toggle {margin-top:11px;row-gap:4px;font-size:13px}
+#inspector output {font-size:12px}
+#inspector #local {padding:9px 6px 11px;font-size:11px}
+@media (min-width:851px) {
+  @container (min-width:760px) {
+    body:not(.expanded) #les:has(#inspector:not([hidden])) #scene {--gutter:258px}
+    #scene .viewTools {right:14px;top:15px}
+    #scene :is(#loading,#notice,#empty,#drop) {left:calc((100% - var(--gutter,0px)) / 2)}
+    #scene #gestures {left:calc(57% - var(--gutter,0px) / 2)}
+    #scene .caption {max-width:calc(100% - var(--gutter,0px) - 96px)}
+  }
+}
+@container (max-width:759.99px) {
+  #les #inspector {width:min(262px,calc(100% - 28px))}
+}
+@container (max-width:470px) {
+  #les .legend {left:9px;bottom:9px;width:min(218px,72%);padding:7px 10px}
+  #les .legend #ramp {margin:5px 0}
+  #les .legend #ticks {font-size:11px}
+  #les .caption {left:11px;top:12px}
+}
+@media(max-width:1120px) {:is(#profileToggle,#jointToggle) span {display:none} :is(#profileToggle,#jointToggle) {width:36px;padding:0}}
+@media(max-width:925px) {header {gap:5px;padding:0 9px} #open span {display:none} #open{padding:0;width:36px}}
+@media(max-width:620px) {:is(#profileToggle,#jointToggle) {width:30px;height:34px;flex-shrink:0}}
+
+#comparison {display:flex;align-items:center;gap:6px;margin:10px 12px 0;padding:8px 10px;
+  border:1px solid #574537;background:#292523;border-radius:8px;font-size:12px;line-height:1.45}
+#comparison>div {flex:1;min-width:0}
+#compareName {display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  font-weight:600;color:#ffbe87}
+#compareTime {color:#efdbcb}
+#clearComparison {flex:none;width:26px;height:26px}
+#clearComparison svg {width:16px}
+.profileReadout.clubb {--lineColor:#ffb576}
+.plot:has(.clubb:not([hidden])) .profileReadout {padding:7px 0}
+.plot:has(.clubb:not([hidden])) .profileReadout span:first-child::before {
+  display:inline-block;content:'';width:17px;margin:0 5px 3px 0;border-top:2px solid var(--lineColor)}
+.plot:has(.clubb:not([hidden])) .clubb span:first-child::before {border-top-style:dashed}
+
+#plotGrid:has(.clubb:not([hidden])) {grid-auto-rows:minmax(278px,1fr)}
+#plotGrid:has(.plot+.plot) .plot {padding-top:8px}
+#plotGrid:has(.plot+.plot) h3 {font-size:14px;margin:4px 0 6px}
+#plotGrid:has(.plot+.plot) .profileReadout {padding:5px 0}
+#plotGrid:has(.plotCaution:not([hidden])) {grid-auto-rows:minmax(290px,1fr)}
+.plotFilters {display:flex;gap:8px}
+#plotSearch {flex:1;min-width:0}
+#matchesOnly {color:#ffc28d;border:1px solid #5f4836;border-radius:7px;padding:0 10px;font-size:12px}
+#matchesOnly[aria-pressed=true] {background:#5f4022;border-color:#ffb576}
+.choice .matched {margin-left:auto;padding:3px 6px;border-radius:5px;background:#443324;color:#ffc28d;
+  font:600 10px var(--mono);letter-spacing:.04em}
+.choice .matched+svg {margin-left:0}
+.profileReadout .lesOnly {font-size:11px;color:#9eb2c7}
+.plot .clubb .retry {padding:0;color:#ffb576}

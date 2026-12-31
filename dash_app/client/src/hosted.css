@@ -66,17 +66,25 @@
 }
 /* Keep PyPlotGen clear of the case controls with the sidebar open.
    The first cell needs the chooser, benchmarks, gallery and both dividers. */
-@media (min-width: 1151px) and (max-width: 1180px) {
-  .plots-output-benchmark-divider {
-    margin: 0 10px;
-  }
+#app-root div:has(> #plots-tab-layout) {
+  container: plots / inline-size;
 }
-@media (min-width: 1401px) {
+@container plots (width < 925px) {
+  .plots-output-benchmark-row { flex-wrap: wrap; gap: 12px; }
+  .plots-output-benchmark-divider { display: none; }
+}
+@container plots (width < 1125px) {
+  .plots-directory-case-selector { grid-template-columns: minmax(0, 1fr); }
+  .plots-directory-case-selector > :nth-child(2) { display: none; }
+  .plots-pyplotgen-control { width: 240px; }
+}
+@container plots (width >= 1125px) {
   .plots-directory-case-selector {
     grid-template-columns: minmax(875px, 1.8fr) 1px minmax(180px, 1fr);
   }
+  .plots-directory-case-selector > :nth-child(2) { display: block; }
 }
-@media (min-width: 1660px) {
+@container plots (width >= 1320px) {
   .plots-directory-case-selector {
     grid-template-columns: minmax(1000px, 1.8fr) 1px minmax(240px, 1fr);
   }

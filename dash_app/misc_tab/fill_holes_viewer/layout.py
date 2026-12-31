@@ -144,6 +144,8 @@ def build_layout():
                             html.Div(
                                 [
                                     html.Label("Output folder"),
+                                    dcc.Store(id="hf-sidebar-folder"),
+                                    html.Div(id="hf-sidebar-status", role="status", className="misc-output-status"),
                                     styled_dropdown(
                                         id="hf-output-folder",
                                         options=_folder_options(records),

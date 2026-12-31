@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from dash import Input, Output, State, html, no_update
+from dash import Input, Output, State, ctx, html, no_update
 
 from dash_app.services.profiles import discover_output_directories
 
@@ -45,35 +45,45 @@ def _slider_marks(times):
 def register_callbacks(app):
     @app.callback(
         Output("hf-output-catalog", "data"),
-        Input("hf-refresh-outputs", "n_clicks"),
-        prevent_initial_call=True,
-    )
-    def refresh_outputs(_clicks):
-        return discover_output_directories(REPO_ROOT / "output")
-
-    @app.callback(
         Output("hf-output-folder", "options"),
         Output("hf-output-folder", "value"),
         Output("hf-case-file", "options"),
         Output("hf-case-file", "value"),
-        Input("hf-output-catalog", "data"),
+        Output("hf-sidebar-status", "children"),
+        Input("hf-refresh-outputs", "n_clicks"),
+        Input("hf-sidebar-folder", "data"),
         Input("hf-output-folder", "value"),
+        State("hf-output-catalog", "data"),
         State("hf-case-file", "value"),
     )
-    def update_sources(records, folder, current_case):
+    def update_sources(_clicks, requested, folder, records, current_case):
+        sidebar = ctx.triggered_id == "hf-sidebar-folder" and bool(requested)
+        if sidebar:
+            folder = requested
+        refreshed = sidebar or ctx.triggered_id == "hf-refresh-outputs"
+        if refreshed:
+            records = discover_output_directories(
+                REPO_ROOT / "output", selected_dirs=[folder] if folder else [],
+            )
         records = records or []
         valid_folders = {record["path"] for record in records if record.get("available")}
+        if sidebar and folder not in valid_folders:
+            return (no_update,) * 5 + (f"No stats files found in {Path(folder).name}.",)
         selected_folder = folder if folder in valid_folders else next(
             (record["path"] for record in records if record.get("available")),
             None,
         )
         record = _selected_record(records, selected_folder)
         case_options = _case_options(record)
-        valid_cases = {option["value"] for option in case_options}
-        selected_case = current_case if current_case in valid_cases else (
-            case_options[0]["value"] if case_options else None
+        filename = Path(current_case).name if current_case else None
+        selected_case = next(
+            (opt["value"] for opt in case_options if Path(opt["value"]).name == filename),
+            case_options[0]["value"] if case_options else None,
         )
-        return _folder_options(records), selected_folder, case_options, selected_case
+        return (
+            records if refreshed else no_update,
+            _folder_options(records), selected_folder, case_options, selected_case, "",
+        )
 
     @app.callback(
         Output("hf-moment", "options"),

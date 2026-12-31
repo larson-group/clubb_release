@@ -196,6 +196,8 @@ def build_layout():
                             html.Div(
                                 [
                                     html.Label("NetCDF file"),
+                                    dcc.Store(id="mlt-sidebar-folder"),
+                                    html.Div(id="mlt-sidebar-status", role="status", className="misc-output-status"),
                                     styled_dropdown(
                                         id="mlt-file",
                                         options=_file_options(records),

@@ -155,7 +155,7 @@ def dashboard(content, *stores) -> Component:
 
 
 def build_layout(state: dict) -> tuple[Component, dict]:
-    """Reuse all eight tabs and exclude labs that need unavailable private datasets."""
+    """Reuse the dashboard tabs and exclude labs that need unavailable private datasets."""
     labs = [module for module in discover_subtabs()
             if module.slug not in {"gradient-response", "sam-w-rt-neighborhood"}]
     study = tune_tab.build_initial_tune_state()
@@ -171,6 +171,7 @@ def build_layout(state: dict) -> tuple[Component, dict]:
         ("Profile", "profile", profile.build_layout(profile.discover_profile_state())),
         ("Tune", "tune", tune.build_layout(study)),
         ("Plots", "plots", plots.build_layout(build_initial_plots_state([]))),
+        ("AtmoViewer", "atmoviewer", html.Div(id="atmoviewer-page")),
         ("Documents", "reports", reports.build_layout()),
         ("Misc", "misc", misc.build_layout(labs)),
     ]

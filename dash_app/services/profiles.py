@@ -14,8 +14,6 @@ from dash_app.plot_tab.plot_types.shared import (
     scan_output_cases,
 )
 
-_MAX_OUTPUT_DIRECTORY_SCAN = 1000
-_MAX_DISCOVERED_OUTPUT_DIRECTORIES = 150
 _EXCLUDED_DISCOVERY_ROOTS = frozenset({"agent_artifacts", "mcp_runs"})
 
 
@@ -55,18 +53,15 @@ def discover_output_directories(
 ) -> list[dict[str, Any]]:
     """Find output subdirectories that directly contain readable stats files.
 
-    Discovery is intentionally shallow and bounded enough for an interactive
-    Dash refresh: it only examines directories beneath ``output/`` and checks
-    a file signature only after finding a plausible ``*_stats.nc`` filename.
+    The dashboard automatically reads output/ and one level of run folders.
+    Plots may explicitly select a deeper or external folder for a direct read.
     """
     output_root = Path(root or OUTPUT_ROOT).expanduser().resolve()
     records = discover_stats_directories(
         [output_root],
         recursive=recursive,
-        max_depth=5,
+        max_depth=1,
         exclude_dir_names=_EXCLUDED_DISCOVERY_ROOTS,
-        max_directories=_MAX_DISCOVERED_OUTPUT_DIRECTORIES,
-        max_scanned_directories=_MAX_OUTPUT_DIRECTORY_SCAN,
     )
     known_paths = {str(record["path"]) for record in records}
     for raw_path in selected_dirs or []:

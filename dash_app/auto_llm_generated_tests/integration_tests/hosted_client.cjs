@@ -21,6 +21,8 @@ const allowed = new Set([
   'preview',
   'adg',
   'plot',
+  'meta',
+  'data',
 ]);
 const experiments = new Set(['catalog', 'settings', 'plan', 'compare']);
 
@@ -44,6 +46,9 @@ async function routeRequest(route, failures) {
     return route.abort();
   }
   url.search = '';
+  if (request.method() === 'GET' && url.origin === new URL(base).origin &&
+      /^\/sites\/atmoviewer\/(examples\.json|profiles\/bomex-[a-f0-9]+\.nc|runs\/bomex\/[0-9]+\.nc)$/.test(url.pathname))
+    return route.continue();
   if (request.method() === 'GET' && (url.href === base || url.href.startsWith(base + 'port/'))) {
     const name =
       url.href === base ? 'index.html' : decodeURIComponent(url.href.slice((base + 'port/').length));
@@ -64,6 +69,35 @@ async function tab(page, name) {
 }
 
 const ps = (page, id) => page.evaluate((id) => window.dash_component_api.getLayout(id)?.props, id);
+
+async function checkViewer(page) {
+  // Intercept the viewer itself. This suite never needs a GPU or LES files.
+  const url = base + 'port/atmoviewer/index.html';
+  const viewer = page.locator('#atmoviewer-frame');
+  assert.equal(await viewer.count(), 0);
+  let loads = 0;
+  await page.route(url, (route) => {
+    loads++;
+    return route.fulfill({ contentType: 'text/html', body: '<input aria-label="Case">' });
+  });
+  await tab(page, 'AtmoViewer');
+  const choice = page.frameLocator('#atmoviewer-frame').getByLabel('Case');
+  await choice.fill('bomex');
+  assert.equal(await viewer.getAttribute('src'), url);
+  assert.equal(await viewer.getAttribute('referrerpolicy'), 'no-referrer');
+  await tab(page, 'Plots');
+  await viewer.waitFor({ state: 'hidden' });
+  await tab(page, 'AtmoViewer');
+  await viewer.waitFor();
+  assert.equal(await choice.inputValue(), 'bomex');
+  assert.equal(loads, 1);
+  assert.equal(new URL(page.url()).searchParams.get('tab'), 'atmoviewer');
+  await page.goBack();
+  await viewer.waitFor({ state: 'hidden' });
+  await page.goForward();
+  await viewer.waitFor();
+  assert.equal(await choice.inputValue(), 'bomex');
+}
 
 async function check(page) {
   const id = (s) => page.locator('#' + s);
@@ -92,7 +126,7 @@ async function check(page) {
   const colors = await page
     .locator('#nav button .ico:first-child')
     .evaluateAll((nodes) => nodes.map((x) => getComputedStyle(x).backgroundColor));
-  assert.equal(new Set(colors).size, 8);
+  assert.equal(new Set(colors).size, colors.length);
   await id('target').click();
   const picker = id('picker');
   await id('compute-workers').fill('3');
@@ -124,8 +158,49 @@ async function check(page) {
   for (const name of ['tune-max-workers', 'tune-batch-size']) assert(await id(name).isHidden());
   await tab(page, 'Documents');
   await id('reports-view').locator('iframe').waitFor();
-  await tab(page, 'Plots');
+  // Use only this guest's example. Test the same drop as for a completed job.
+  const example = page.locator('.output-pick').filter({ hasText: 'BOMEX' }).first();
+  await example.waitFor();
+  assert.equal(await example.innerText(), 'BOMEX');
+  assert.match(await example.getAttribute('title'), /\nbomex\n/);
+  const railWidth = async () => (await id('side').boundingBox()).width;
+  const width = await railWidth();
+  const grip = id('rail-grip');
+  const box = await grip.boundingBox();
+  await page.mouse.move(box.x + 5, box.y + 32);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 85, box.y + 32, { steps: 8 });
+  await page.mouse.up();
+  assert.equal(await railWidth(), width + 80);
+  assert.equal((await id('app-root').boundingBox()).x, width + 80);
+  await id('fold').click();
+  assert(await grip.isHidden());
+  await id('fold').click();
+  assert.equal(await railWidth(), width + 80);
+  await grip.press('ArrowLeft');
+  assert.equal(await railWidth(), width + 64);
+  await grip.dblclick();
+  assert.equal(await railWidth(), width);
+  const plots = page.locator('#nav [data-tab="plots"]');
+  await example.dragTo(plots);
   await id('plots-tab-layout').waitFor();
+  await page.locator('.plots-output-active-item[data-output="/examples/bomex"]').waitFor();
+  await grip.press('End');
+  const header = page.locator('.plots-directory-case-selector');
+  assert(await header.evaluate((el) => el.scrollWidth <= el.clientWidth));
+  await grip.dblclick();
+  await example.click();
+  assert.equal((await ps(page, 'plots-output-dirs')).data.filter((s) => s === '/examples/bomex').length, 1);
+  await id('output-search').click();
+  await id('output-query').fill('nothing-matches-this-output');
+  assert.equal(await example.count(), 0);
+  await id('output-query').fill('bomex');
+  await example.waitFor();
+  await id('output-search').click();
+  await id('output-fold').click();
+  await example.waitFor({ state: 'hidden' });
+  await id('output-fold').click();
+  await example.waitFor();
   for (const slider of ['time-point', 'time-range', 'height-range']) {
     const handle = id('plots-global-' + slider)
       .locator('[role=slider][aria-valuetext]')
@@ -138,6 +213,7 @@ async function check(page) {
       JSON.stringify(label),
     );
   }
+  await checkViewer(page);
   await tab(page, 'Tutorial');
   await id('tutorial-pages').waitFor();
   await id('fold').click();
@@ -190,7 +266,15 @@ async function check(page) {
     .filter({ hasText: 'record ' + (old - 1) + ' ' })
     .waitFor();
   const subtab = (s) => id('misc-pages').getByText(s, { exact: true }).click();
-  await subtab('Affine Coherence Mixing Length');
+  const selected = (await ps(page, 'plots-output-dirs')).data;
+  await example.click();
+  assert.equal((await ps(page, 'dashboard-tabs')).value, 'misc');
+  assert.equal((await ps(page, 'mlt-file')).value, 'example:bomex');
+  await example.dragTo(id('misc-pages').getByText('Affine Coherence Mixing Length', { exact: true }));
+  await id('amlt-case').waitFor();
+  assert.equal((await ps(page, 'amlt-output-directory')).value, 'example');
+  assert.equal((await ps(page, 'amlt-case')).value, 'example:bomex');
+  assert.deepEqual((await ps(page, 'plots-output-dirs')).data, selected);
   await charts('amlt', 5);
   await id('amlt-parcel-matrix-figure')
     .locator('.heatmaplayer image')
@@ -217,6 +301,7 @@ async function check(page) {
   await page.setViewportSize({ width: 390, height: 844 });
   await charts('amlt', 5);
   await id('burger').click();
+  assert(await grip.isHidden());
   await id('nav').waitFor();
   await tab(page, 'Run');
   assert.equal(await id('mobilePage').innerText(), 'Run');
@@ -249,7 +334,7 @@ async function check(page) {
 }
 
 async function main() {
-  const browser = await chromium.launch({ headless: true });
+  const browser = await chromium.launch({ headless: true, args: ['--enable-unsafe-swiftshader'] });
   const failures = [];
   try {
     const page = await browser.newPage({
@@ -264,6 +349,31 @@ async function main() {
     await page.goto(base, { waitUntil: 'domcontentloaded', timeout: 45000 });
     await page.locator('#nav button').first().waitFor({ timeout: 40000 });
     await check(page);
+    const viewer = base + 'port/atmoviewer/index.html?case=bomex';
+    await page.goto(base + '?tab=atmoviewer&case=bomex&other=private');
+    const atmo = page.frameLocator('#atmoviewer-frame');
+    await atmo.locator('#caseName').filter({ hasText: 'BOMEX' }).waitFor();
+    await atmo.locator('[data-plot=wp2] .profileReadout strong').first().waitFor();
+    await page.locator('#output-list .output-pick').filter({ hasText: 'BOMEX' }).first().click();
+    await page.locator('.output-cases .suggested').first().click();
+    await page.locator('#compare-output [type=submit]').click();
+    await atmo.locator('#compareTime').filter({ hasText: 'exact time' }).waitFor();
+    await atmo.locator('[data-plot=wp2] .clubb strong').waitFor();
+    await atmo.locator('#addPlot').click();
+    await atmo.locator('#matchesOnly').click();
+    const second = atmo.locator('.choice:not([data-plot=wp2])').first();
+    await second.locator('.matched').waitFor();
+    const field = await second.getAttribute('data-plot');
+    await second.click();
+    await atmo.locator('#plotDone').click();
+    await atmo.locator('[data-plot=' + field + '] .clubb strong').waitFor();
+    console.log('Hosted profiles on native grids', 'wp2', field);
+    await atmo.locator('#timeline').press('Home');
+    await atmo.locator('#compareTime').filter({ hasText: /^60 s/ }).waitFor();
+    await atmo.locator('#clearComparison').click();
+    assert(await atmo.locator('.clubb').first().isHidden());
+    console.log('Hosted BOMEX profile comparison, exact time and removal passed');
+    assert.equal(await page.locator('#atmoviewer-frame').getAttribute('src'), viewer);
     assert.deepEqual(failures, []);
   } finally {
     await browser.close();

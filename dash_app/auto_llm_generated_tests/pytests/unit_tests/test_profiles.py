@@ -11,7 +11,7 @@ def _write_netcdf_signature(path):
 
 def test_discover_output_directories_finds_direct_stats_files_and_sorts_newest(tmp_path):
     older = tmp_path / "older"
-    newer = tmp_path / "nested" / "newer"
+    newer = tmp_path / "newer"
     ignored = tmp_path / "not-a-run"
     older.mkdir()
     newer.mkdir(parents=True)
@@ -25,12 +25,12 @@ def test_discover_output_directories_finds_direct_stats_files_and_sorts_newest(t
     records = discover_output_directories(tmp_path)
 
     assert [record["relative_path"] for record in records] == [
-        "output/nested/newer",
+        "output/newer",
         "output/older",
     ]
     assert records[0]["case_names"] == ["bomex"]
     assert records[1]["case_names"] == ["arm"]
-    assert records[0]["label"] == "output/nested/newer"
+    assert records[0]["label"] == "output/newer"
     assert records[0]["case_count"] == 1
 
 
@@ -95,3 +95,19 @@ def test_selected_missing_directory_remains_as_unavailable_catalog_record(tmp_pa
     assert records[0]["path"] == str(missing.resolve())
     assert records[0]["available"] is False
     assert records[0]["case_count"] == 0
+
+
+def test_dashboard_only_scans_immediate_output_folders(tmp_path):
+    """A nested study cannot consume the scan or obscure a later direct run."""
+    root = tmp_path / "output"
+    nested = root / "old" / "study"
+    nested.mkdir(parents=True)
+    _write_netcdf_signature(nested / "old_stats.nc")
+    (root / "link").symlink_to(nested, target_is_directory=True)
+    (root / "old" / "external_stats.nc").symlink_to(nested / "old_stats.nc")
+    recent = root / "les_compare"
+    recent.mkdir()
+    _write_netcdf_signature(recent / "arm_stats.nc")
+    assert [r["label"] for r in discover_output_directories(root)] == ["output/les_compare"]
+    explicit = discover_output_directories(root, selected_dirs=[str(nested)])
+    assert {r["label"] for r in explicit} == {"output/les_compare", "output/old/study"}
